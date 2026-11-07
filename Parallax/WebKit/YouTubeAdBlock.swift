@@ -150,37 +150,4 @@ enum YouTubeAdBlock {
         return isYouTubeHost(host)
     }
 
-    /// Compiles the rule list once, then adds or removes it to match the setting.
-    final class Rules {
-        private var enabled = false
-        private var list: WKContentRuleList?
-        private var compiling = false
-        private weak var controller: WKUserContentController?
-
-        func update(enabled: Bool, controller: WKUserContentController) {
-            self.enabled = enabled
-            self.controller = controller
-            controller.removeAllContentRuleLists()
-            if enabled, let list { controller.add(list) }
-            if enabled { compileIfNeeded() }
-        }
-
-        private func compileIfNeeded() {
-            guard list == nil, !compiling, let store = WKContentRuleListStore.default() else { return }
-            compiling = true
-            store.compileContentRuleList(forIdentifier: YouTubeAdBlock.ruleIdentifier,
-                                          encodedContentRuleList: YouTubeAdBlock.rulesJSON) { [weak self] list, _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.compiling = false
-                    guard let list else { return }
-                    self.list = list
-                    if self.enabled, let controller = self.controller {
-                        controller.removeAllContentRuleLists()
-                        controller.add(list)
-                    }
-                }
-            }
-        }
-    }
 }

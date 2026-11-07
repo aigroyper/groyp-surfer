@@ -164,6 +164,7 @@ final class PasswordBridgeTests: XCTestCase {
         settings.offerToSavePasswords = enabled
         settings.suggestSavedLogins = enabled
         settings.blockYouTubeAds = false
+        settings.blockPrimeVideoAds = false
         return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
     }
 

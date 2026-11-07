@@ -199,9 +199,11 @@ private struct GeneralSettings: View {
                      footer: "Only tab addresses are kept, never page contents or form data. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
-        SettingsCard(title: "YouTube",
-                     footer: "Blocks ads on YouTube and embedded players. Other sites are unchanged. Open YouTube tabs reload when you change this.") {
+        SettingsCard(title: "Ads",
+                     footer: "Blocks ads on YouTube and Prime Video. Other sites, including the rest of Amazon, are unchanged. An open tab on that site reloads when you change its switch.") {
             ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
+            RowDivider()
+            ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
         }
         GrokConnectorSettings()
         SettingsCard(title: "About") {

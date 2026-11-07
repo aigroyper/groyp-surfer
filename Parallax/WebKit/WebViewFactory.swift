@@ -5,7 +5,7 @@ import WebKit
 /// Deliberately *not* done here: no custom user agent (WebKit's own UA is used, with an
 /// honest app-name suffix), no certificate handling, no disabled fraud warnings. Page scripts
 /// are installed by `PasswordBridge`: the password manager's (isolated world, when that
-/// feature is on) and the YouTube ad blocker (page world, YouTube only).
+/// feature is on) and the YouTube and Prime Video ad blockers (page world, those sites only).
 @MainActor
 enum WebViewFactory {
     static let applicationName = "Parallax/0.1"

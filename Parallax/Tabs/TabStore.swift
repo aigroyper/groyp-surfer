@@ -43,6 +43,7 @@ final class TabStore: ObservableObject, TabHost {
     let passwordBridge: PasswordBridge
     private var settingsObserver: AnyCancellable?
     private var youtubeAdsObserver: AnyCancellable?
+    private var primeVideoAdsObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     private var terminateObserver: NSObjectProtocol?
@@ -81,6 +82,15 @@ final class TabStore: ObservableObject, TabHost {
             .sink { [weak self] _ in
                 guard let self else { return }
                 for tab in self.tabs where YouTubeAdBlock.isYouTubePage(tab.webView.url) {
+                    tab.reload()
+                }
+            }
+        primeVideoAdsObserver = settings.$blockPrimeVideoAds
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                for tab in self.tabs where PrimeVideoAdBlock.isPrimeVideoPage(tab.webView.url) {
                     tab.reload()
                 }
             }

@@ -45,7 +45,7 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue((tab.webView.customUserAgent ?? "").isEmpty)
         // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource])
+        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource])
     }
 
     func testNewTabSelectsIt() {

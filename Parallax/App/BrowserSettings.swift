@@ -75,6 +75,8 @@ final class BrowserSettings: ObservableObject {
     @Published var requireAuthToFill: Bool { didSet { defaults.set(requireAuthToFill, forKey: Keys.requireAuth) } }
     /// Strip and block ads on YouTube. Other sites are unchanged.
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
+    /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
+    @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
 
     /// Light, dark, or follow macOS.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
@@ -100,6 +102,7 @@ final class BrowserSettings: ObservableObject {
         static let grokPanel = "settings.grokPanelOpen"
         static let shortcuts = "settings.newTab.shortcuts"
         static let blockYouTubeAds = "settings.youtube.blockAds"
+        static let blockPrimeVideoAds = "settings.primevideo.blockAds"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -113,6 +116,7 @@ final class BrowserSettings: ObservableObject {
         showGrokPrompt = bool(Keys.showGrok, true)
         grokPanelOpen = bool(Keys.grokPanel, false)
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
+        blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         startShortcuts = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
     }

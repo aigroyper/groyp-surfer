@@ -13,9 +13,9 @@ import WebKit
 ///   and a saved login is filled only after you click it.
 /// - Nothing is saved or filled on plain-HTTP pages (except localhost).
 ///
-/// This type also owns the shared content controller, so it installs the YouTube ad-block
-/// script alongside the password script. The ad script runs in the page world; this one stays
-/// in the isolated world.
+/// This type also owns the shared content controller, so it installs the YouTube and Prime Video
+/// ad-block scripts alongside the password script. Those scripts run in the page world; this one
+/// stays in the isolated world.
 @MainActor
 final class PasswordBridge: NSObject, WKScriptMessageHandler {
     static let handlerName = "parallaxPasswords"
@@ -28,7 +28,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     /// Resolves a message's web view to its tab.
     var tabForWebView: ((WKWebView) -> BrowserTab?)?
     var post: ((Notice) -> Void)?
-    let youtubeAds = YouTubeAdBlock.Rules()
+    let adBlockRules = AdBlockRules()
 
     init(store: PasswordStore, settings: BrowserSettings) {
         self.store = store
@@ -48,7 +48,15 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         if settings.blockYouTubeAds {
             contentController.addUserScript(YouTubeAdBlock.pageScript)
         }
-        youtubeAds.update(enabled: settings.blockYouTubeAds, controller: contentController)
+        if settings.blockPrimeVideoAds {
+            contentController.addUserScript(PrimeVideoAdBlock.pageScript)
+        }
+        adBlockRules.update(identifier: YouTubeAdBlock.ruleIdentifier,
+                            json: settings.blockYouTubeAds ? YouTubeAdBlock.rulesJSON : nil,
+                            controller: contentController)
+        adBlockRules.update(identifier: PrimeVideoAdBlock.ruleIdentifier,
+                            json: settings.blockPrimeVideoAds ? PrimeVideoAdBlock.rulesJSON : nil,
+                            controller: contentController)
     }
 
     // MARK: Messages from the page
