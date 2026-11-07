@@ -64,7 +64,7 @@ final class BrowserTab: ObservableObject, Identifiable {
     var isStartPage: Bool { displayURL == nil && !isLoading && loadError == nil }
 
     var displayTitle: String {
-        if isStartPage { return "PARALLAX" }
+        if isStartPage { return "New Tab" }
         if !title.isEmpty { return title }
         return displayURL?.host() ?? displayURL?.absoluteString ?? "Untitled"
     }

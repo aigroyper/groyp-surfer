@@ -43,7 +43,7 @@ private struct ContentArea: View {
                 }
             }
 
-            if !tab.isStartPage {
+            if !tab.isStartPage && !store.isSettingsVisible {
                 AutofillLayer(store: store, tab: tab)
             }
 
@@ -58,7 +58,13 @@ private struct ContentArea: View {
                 }
             }
             .padding(12)
+
+            if store.isSettingsVisible {
+                SettingsPage(store: store)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)
         .animation(.easeOut(duration: 0.15), value: tab.isStartPage)
         .animation(.easeOut(duration: 0.15), value: store.isFindBarVisible)

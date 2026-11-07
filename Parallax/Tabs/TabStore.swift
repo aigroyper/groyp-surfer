@@ -29,6 +29,9 @@ final class TabStore: ObservableObject, TabHost {
     @Published private(set) var closedTabs: [ClosedTab] = []
     @Published var notice: Notice?
     @Published var isFindBarVisible = false
+    /// The in-window settings page (cog button, ⌘,). Covers the content area until closed.
+    @Published private(set) var isSettingsVisible = false
+    @Published var settingsTab: SettingsTab = .general
     /// Incremented to ask the address bar to take focus (Cmd+L, Cmd+T).
     @Published private(set) var addressFocusToken = 0
     @Published private(set) var findFocusToken = 0
@@ -119,6 +122,7 @@ final class TabStore: ObservableObject, TabHost {
 
     func select(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        isSettingsVisible = false
         if selectedID != tab.id {
             selectedTab?.autofill = nil
             selectedID = tab.id
@@ -218,11 +222,30 @@ final class TabStore: ObservableObject, TabHost {
 
     func navigateSelected(to url: URL) {
         guard let tab = selectedTab ?? tabs.first else { return }
+        isSettingsVisible = false
         tab.load(url)
         tab.webView.window?.makeFirstResponder(tab.webView)
     }
 
     func requestAddressFocus() { addressFocusToken += 1 }
+
+    // MARK: Settings page
+
+    func showSettings(_ tab: SettingsTab? = nil) {
+        if let tab { settingsTab = tab }
+        selectedTab?.autofill = nil
+        isFindBarVisible = false
+        isSettingsVisible = true
+        NSApp.keyWindow?.makeFirstResponder(nil) // keys go to settings, not the page underneath
+    }
+
+    func hideSettings() {
+        guard isSettingsVisible else { return }
+        isSettingsVisible = false
+        if let tab = selectedTab { tab.webView.window?.makeFirstResponder(tab.webView) }
+    }
+
+    func toggleSettings() { isSettingsVisible ? hideSettings() : showSettings() }
 
     func showFindBar() {
         isFindBarVisible = true

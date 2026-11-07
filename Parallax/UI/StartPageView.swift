@@ -65,7 +65,7 @@ struct StartPageView: View {
                     .offset(x: 10, y: -10)
                     .shadow(color: Theme.glowCyan.opacity(0.9), radius: 6)
             }
-            Text("Parallax")
+            Text("PARALLAX")
                 .font(.wordmark(56))
                 .foregroundStyle(Theme.text)
         }

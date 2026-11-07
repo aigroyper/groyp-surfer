@@ -20,6 +20,8 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab, passwords: store.passwords)
             }
             DownloadsButton(downloads: downloads)
+            ChromeButton(symbol: store.isSettingsVisible ? "gearshape.fill" : "gearshape",
+                         help: "Settings (⌘,)") { store.toggleSettings() }
         }
         .padding(.horizontal, 10)
         .frame(height: 46)

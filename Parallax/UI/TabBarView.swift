@@ -14,6 +14,9 @@ struct TabBarView: View {
                                     onClose: { store.closeTab(tab) })
                                 .id(tab.id)
                         }
+                        // Sits right after the last tab and scrolls with the tabs.
+                        ChromeButton(symbol: "plus", help: "New Tab (⌘T)", size: 26) { store.newTab() }
+                            .id("newTab")
                     }
                     .padding(.vertical, 6)
                 }
@@ -21,8 +24,6 @@ struct TabBarView: View {
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            ChromeButton(symbol: "plus", help: "New Tab (⌘T)", size: 26) { store.newTab() }
-            Spacer(minLength: 0)
         }
         .padding(.leading, 78) // room for the traffic lights
         .padding(.trailing, 10)
@@ -78,7 +79,7 @@ private struct TabPill: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
-        .help(tab.displayURL?.absoluteString ?? "PARALLAX")
+        .help(tab.displayURL?.absoluteString ?? "New Tab")
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

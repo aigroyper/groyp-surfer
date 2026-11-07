@@ -6,7 +6,20 @@ struct BrowserCommands: Commands {
 
     private var tab: BrowserTab? { store.selectedTab }
 
+    @ObservedObject private var updater = SelfUpdater.shared
+
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(updater.isUpdating ? "Updating from Source…" : "Update from Source…") { updater.update() }
+                .disabled(updater.isUpdating)
+        }
+
+        // Settings open inside the browser window, not in a separate system window.
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { store.showSettings() }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { store.newTab() }
                 .keyboardShortcut("t", modifiers: .command)

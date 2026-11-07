@@ -1,31 +1,184 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SettingsTab: String {
+enum SettingsTab: String, CaseIterable, Identifiable {
     case general, newTab, passwords
-    static let storageKey = "settings.selectedTab"
-    /// Lets other views open Settings on a specific tab.
-    static func select(_ tab: SettingsTab) { UserDefaults.standard.set(tab.rawValue, forKey: storageKey) }
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .newTab: "New Tab"
+        case .passwords: "Passwords"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .newTab: "square.grid.2x2"
+        case .passwords: "key"
+        }
+    }
 }
 
-/// Parallax ▸ Settings… (⌘,)
-struct SettingsView: View {
+/// Dialogs shown over the settings page (styled, in-window — no system sheets or alerts).
+enum SettingsModal: Identifiable {
+    case editLogin(LoginEditor.Mode)
+    case confirmDelete(SavedLogin)
+    case message(title: String, text: String)
+
+    var id: String {
+        switch self {
+        case .editLogin(let m): "edit-\(m.id)"
+        case .confirmDelete(let l): "delete-\(l.id)"
+        case .message(let t, _): "message-\(t)"
+        }
+    }
+}
+
+/// Settings, drawn inside the browser window over the page (cog button or ⌘,).
+struct SettingsPage: View {
     @ObservedObject var store: TabStore
-    @AppStorage(SettingsTab.storageKey) private var selection = SettingsTab.general.rawValue
+    @State private var modal: SettingsModal?
 
     var body: some View {
-        TabView(selection: $selection) {
-            GeneralSettings(settings: store.settings)
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(SettingsTab.general.rawValue)
-            NewTabSettings(settings: store.settings)
-                .tabItem { Label("New Tab", systemImage: "square.grid.2x2") }
-                .tag(SettingsTab.newTab.rawValue)
-            PasswordSettings(settings: store.settings, passwords: store.passwords)
-                .tabItem { Label("Passwords", systemImage: "key") }
-                .tag(SettingsTab.passwords.rawValue)
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle().fill(Theme.stroke).frame(width: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    Text(store.settingsTab.title)
+                        .font(.display(28))
+                        .textCase(.uppercase)
+                        .tracking(1.2)
+                        .foregroundStyle(Theme.text)
+                    switch store.settingsTab {
+                    case .general: GeneralSettings(settings: store.settings)
+                    case .newTab: NewTabSettings(settings: store.settings)
+                    case .passwords: PasswordSettings(settings: store.settings, passwords: store.passwords, modal: $modal)
+                    }
+                }
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(.horizontal, 44)
+                .padding(.vertical, 36)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.automatic)
         }
-        .frame(width: 680)
+        .background(Theme.window)
+        .overlay(alignment: .topTrailing) {
+            ChromeButton(symbol: "xmark", help: "Close Settings (Esc)") { store.hideSettings() }
+                .padding(14)
+        }
+        .overlay { modalLayer }
+        .background {
+            // Esc closes the open dialog first, then the settings page.
+            Button("") { if modal != nil { modal = nil } else { store.hideSettings() } }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .allowsHitTesting(false)
+        }
+        .animation(.easeOut(duration: 0.14), value: modal?.id)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Settings")
+                .font(.display(11))
+                .textCase(.uppercase)
+                .tracking(1.8)
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            ForEach(SettingsTab.allCases) { tab in
+                SidebarItem(tab: tab, isSelected: store.settingsTab == tab) { store.settingsTab = tab }
+            }
+            Spacer()
+            Text(verbatim: "PARALLAX \(Self.version)")
+                .font(.dataMono(10.5))
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 28)
+        .padding(.horizontal, 12)
+        .frame(width: 220, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.chrome)
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+
+    @ViewBuilder private var modalLayer: some View {
+        if let modal {
+            ZStack {
+                Color.black.opacity(0.55)
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.modal = nil }
+                Group {
+                    switch modal {
+                    case .editLogin(let mode):
+                        LoginEditor(mode: mode, passwords: store.passwords) { self.modal = nil }
+                    case .confirmDelete(let login):
+                        ModalCard(title: "Delete this password?") {
+                            Text("\(login.username.isEmpty ? "(no username)" : login.username) on \(login.site)")
+                                .font(.ui(13)).foregroundStyle(Theme.textSecondary)
+                            HStack(spacing: 8) {
+                                Spacer()
+                                Button("Cancel") { self.modal = nil }.buttonStyle(SettingsButtonStyle())
+                                Button("Delete") { store.passwords.delete([login.id]); self.modal = nil }
+                                    .buttonStyle(SettingsButtonStyle(kind: .danger))
+                                    .keyboardShortcut(.defaultAction)
+                            }
+                        }
+                    case .message(let title, let text):
+                        ModalCard(title: title) {
+                            Text(text).font(.ui(13)).foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Spacer()
+                                Button("OK") { self.modal = nil }
+                                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                                    .keyboardShortcut(.defaultAction)
+                            }
+                        }
+                    }
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+}
+
+private struct SidebarItem: View {
+    let tab: SettingsTab
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16)
+                Text(tab.title).font(.ui(13, isSelected ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? Theme.text : (hovering ? Theme.text : Theme.textSecondary))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Rectangle().fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+            .overlay(alignment: .leading) {
+                if isSelected { Rectangle().fill(Theme.glow).frame(width: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -33,27 +186,29 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @ObservedObject var settings: BrowserSettings
+    @ObservedObject private var updater = SelfUpdater.shared
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Appearance", selection: $settings.appearance) {
-                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            } footer: {
-                Text("Changes Parallax’s tabs, toolbar and new-tab page. Websites choose their own colors.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
-            } footer: {
-                Text("Only tab addresses are kept, never page contents or form data. Takes effect on next launch.")
-                    .font(.footnote).foregroundStyle(.secondary)
+        SettingsCard(title: "Appearance",
+                     footer: "Changes Parallax’s tabs, toolbar and new-tab page. Websites choose their own colors.") {
+            SettingsRow(title: "Theme") {
+                SegmentedChoice(options: AppAppearance.allCases, label: \.label, selection: $settings.appearance)
             }
         }
-        .formStyle(.grouped)
-        .frame(height: 260)
+        SettingsCard(title: "Startup",
+                     footer: "Only tab addresses are kept, never page contents or form data. Takes effect on next launch.") {
+            ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
+        }
+        SettingsCard(title: "About") {
+            SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
+                HStack(spacing: 12) {
+                    Text(SettingsPage.version).font(.dataMono(12)).foregroundStyle(Theme.textSecondary)
+                    Button(updater.isUpdating ? "Updating…" : "Update from Source") { updater.update() }
+                        .buttonStyle(SettingsButtonStyle())
+                        .disabled(updater.isUpdating)
+                }
+            }
+        }
     }
 }
 
@@ -68,72 +223,63 @@ private struct NewTabSettings: View {
     private var atLimit: Bool { settings.startShortcuts.count >= StartShortcut.maxCount }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Show “Ask Grok” prompt", isOn: $settings.showGrokPrompt)
-            } footer: {
-                Text("A text box on the new-tab page that opens your question on grok.com.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+        SettingsCard(title: "Grok", footer: "A text box on the new-tab page that opens your question on grok.com.") {
+            ToggleRow(title: "Show “Ask Grok” prompt", isOn: $settings.showGrokPrompt)
+        }
 
-            Section {
-                if settings.startShortcuts.isEmpty {
-                    Text("No shortcuts. Add one below.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 6)
-                }
-                ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title)
-                            Text(s.url.absoluteString).font(.system(.callout, design: .monospaced))
-                                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        }
-                        Spacer()
-                        Button { settings.moveShortcut(id: s.id, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .buttonStyle(.borderless).disabled(index == 0).help("Move left")
-                        Button { settings.moveShortcut(id: s.id, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .buttonStyle(.borderless).disabled(index == settings.startShortcuts.count - 1).help("Move right")
-                        Button { settings.removeShortcut(id: s.id) } label: {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(.red)
-                        }
-                        .buttonStyle(.borderless).help("Remove \(s.title)")
+        SettingsCard(title: "Shortcuts (\(settings.startShortcuts.count) of \(StartShortcut.maxCount))") {
+            if settings.startShortcuts.isEmpty {
+                EmptyRow(text: "No shortcuts. Add one below.")
+            }
+            ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
+                if index > 0 { RowDivider() }
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.title).font(.ui(13.5)).foregroundStyle(Theme.text)
+                        Text(s.url.absoluteString).font(.dataMono(11)).foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1).truncationMode(.middle)
                     }
+                    Spacer(minLength: 12)
+                    ChromeButton(symbol: "arrow.left", help: "Move left", isEnabled: index > 0, size: 26) {
+                        settings.moveShortcut(id: s.id, by: -1)
+                    }
+                    ChromeButton(symbol: "arrow.right", help: "Move right",
+                                 isEnabled: index < settings.startShortcuts.count - 1, size: 26) {
+                        settings.moveShortcut(id: s.id, by: 1)
+                    }
+                    ChromeButton(symbol: "trash", help: "Remove \(s.title)", size: 26) { settings.removeShortcut(id: s.id) }
                 }
-            } header: {
-                Text("Shortcuts (\(settings.startShortcuts.count) of \(StartShortcut.maxCount))")
+                .padding(.horizontal, 16).padding(.vertical, 10)
             }
+        }
 
-            Section {
-                HStack {
-                    TextField("Name", text: $newTitle, prompt: Text("Name (optional)"))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 160)
-                    TextField("Address", text: $newAddress, prompt: Text("example.com"))
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(add)
+        SettingsCard(title: "Add a Shortcut") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    SettingsField(placeholder: "Name (optional)", text: $newTitle, onSubmit: add)
+                        .frame(width: 180)
+                    SettingsField(placeholder: "example.com", text: $newAddress, mono: true, onSubmit: add)
                     Button("Add", action: add)
+                        .buttonStyle(SettingsButtonStyle(kind: .primary))
                         .disabled(atLimit || newAddress.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if addFailed {
                     Text("Enter a web address like example.com or https://example.com.")
-                        .font(.footnote).foregroundStyle(.red)
+                        .font(.ui(11.5)).foregroundStyle(Theme.danger)
                 } else if atLimit {
                     Text("You’ve reached the limit of \(StartShortcut.maxCount) shortcuts.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.ui(11.5)).foregroundStyle(Theme.textTertiary)
                 }
-                HStack {
-                    Spacer()
-                    Button("Restore Default Shortcuts") { settings.restoreDefaultShortcuts() }
-                        .disabled(settings.startShortcuts == StartShortcut.defaults)
-                }
-            } header: {
-                Text("Add a Shortcut")
             }
+            .padding(16)
         }
-        .formStyle(.grouped)
-        .frame(height: 520)
+
+        HStack {
+            Spacer()
+            Button("Restore Default Shortcuts") { settings.restoreDefaultShortcuts() }
+                .buttonStyle(SettingsButtonStyle())
+                .disabled(settings.startShortcuts == StartShortcut.defaults)
+        }
         .onChange(of: newAddress) { addFailed = false }
     }
 
@@ -152,13 +298,11 @@ private struct NewTabSettings: View {
 private struct PasswordSettings: View {
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var passwords: PasswordStore
+    @Binding var modal: SettingsModal?
 
     @State private var search = ""
     @State private var revealed: Set<UUID> = []
-    @State private var editing: LoginEditor.Mode?
     @State private var importing = false
-    @State private var alert: SettingsAlert?
-    @State private var confirmDelete: SavedLogin?
 
     private var filtered: [SavedLogin] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -168,140 +312,132 @@ private struct PasswordSettings: View {
     }
 
     var body: some View {
-        Form {
-            if let err = passwords.loadError {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Button("Try Again") { passwords.retryLoad() }
+        if let err = passwords.loadError {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                Text(err).font(.ui(12.5)).foregroundStyle(Theme.text)
+                Spacer()
+                Button("Try Again") { passwords.retryLoad() }.buttonStyle(SettingsButtonStyle())
+            }
+            .padding(14)
+            .background(Rectangle().fill(Theme.surface))
+            .overlay(Rectangle().strokeBorder(Theme.warning.opacity(0.6)))
+        }
+
+        SettingsCard(title: "Saving & Filling",
+                     footer: "Passwords are encrypted (AES-256) on this Mac. The key is in your login keychain. Nothing is synced or sent anywhere. Parallax only saves and fills on HTTPS pages (and localhost). Revealing or copying a password always asks for Touch ID or your password.") {
+            ToggleRow(title: "Offer to save passwords", isOn: $settings.offerToSavePasswords)
+            RowDivider()
+            ToggleRow(title: "Suggest saved logins when you click a login field", isOn: $settings.suggestSavedLogins)
+            RowDivider()
+            ToggleRow(title: "Require Touch ID or your Mac password to fill", isOn: $settings.requireAuthToFill)
+        }
+
+        SettingsCard(title: "Saved Passwords (\(passwords.allLogins.count))") {
+            HStack(spacing: 8) {
+                SettingsField(placeholder: "Search sites and usernames", text: $search, icon: "magnifyingglass")
+                Button { modal = .editLogin(.add) } label: { Label("Add", systemImage: "plus") }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                Button { importing = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                    .buttonStyle(SettingsButtonStyle())
+                    .help("Import a CSV exported from Apple Passwords, Chrome, Firefox, Edge or Bitwarden")
+            }
+            .padding(14)
+            RowDivider()
+            if filtered.isEmpty {
+                EmptyRow(text: passwords.allLogins.isEmpty
+                         ? "No saved passwords yet. Sign in to a site and choose Save, or import a CSV."
+                         : "No matches.")
+            } else {
+                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, login in
+                    if index > 0 { RowDivider() }
+                    row(login)
                 }
             }
+        }
 
-            Section {
-                Toggle("Offer to save passwords", isOn: $settings.offerToSavePasswords)
-                Toggle("Suggest saved logins when you click a login field", isOn: $settings.suggestSavedLogins)
-                Toggle("Require Touch ID or your Mac password to fill", isOn: $settings.requireAuthToFill)
-            } footer: {
-                Text("Passwords are encrypted (AES-256) on this Mac. The key is in your login keychain. Nothing is synced or sent anywhere. Parallax only saves and fills on HTTPS pages (and localhost). Revealing or copying a password always asks for Touch ID or your password.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-
-            Section {
-                HStack {
-                    TextField("Search sites and usernames", text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    Button { editing = .add } label: { Label("Add", systemImage: "plus") }
-                    Button { importing = true } label: { Label("Import…", systemImage: "square.and.arrow.down") }
-                        .help("Import a CSV exported from Apple Passwords, Chrome, Firefox, Edge or Bitwarden")
-                }
-                if filtered.isEmpty {
-                    Text(passwords.allLogins.isEmpty ? "No saved passwords yet. Sign in to a site and choose Save, or import a CSV."
-                                                     : "No matches.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 8)
-                } else {
-                    ForEach(filtered) { login in row(login) }
-                }
-            } header: {
-                Text("Saved Passwords (\(passwords.allLogins.count))")
-            }
-
-            if !passwords.contents.neverSave.isEmpty {
-                Section("Never Saved") {
-                    ForEach(passwords.contents.neverSave, id: \.self) { site in
-                        HStack {
-                            Text(site).font(.system(.body, design: .monospaced))
-                            Spacer()
-                            Button("Remove") { passwords.removeNeverSave(site: site) }
-                        }
+        if !passwords.contents.neverSave.isEmpty {
+            SettingsCard(title: "Never Saved") {
+                ForEach(Array(passwords.contents.neverSave.enumerated()), id: \.element) { index, site in
+                    if index > 0 { RowDivider() }
+                    HStack {
+                        Text(site).font(.dataMono(12.5)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Button("Remove") { passwords.removeNeverSave(site: site) }.buttonStyle(SettingsButtonStyle())
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(height: 560)
-        .onAppear { passwords.ensureLoaded() }
-        .onDisappear { revealed.removeAll() }
-        .sheet(item: $editing) { mode in
-            LoginEditor(mode: mode, passwords: passwords) { editing = nil }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
-            handleImport(result)
-        }
-        .alert(item: $alert) { a in Alert(title: Text(a.title), message: Text(a.message)) }
-        .confirmationDialog("Delete this password?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                            presenting: confirmDelete) { login in
-            Button("Delete", role: .destructive) { passwords.delete([login.id]) }
-        } message: { login in
-            Text("\(login.username.isEmpty ? "(no username)" : login.username) on \(login.site)")
-        }
+
+        Color.clear.frame(height: 0)
+            .onAppear { passwords.ensureLoaded() }
+            .onDisappear { revealed.removeAll() }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+                handleImport(result)
+            }
     }
 
     private func row(_ login: SavedLogin) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(login.site).font(.system(.body, design: .monospaced))
+        let isRevealed = revealed.contains(login.id)
+        return HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(login.site).font(.dataMono(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 Text(login.username.isEmpty ? "(no username)" : login.username)
-                    .foregroundStyle(.secondary).font(.callout)
+                    .font(.ui(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
-            .frame(minWidth: 200, alignment: .leading)
-            Spacer()
-            Text(revealed.contains(login.id) ? login.password : "••••••••")
-                .font(.system(.body, design: .monospaced))
+            .frame(minWidth: 180, alignment: .leading)
+            Spacer(minLength: 12)
+            Text(isRevealed ? login.password : "••••••••")
+                .font(.dataMono(12.5))
+                .foregroundStyle(Theme.textSecondary)
                 .textSelection(.enabled)
                 .lineLimit(1)
                 .frame(maxWidth: 180, alignment: .trailing)
-            Button {
-                if revealed.contains(login.id) { revealed.remove(login.id) }
+                .padding(.trailing, 6)
+            ChromeButton(symbol: isRevealed ? "eye.slash" : "eye", help: isRevealed ? "Hide" : "Show password", size: 26) {
+                if isRevealed { revealed.remove(login.id) }
                 else { OwnerAuth.authenticate(reason: "show the password for \(login.site)") { if $0 { revealed.insert(login.id) } } }
-            } label: { Image(systemName: revealed.contains(login.id) ? "eye.slash" : "eye") }
-                .buttonStyle(.borderless).help(revealed.contains(login.id) ? "Hide" : "Show password")
-            Menu {
-                Button("Copy Username") { SensitiveClipboard.copy(login.username, clearAfter: nil) }
-                Button("Copy Password") {
-                    OwnerAuth.authenticate(reason: "copy the password for \(login.site)") {
-                        if $0 { SensitiveClipboard.copy(login.password, clearAfter: PasswordAssist.clipboardClearDelay) }
-                    }
+            }
+            ChromeButton(symbol: "person", help: "Copy username", size: 26) {
+                SensitiveClipboard.copy(login.username, clearAfter: nil)
+            }
+            ChromeButton(symbol: "doc.on.doc", help: "Copy password", size: 26) {
+                OwnerAuth.authenticate(reason: "copy the password for \(login.site)") {
+                    if $0 { SensitiveClipboard.copy(login.password, clearAfter: PasswordAssist.clipboardClearDelay) }
                 }
-                Divider()
-                Button("Edit…") {
-                    OwnerAuth.authenticate(reason: "edit the password for \(login.site)") { if $0 { editing = .edit(login) } }
-                }
-                Button("Delete…", role: .destructive) { confirmDelete = login }
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            ChromeButton(symbol: "pencil", help: "Edit", size: 26) {
+                OwnerAuth.authenticate(reason: "edit the password for \(login.site)") { if $0 { modal = .editLogin(.edit(login)) } }
+            }
+            ChromeButton(symbol: "trash", help: "Delete", size: 26) { modal = .confirmDelete(login) }
         }
+        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private func handleImport(_ result: Result<URL, Error>) {
         switch result {
         case .failure(let e):
-            alert = SettingsAlert(title: "Import failed", message: e.localizedDescription)
+            modal = .message(title: "Import failed", text: e.localizedDescription)
         case .success(let url):
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let text = try String(contentsOf: url, encoding: .utf8)
                 let r = try passwords.importCSV(text)
-                alert = SettingsAlert(
+                modal = .message(
                     title: "Imported passwords",
-                    message: "\(r.added) added, \(r.updated) updated, \(r.unchanged) already saved, \(r.skipped) skipped (no password, or not an HTTPS site).\n\nThe CSV file isn’t encrypted. Delete it (and empty the Trash) now that it’s imported.")
+                    text: "\(r.added) added, \(r.updated) updated, \(r.unchanged) already saved, \(r.skipped) skipped (no password, or not an HTTPS site).\n\nThe CSV file isn’t encrypted. Delete it (and empty the Trash) now that it’s imported.")
             } catch {
-                alert = SettingsAlert(title: "Import failed", message: error.localizedDescription)
+                modal = .message(title: "Import failed", text: error.localizedDescription)
             }
         }
     }
 }
 
-private struct SettingsAlert: Identifiable {
-    let id = UUID()
-    var title: String
-    var message: String
-}
+// MARK: - Add / edit dialog
 
-// MARK: - Add / edit sheet
-
-private struct LoginEditor: View {
+struct LoginEditor: View {
     enum Mode: Identifiable {
         case add, edit(SavedLogin)
         var id: String { if case .edit(let l) = self { return l.id.uuidString } else { return "add" } }
@@ -325,42 +461,297 @@ private struct LoginEditor: View {
     private var canSave: Bool { siteKey != nil && !password.isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(existing == nil ? "Add Password" : "Edit Password").font(.headline)
-            Form {
-                if let existing {
-                    LabeledContent("Website", value: existing.site)
-                } else {
-                    TextField("Website", text: $site, prompt: Text("example.com"))
-                    if !site.isEmpty && siteKey == nil {
-                        Text("Enter an HTTPS website (or localhost).").font(.footnote).foregroundStyle(.red)
+        ModalCard(title: existing == nil ? "Add Password" : "Edit Password") {
+            VStack(alignment: .leading, spacing: 12) {
+                FieldLabel("Website") {
+                    if let existing {
+                        Text(existing.site).font(.dataMono(12.5)).foregroundStyle(Theme.text)
+                            .frame(height: 32, alignment: .leading)
+                    } else {
+                        SettingsField(placeholder: "example.com", text: $site, mono: true, onSubmit: save)
+                        if !site.isEmpty && siteKey == nil {
+                            Text("Enter an HTTPS website (or localhost).").font(.ui(11.5)).foregroundStyle(Theme.danger)
+                        }
                     }
                 }
-                TextField("Username", text: $username)
-                HStack {
-                    if showPassword { TextField("Password", text: $password) }
-                    else { SecureField("Password", text: $password) }
-                    Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
-                        .buttonStyle(.borderless)
+                FieldLabel("Username") {
+                    SettingsField(placeholder: "Username", text: $username, onSubmit: save)
+                }
+                FieldLabel("Password") {
+                    HStack(spacing: 6) {
+                        SettingsField(placeholder: "Password", text: $password, secure: !showPassword, mono: true, onSubmit: save)
+                        ChromeButton(symbol: showPassword ? "eye.slash" : "eye",
+                                     help: showPassword ? "Hide" : "Show", size: 32) { showPassword.toggle() }
+                    }
                 }
             }
-            .formStyle(.grouped)
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel", action: done).keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    if let existing { passwords.update(existing, username: username, password: password) }
-                    else if let key = siteKey { passwords.save(site: key, username: username, password: password) }
-                    done()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSave)
+                Button("Cancel", action: done).buttonStyle(SettingsButtonStyle())
+                Button("Save", action: save)
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
             }
+            .padding(.top, 4)
         }
-        .padding(20)
-        .frame(width: 440)
         .onAppear {
             if let existing { username = existing.username; password = existing.password }
+        }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        if let existing { passwords.update(existing, username: username, password: password) }
+        else if let key = siteKey { passwords.save(site: key, username: username, password: password) }
+        done()
+    }
+}
+
+// MARK: - Building blocks (Parallax style: square corners, hairline strokes, Aldrich labels)
+
+private struct SettingsCard<Content: View>: View {
+    let title: String
+    var footer: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.display(11.5))
+                .textCase(.uppercase)
+                .tracking(1.4)
+                .foregroundStyle(Theme.textTertiary)
+            VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Rectangle().fill(Theme.surface))
+                .overlay(Rectangle().strokeBorder(Theme.stroke))
+            if let footer {
+                Text(footer)
+                    .font(.ui(11.5))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct SettingsRow<Accessory: View>: View {
+    let title: String
+    var detail: String? = nil
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.ui(13.5)).foregroundStyle(Theme.text)
+                if let detail {
+                    Text(detail).font(.ui(11.5)).foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            accessory
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+private struct ToggleRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        SettingsRow(title: title) { SquareSwitch(isOn: $isOn) }
+            .contentShape(Rectangle())
+            .onTapGesture { isOn.toggle() }
+    }
+}
+
+private struct RowDivider: View {
+    var body: some View { Rectangle().fill(Theme.stroke).frame(height: 1) }
+}
+
+private struct EmptyRow: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.ui(12.5))
+            .foregroundStyle(Theme.textTertiary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 18)
+    }
+}
+
+/// Square on/off switch: hollow when off, glowing ink when on.
+private struct SquareSwitch: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Rectangle()
+                    .fill(isOn ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Theme.surfaceRaised))
+                    .overlay(Rectangle().strokeBorder(isOn ? Color.clear : Theme.strokeStrong))
+                Rectangle()
+                    .fill(isOn ? Theme.window : Theme.textSecondary)
+                    .frame(width: 14, height: 14)
+                    .padding(3)
+            }
+            .frame(width: 38, height: 20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.14), value: isOn)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+private struct SegmentedChoice<Option: Identifiable & Hashable>: View {
+    let options: [Option]
+    let label: KeyPath<Option, String>
+    @Binding var selection: Option
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options) { option in
+                let selected = option == selection
+                Button { selection = option } label: {
+                    Text(option[keyPath: label])
+                        .font(.display(11.5))
+                        .textCase(.uppercase)
+                        .tracking(0.8)
+                        .foregroundStyle(selected ? Theme.window : Theme.textSecondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Rectangle().fill(selected ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Color.clear)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .animation(.easeOut(duration: 0.12), value: selection)
+    }
+}
+
+private struct SettingsField: View {
+    let placeholder: String
+    @Binding var text: String
+    var secure = false
+    var mono = false
+    var icon: String? = nil
+    var onSubmit: () -> Void = {}
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+            }
+            Group {
+                if secure {
+                    SecureField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                } else {
+                    TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                }
+            }
+            .textFieldStyle(.plain)
+            .font(mono ? .dataMono(12.5) : .ui(13))
+            .foregroundStyle(Theme.text)
+            .focused($focused)
+            .onSubmit(onSubmit)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(Rectangle().fill(Theme.window))
+        .overlay(Rectangle().strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.strokeStrong),
+                                          lineWidth: focused ? 1.3 : 1))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+private struct FieldLabel<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.display(10.5)).textCase(.uppercase).tracking(1.2).foregroundStyle(Theme.textTertiary)
+            content
+        }
+    }
+}
+
+private struct ModalCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.display(17)).textCase(.uppercase).tracking(1).foregroundStyle(Theme.text)
+            content
+        }
+        .padding(22)
+        .frame(width: 440, alignment: .leading)
+        .background(Rectangle().fill(Theme.surface))
+        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.glow).frame(height: 1.5) }
+        .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+    }
+}
+
+/// Compact square button: `.primary` glows, `.danger` is red, default is a hairline outline.
+struct SettingsButtonStyle: ButtonStyle {
+    enum Kind { case secondary, primary, danger }
+    var kind: Kind = .secondary
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledButton(configuration: configuration, kind: kind)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        let kind: Kind
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .labelStyle(.titleAndIcon)
+                .font(.display(11.5))
+                .textCase(.uppercase)
+                .tracking(0.8)
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Rectangle().fill(background))
+                .overlay(Rectangle().strokeBorder(kind == .secondary ? Theme.strokeStrong : .clear))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+
+        private var foreground: Color {
+            switch kind {
+            case .primary: Theme.window
+            case .danger: .white
+            case .secondary: hovering && isEnabled ? Theme.text : Theme.textSecondary
+            }
+        }
+
+        private var background: AnyShapeStyle {
+            switch kind {
+            case .primary: AnyShapeStyle(Theme.glowDiagonal)
+            case .danger: AnyShapeStyle(Theme.danger)
+            case .secondary: AnyShapeStyle(hovering && isEnabled ? Theme.surfaceRaised : Theme.surface)
+            }
         }
     }
 }

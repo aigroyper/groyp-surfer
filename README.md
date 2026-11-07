@@ -41,6 +41,18 @@ open build/dd/Build/Products/Release/Parallax.app
 xcodebuild test -project Parallax.xcodeproj -scheme Parallax -derivedDataPath build/dd
 ```
 
+### Install to /Applications and update from the app
+
+```sh
+scripts/install.sh   # build Release, install to /Applications, relaunch, set up the updater
+```
+
+After running it once, **Parallax ▸ Update from Source…** rebuilds the app from this checkout,
+including uncommitted changes. It then quits, installs the new build and relaunches. The app is sandboxed, so this works through a hook that
+`install.sh` puts in `~/Library/Application Scripts/local.personal.parallax/`, which macOS lets sandboxed
+apps run via `NSUserUnixTask`. If a build fails, the app shows the compiler errors and keeps running. The full log is in
+`build/last-update.log`. The build number in About Parallax is the git commit count, with `.1` added when there are uncommitted changes.
+
 Signing is ad-hoc ("Sign to Run Locally"), so no Apple developer account is needed. To run it on
 another Mac, set your own team under *Signing & Capabilities*.
 

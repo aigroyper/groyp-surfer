@@ -91,7 +91,6 @@ struct AutofillDropdown: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let menu: AutofillMenu
-    @Environment(\.openSettings) private var openSettings
     @State private var hovered: UUID?
 
     var body: some View {
@@ -119,8 +118,7 @@ struct AutofillDropdown: View {
             Rectangle().fill(Theme.stroke).frame(height: 1)
             Button {
                 tab.autofill = nil
-                SettingsTab.select(.passwords)
-                openSettings()
+                store.showSettings(.passwords)
             } label: {
                 Text("Manage Passwords…").font(.ui(11.5)).foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 12).padding(.vertical, 7)
@@ -167,7 +165,6 @@ struct PasswordsButton: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject var passwords: PasswordStore
-    @Environment(\.openSettings) private var openSettings
     @State private var hovering = false
 
     var body: some View {
@@ -187,8 +184,7 @@ struct PasswordsButton: View {
             }
             Divider()
             Button("Manage Saved Passwords…") {
-                SettingsTab.select(.passwords)
-                openSettings()
+                store.showSettings(.passwords)
             }
         } label: {
             Image(systemName: (tab.hasLoginForm || !saved.isEmpty) ? "key.fill" : "key")
