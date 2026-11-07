@@ -163,6 +163,7 @@ final class PasswordBridgeTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.offerToSavePasswords = enabled
         settings.suggestSavedLogins = enabled
+        settings.blockYouTubeAds = false
         return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
     }
 

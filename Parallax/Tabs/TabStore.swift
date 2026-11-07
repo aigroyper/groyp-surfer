@@ -42,6 +42,7 @@ final class TabStore: ObservableObject, TabHost {
     let passwords: PasswordStore
     let passwordBridge: PasswordBridge
     private var settingsObserver: AnyCancellable?
+    private var youtubeAdsObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     private var terminateObserver: NSObjectProtocol?
@@ -71,6 +72,17 @@ final class TabStore: ObservableObject, TabHost {
                 self.objectWillChange.send()
                 self.passwordBridge.applySettings()
                 if !settings.suggestSavedLogins { self.tabs.forEach { $0.autofill = nil } }
+            }
+        // The content script only runs on the next document, so reload YouTube tabs when the
+        // setting flips. dropFirst ignores the value published on subscribe.
+        youtubeAdsObserver = settings.$blockYouTubeAds
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                for tab in self.tabs where YouTubeAdBlock.isYouTubePage(tab.webView.url) {
+                    tab.reload()
+                }
             }
 
         if restore, let snap = session?.load() {

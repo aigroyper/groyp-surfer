@@ -199,6 +199,10 @@ private struct GeneralSettings: View {
                      footer: "Only tab addresses are kept, never page contents or form data. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
+        SettingsCard(title: "YouTube",
+                     footer: "Blocks ads on YouTube and embedded players. Other sites are unchanged. Open YouTube tabs reload when you change this.") {
+            ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
+        }
         GrokConnectorSettings()
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {

@@ -73,6 +73,8 @@ final class BrowserSettings: ObservableObject {
     @Published var suggestSavedLogins: Bool { didSet { defaults.set(suggestSavedLogins, forKey: Keys.suggest) } }
     /// Ask for Touch ID or the Mac password before filling a saved login.
     @Published var requireAuthToFill: Bool { didSet { defaults.set(requireAuthToFill, forKey: Keys.requireAuth) } }
+    /// Strip and block ads on YouTube. Other sites are unchanged.
+    @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
 
     /// Light, dark, or follow macOS.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
@@ -97,6 +99,7 @@ final class BrowserSettings: ObservableObject {
         static let showGrok = "settings.newTab.showGrokPrompt"
         static let grokPanel = "settings.grokPanelOpen"
         static let shortcuts = "settings.newTab.shortcuts"
+        static let blockYouTubeAds = "settings.youtube.blockAds"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -109,6 +112,7 @@ final class BrowserSettings: ObservableObject {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         showGrokPrompt = bool(Keys.showGrok, true)
         grokPanelOpen = bool(Keys.grokPanel, false)
+        blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         startShortcuts = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
     }

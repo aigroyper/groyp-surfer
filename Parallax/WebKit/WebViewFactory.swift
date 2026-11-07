@@ -3,9 +3,9 @@ import WebKit
 /// Creates WKWebView configurations with stock WebKit security behavior.
 ///
 /// Deliberately *not* done here: no custom user agent (WebKit's own UA is used, with an
-/// honest app-name suffix), no content-rule overrides, no certificate handling, no disabled
-/// fraud warnings. The only user script is the password manager's, installed in the
-/// isolated `.defaultClient` world by `PasswordBridge` when that feature is on.
+/// honest app-name suffix), no certificate handling, no disabled fraud warnings. Page scripts
+/// are installed by `PasswordBridge`: the password manager's (isolated world, when that
+/// feature is on) and the YouTube ad blocker (page world, YouTube only).
 @MainActor
 enum WebViewFactory {
     static let applicationName = "Parallax/0.1"
