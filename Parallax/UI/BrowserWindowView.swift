@@ -45,13 +45,24 @@ private struct ContentArea: View {
             }
             .environment(\.colorScheme, .dark)
 
-            if store.isFindBarVisible && !tab.isStartPage {
-                FindBarView(store: store, tab: tab)
-                    .environment(\.colorScheme, .dark)
-                    .padding(12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            if !tab.isStartPage {
+                AutofillLayer(store: store, tab: tab)
             }
+
+            VStack(alignment: .trailing, spacing: 10) {
+                if store.isFindBarVisible && !tab.isStartPage {
+                    FindBarView(store: store, tab: tab)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if let prompt = tab.savePrompt {
+                    SavePromptView(store: store, tab: tab, prompt: prompt)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .padding(12)
         }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)
         .animation(.easeOut(duration: 0.15), value: tab.isStartPage)
         .animation(.easeOut(duration: 0.15), value: store.isFindBarVisible)
     }

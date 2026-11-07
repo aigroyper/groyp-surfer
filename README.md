@@ -37,7 +37,7 @@ xcodebuild -project Parallax.xcodeproj -scheme Parallax -configuration Release \
   -derivedDataPath build/dd build
 open build/dd/Build/Products/Release/Parallax.app
 
-# Tests (45 unit tests: address classification, Grok links, policies, session, tab lifecycle)
+# Tests (64 unit tests: address classification, Grok links, policies, session, tab lifecycle, passwords)
 xcodebuild test -project Parallax.xcodeproj -scheme Parallax -derivedDataPath build/dd
 ```
 
@@ -57,6 +57,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 | Find in page / next / previous | ⌘F / ⌘G / ⇧⌘G (Esc closes) |
 | Zoom in / out / actual size | ⌘+ / ⌘− / ⌘0 |
 | Open link in background / foreground tab | ⌘-click / ⇧⌘-click (or middle-click) |
+| Open Apple Passwords for this site / fill login field from clipboard | ⌥⇧⌘P / ⌥⌘P |
 
 ⌘W closes a tab, not the window: the default File ▸ Close item is removed. This was verified by dumping the menu bar.
 
@@ -69,6 +70,9 @@ Parallax/
     GrokLink.swift          prompt → https://grok.com/?q=<percent-encoded prompt>
     NavigationPolicy.swift  page-initiated URL → allow / ask-to-open-externally / block
     SessionStore.swift      what survives relaunch (http(s) tab URLs + selection only)
+    SavedLogins.swift       password manager rules: site keys, save/update decisions, CSV import
+    PasswordAssist.swift    Passwords helper rules: search term, which pages may be filled,
+                            clipboard validation
   Tabs/      Tab state
     BrowserTab.swift        one tab = one WKWebView + observable state (KVO)
     TabStore.swift          tab list, selection, closed-tab stack, persistence, address submit
@@ -79,7 +83,13 @@ Parallax/
     WebViewFactory.swift    WKWebViewConfiguration (default persistent data store, stock security)
     DownloadManager.swift   WKDownloadDelegate, NSSavePanel, progress, completion/error notices
     FaviconLoader.swift     best-effort favicons
+    PasswordHelper.swift    login-field detection + fill-from-clipboard (isolated world),
+                            opening the Passwords app
     UserPrompter.swift      NSAlert sheets behind a protocol (scripted double for tests)
+  Passwords/ Built-in password manager
+    PasswordVault.swift     AES-GCM vault codec, keychain key + sandboxed file backend
+    PasswordStore.swift     saved logins (lazy unlock, never overwrites an unreadable vault), Touch ID gate
+    PasswordBridge.swift    isolated-world page script: capture submits, report login-field focus, fill
   UI/        SwiftUI views (tab bar, toolbar/address bar, start page, error page, find bar,
              downloads popover, notices, theme)
   App/       App entry, menu commands, DEBUG-only automation hook
@@ -140,12 +150,72 @@ Limitations:
   restored session if the tab is still open at quit. Grok usually redirects to a conversation URL.
 - Very long prompts are limited by URL length (tested to ~3,600 characters in unit tests; the server's limit is unknown).
 
+## Passwords
+
+### Built-in password manager
+
+Parallax has its own password manager that works like Chrome's.
+
+- **Save.** After you sign in, a *Save password?* card appears at the top right. You can edit the username, show the
+  password, or pick **Never** for that site. If the username is already saved with a different password, the card offers
+  *Update password?* instead. It works for classic form posts, for in-page (React/SPA) logins once the
+  form goes away, and for two-step logins where the username and password are on separate pages.
+- **Fill.** Click a username or password field on a site with saved logins, and a native dropdown lists the accounts
+  (usernames only). Click one to fill both fields. The key button's menu lists them too.
+  A green dot on the key means there are saved logins for this site.
+- **Manage.** *Parallax ▸ Settings… (⌘,) ▸ Passwords* lets you search, show, copy, edit, delete or add logins.
+  Import a CSV exported from Apple Passwords (*File ▸ Export*), Chrome, Firefox, Edge or Bitwarden. Showing, copying or
+  editing a password asks for Touch ID or your Mac password, valid for 5 minutes. Copied passwords are cleared from the
+  clipboard after 15 s. The *Never Saved* sites list is here too.
+- **Settings:** offer to save · suggest saved logins · require Touch ID/password before filling.
+  *General* has "Reopen tabs from last time on launch."
+
+**How it's stored.** Logins are kept in one AES-256-GCM-encrypted file in the app's sandbox container
+(`~/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/passwords.vault`).
+The 256-bit key is a *Parallax Password Vault* item in your login keychain. Nothing is synced or sent anywhere.
+If the key can't be read, Parallax shows an error and **never** overwrites the vault or creates a new key over it.
+The vault is first unlocked when a page shows a login form or you open the Passwords settings, not at launch.
+
+**How it touches pages.** A single user script runs in WebKit's isolated `.defaultClient` world, in the main frame only.
+Page JavaScript can't see it or post to its message handler (a test checks this). The site is taken from WebKit's
+`frameInfo.securityOrigin`, not from anything the page reports. Saved usernames appear only in Parallax's native UI. A
+login is filled only when you click it, and only if the tab is still on that login's site. Logins are matched by exact host
+(`www.` ignored), so `gist.github.com` and `github.com` are separate sites. Nothing is saved or filled on plain-HTTP
+pages except localhost. Turning off both *offer to save* and *suggest* removes the script entirely.
+
+**Limits.** Logins inside iframes (some embedded sign-in widgets) aren't captured or filled. There's no
+password generator, no sync, and no CSV export. Because the app is ad-hoc signed, macOS may ask once after each rebuild
+whether Parallax may use its keychain item. Choose *Always Allow*.
+
+### Apple Passwords helpers
+
+Parallax **can't** offer Apple Passwords AutoFill the way Safari does. Safari uses private
+WebKit hooks, and iCloud Keychain passwords live in a keychain group only Apple's own apps
+can read. A third-party WKWebView only gets AutoFill for domains the app is formally linked
+to (associated domains, which needs a paid developer account), and passkeys for any site need a
+browser entitlement Apple grants on request. So Parallax offers two helpers instead:
+
+1. **Key button** (right of the address bar, on web pages). It glows when the page shows a
+   password field. Clicking it, or pressing ⌥⇧⌘P, copies the site's domain (`www.` stripped) and
+   opens the Passwords app, where you press ⌘F then ⌘V to search. Right-click the button for both actions.
+2. **Fill from clipboard** (⌥⌘P, also in *Edit*). It fills the focused username, email or password field,
+   or else the first visible password field. It types the text the way a real keyboard does, so React and Vue forms
+   pick it up. After it fills a **password** field, the clipboard is cleared 15 s later, but only
+   if you haven't copied something else since. It refuses on plain-HTTP pages (except
+   localhost), and it refuses clipboard text that has line breaks or is over 512 characters.
+
+Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → ⌥⌘P → copy the password →
+⌥⌘P. You still need to click *Sign in* yourself. Parallax doesn't save passwords anywhere.
+
 ## Security & privacy choices
 
 - **Stock WebKit security.** No certificate handling at all: TLS errors surface as an error page
   with no bypass. No custom user agent (WebKit's own UA plus the honest suffix `Parallax/0.1`;
   no Safari spoofing). The fraud warning stays on. No injected user scripts, no content-rule
-  changes, no telemetry.
+  changes, no telemetry. Everything Parallax runs in pages is in WebKit's isolated `.defaultClient` world,
+  where the page's scripts can't see it: the favicon lookup, the password-field check, the clipboard fill (⌥⌘P), and
+  the password manager's script (see [Passwords](#passwords)). Values to fill are passed as script arguments and never
+  spliced into source text.
 - **App Sandbox + Hardened Runtime** on. Entitlements: outgoing network, user-selected files
   (downloads/uploads), camera, microphone. There's no location entitlement, so web geolocation is
   unavailable.
@@ -169,7 +239,12 @@ Limitations:
 
 ## What was verified
 
-Unit tests (`xcodebuild test`, 45 tests, all passing):
+Unit tests (`xcodebuild test`, 64 tests, all passing):
+- Password manager: site keys (HTTPS/localhost only, subdomains distinct), save/update/never decisions, CSV
+  parsing and Apple/Chrome import. The vault is encrypted (no plaintext site or password in the bytes) and round-trips.
+  A wrong or missing key fails without overwriting the vault or minting a new key. The page script exists only when
+  enabled, all tabs share one controller, and page JavaScript can't see the fill function or message handler.
+- Passwords helper rules: search-term derivation, HTTPS/localhost-only filling, clipboard validation.
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.
 - Grok URL encoding round-trips. Navigation policy. Session sanitizing, clamping and corrupt data.
@@ -194,6 +269,15 @@ End-to-end in the running app (DEBUG automation driving the real UI code paths, 
   complete. The file is written and a "Downloaded … · Show in Finder" notice appears. Without the
   automation override, the NSSavePanel sheet appears (confirmed). After a download, the tab returns to its
   previous page instead of showing a blank one.
+- Passwords: a React controlled-input login page (localhost) picks up both the username and
+  the password fill in component state. GitHub's real login page fills its username and password fields. The clipboard
+  is empty 15 s after a password fill. HTTP pages and multi-line clipboard text are refused with a
+  notice. The key button glows on both pages. ⌥⇧⌘P copies `github.com` and launches Passwords.app.
+- Password manager: a React SPA login gets *Save password?* (username and password captured). After saving, a reload
+  plus a click in the username field shows the native dropdown under the field, and filling it updates React state.
+  Re-submitting the same login shows no prompt. A classic form post with a new password gets *Update password?*, and a
+  different username gets *Save*. The real keychain + file vault round-trips inside the sandbox
+  (DEBUG `vaultselftest`, cleaned up afterwards).
 - The menu bar has exactly one ⌘W item (Close Tab), and no duplicate shortcuts.
 - The Release build contains no automation code, and its entitlements exclude `get-task-allow`.
 

@@ -16,6 +16,9 @@ struct ToolbarView: View {
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
+            if !tab.isStartPage && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
+                PasswordsButton(store: store, tab: tab, passwords: store.passwords)
+            }
             DownloadsButton(downloads: downloads)
         }
         .padding(.horizontal, 10)

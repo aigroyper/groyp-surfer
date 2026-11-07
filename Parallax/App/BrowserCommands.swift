@@ -31,6 +31,11 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("g", modifiers: .command)
             Button("Find Previous") { store.findInPage(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
+            Divider()
+            Button("Open Passwords for This Site") { store.openPasswords() }
+                .keyboardShortcut("p", modifiers: [.command, .shift, .option])
+            Button("Fill Login Field from Clipboard") { store.fillFromClipboard() }
+                .keyboardShortcut("p", modifiers: [.command, .option])
         }
 
         CommandGroup(before: .toolbar) {

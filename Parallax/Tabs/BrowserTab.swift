@@ -18,6 +18,16 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var hasOnlySecureContent = false
     @Published var favicon: NSImage?
     @Published var loadError: PageLoadError?
+    /// The page shows a password field (drives the toolbar key button's highlight).
+    @Published private(set) var hasLoginForm = false
+    /// Saved-login dropdown under the focused login field (nil = hidden).
+    @Published var autofill: AutofillMenu?
+    /// "Save / Update password?" offer.
+    @Published var savePrompt: SavePrompt?
+    /// A submitted login waiting for the page to finish signing in.
+    var pendingCandidate: LoginCandidate?
+    /// The username from the first step of a two-step login.
+    var recentUsername: (site: String, username: String, at: Date)?
 
     /// A restored URL not yet loaded. Restored tabs load lazily on first activation.
     @Published private(set) var pendingURL: URL?
@@ -36,7 +46,7 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     init(pendingURL: URL? = nil, title: String = "",
          configuration: WKWebViewConfiguration? = nil, host: TabHost?) {
-        self.webView = WebViewFactory.makeWebView(configuration: configuration)
+        self.webView = WebViewFactory.makeWebView(configuration: configuration ?? host?.makeWebViewConfiguration())
         self.title = title
         self.pendingURL = pendingURL
         self.controller = TabWebController(host: host)
@@ -65,6 +75,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         pendingURL = nil
         requestedURL = url
         loadError = nil
+        savePrompt = nil
         loadRequestCount += 1
         webView.load(URLRequest(url: url))
         onSessionRelevantChange?()
@@ -147,6 +158,7 @@ final class BrowserTab: ObservableObject, Identifiable {
                     guard let self else { return }
                     if let u = v.url {
                         if u.host() != self.url?.host() { self.favicon = nil }
+                        if u != self.url { self.hasLoginForm = false; self.autofill = nil }
                         self.url = u
                         self.requestedURL = nil
                     }
@@ -169,6 +181,19 @@ final class BrowserTab: ObservableObject, Identifiable {
                 MainActor.assumeIsolated { self?.hasOnlySecureContent = v.hasOnlySecureContent }
             },
         ]
+    }
+
+    /// Checks for a password field now and again shortly after, since many sites
+    /// render their login form with JavaScript after the load finishes.
+    func refreshLoginFormState() {
+        let check = { [weak self] in
+            guard let self else { return }
+            PasswordHelper.detectLoginForm(in: self.webView) { [weak self] found in
+                self?.hasLoginForm = found
+            }
+        }
+        check()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { check() } }
     }
 
     func refreshFavicon() {

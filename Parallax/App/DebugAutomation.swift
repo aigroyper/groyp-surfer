@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import WebKit
 
 /// DEBUG-only scripted driver used to verify the app end-to-end and capture README
@@ -15,6 +16,13 @@ import WebKit
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
+///   copy:<text> | clip – set / log the clipboard
+///   fill | passwords   – Fill from Clipboard / Open Passwords (same as the menu items)
+///   login              – log whether the page shows a password field
+///   pwstate | pwaccept | pwfill | pwlist – password manager: log prompt/dropdown, accept
+///                        the save prompt, fill the first dropdown login, list the vault
+///   pagejs:<code>      – run JS in the page's own world (like the site's scripts would)
+///   vaultselftest      – real keychain + file vault round trip under a throwaway name
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -56,7 +64,7 @@ enum DebugAutomation {
                     try? await Task.sleep(for: .milliseconds(300))
                     store.findInPage(backwards: false)
                 case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
-                case "snap": await snapshot(name: arg)
+                case "snap": await snapshot(name: arg, store: store)
                 case "dump": await dump(label: arg, store: store)
                 case "menus": dumpMenus()
                 case "js":
@@ -69,6 +77,42 @@ enum DebugAutomation {
                 case "downloads":
                     for d in store.downloads.items { log("  download \(d.filename) state=\(d.state) dest=\(d.destination?.path ?? "-")") }
                     log("  sheets=\(NSApp.windows.compactMap { $0.attachedSheet }.map { String(describing: type(of: $0)) })")
+                case "copy":
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(arg, forType: .string)
+                case "clip": log("  clipboard=\(NSPasteboard.general.string(forType: .string)?.debugDescription ?? "nil")")
+                case "fill": store.fillFromClipboard()
+                case "passwords": store.openPasswords()
+                case "login":
+                    store.selectedTab?.refreshLoginFormState()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    log("  hasLoginForm=\(store.selectedTab?.hasLoginForm ?? false)")
+                case "notice": log("  notice=\(store.notice?.text.debugDescription ?? "nil")")
+                case "pwstate":
+                    let t = store.selectedTab
+                    log("  savePrompt=\(t?.savePrompt.map { "\($0.updating == nil ? "save" : "update") \($0.candidate.site) user=\($0.candidate.username.debugDescription) pwLen=\($0.candidate.password.count)" } ?? "nil")")
+                    log("  autofill=\(t?.autofill.map { "\($0.logins.map(\.username)) at \(Int($0.fieldRect.minX)),\(Int($0.fieldRect.maxY))" } ?? "nil")")
+                case "pwaccept":
+                    if let t = store.selectedTab, let p = t.savePrompt { store.acceptSavePrompt(on: t, username: p.candidate.username) }
+                case "pwfill":
+                    if let t = store.selectedTab, let l = t.autofill?.logins.first { store.passwordBridge.fill(l, into: t) }
+                case "pwlist":
+                    for l in store.passwords.allLogins { log("  vault: \(l.site) \(l.username.debugDescription) pwLen=\(l.password.count)") }
+                    log("  neverSave=\(store.passwords.contents.neverSave) error=\(store.passwords.loadError ?? "-")")
+                case "pagejs":
+                    let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg, in: nil, contentWorld: .page)
+                    log("  pagejs -> \(String(describing: r))")
+                case "vaultselftest":
+                    let dir = outputDir.appendingPathComponent("selftest.vault")
+                    let backend = KeychainFileBackend(service: "Parallax Vault Selftest", account: "selftest", fileURL: dir)
+                    let a = PasswordStore(backend: backend)
+                    a.save(site: "selftest.example", username: "u", password: "p-\(UUID().uuidString.prefix(8))")
+                    let b = PasswordStore(backend: backend)
+                    log("  selftest saveError=\(a.loadError ?? "-") reopen=\(b.logins(forSite: "selftest.example").count) loadError=\(b.loadError ?? "-")")
+                    let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                            kSecAttrService as String: "Parallax Vault Selftest"]
+                    log("  selftest cleanup=\(SecItemDelete(q as CFDictionary))")
+                    try? FileManager.default.removeItem(at: dir)
                 case "quit": NSApp.terminate(nil)
                 default: log("unknown command \(cmd)")
                 }
@@ -128,7 +172,7 @@ enum DebugAutomation {
         log("  probe=\((result as? String) ?? "nil")")
     }
 
-    private static func snapshot(name: String) async {
+    private static func snapshot(name: String, store: TabStore) async {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
               let content = window.contentView else { log("no window"); return }
         let bounds = content.bounds
@@ -144,7 +188,27 @@ enum DebugAutomation {
             image.lockFocus()
             snap.draw(in: content.isFlipped ? NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
             image.unlockFocus()
-            // Redraw SwiftUI overlays (find bar, notices) that sit above the web view.
+            // Re-render the password overlays, which sit above the web view.
+            if let tab = store.selectedTab {
+                func draw<V: View>(_ view: V, topLeft: CGPoint) {
+                    let r = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+                    r.scale = window.backingScaleFactor
+                    guard let img = r.nsImage else { return }
+                    let y = bounds.height - topLeft.y - img.size.height // NSImage drawing is bottom-up
+                    image.lockFocus()
+                    img.draw(in: NSRect(x: topLeft.x, y: y, width: img.size.width, height: img.size.height))
+                    image.unlockFocus()
+                }
+                let webTop = content.isFlipped ? frame.minY : bounds.height - frame.maxY // window top → web view top
+                if let menu = tab.autofill {
+                    draw(AutofillDropdown(store: store, tab: tab, menu: menu),
+                         topLeft: CGPoint(x: frame.minX + menu.fieldRect.minX, y: webTop + menu.fieldRect.maxY + 4))
+                }
+                if let prompt = tab.savePrompt {
+                    draw(SavePromptView(store: store, tab: tab, prompt: prompt),
+                         topLeft: CGPoint(x: frame.maxX - 12 - 320, y: webTop + 12))
+                }
+            }
         }
         guard let tiff = image.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
               let png = bmp.representation(using: .png, properties: [:]) else { return }

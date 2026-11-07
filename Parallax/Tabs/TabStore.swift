@@ -35,17 +35,36 @@ final class TabStore: ObservableObject, TabHost {
 
     let downloads: DownloadManager
     let prompter: UserPrompting
+    let settings: BrowserSettings
+    let passwords: PasswordStore
+    let passwordBridge: PasswordBridge
+    private var settingsObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     private var terminateObserver: NSObjectProtocol?
 
     static let maxClosedTabs = 25
 
-    init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool) {
+    init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool,
+         settings: BrowserSettings? = nil, passwords: PasswordStore? = nil) {
         self.session = session
         self.prompter = prompter
         self.downloads = downloads ?? DownloadManager()
+        let settings = settings ?? BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!)
+        let passwords = passwords ?? .inMemory()
+        self.settings = settings
+        self.passwords = passwords
+        self.passwordBridge = PasswordBridge(store: passwords, settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
+        passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
+        passwordBridge.post = { [weak self] in self?.post($0) }
+        settingsObserver = settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.passwordBridge.applySettings()
+                if !settings.suggestSavedLogins { self.tabs.forEach { $0.autofill = nil } }
+            }
 
         if restore, let snap = session?.load() {
             for saved in snap.tabs {
@@ -73,7 +92,9 @@ final class TabStore: ObservableObject, TabHost {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false)
         }
-        return TabStore(session: .standard, prompter: AlertPrompter(), restore: true)
+        let settings = BrowserSettings()
+        return TabStore(session: .standard, prompter: AlertPrompter(), restore: settings.restoreTabsOnLaunch,
+                        settings: settings, passwords: .live())
     }
 
     // MARK: Queries
@@ -99,6 +120,7 @@ final class TabStore: ObservableObject, TabHost {
     func select(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         if selectedID != tab.id {
+            selectedTab?.autofill = nil
             selectedID = tab.id
             scheduleSave()
         }
@@ -221,6 +243,52 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
+    // MARK: Passwords
+
+    func openPasswords() {
+        PasswordHelper.openPasswordsApp(for: selectedTab?.displayURL) { [weak self] in self?.post($0) }
+    }
+
+    /// Saved logins for the selected tab's site (key-button menu).
+    var savedLoginsForSelectedSite: [SavedLogin] {
+        guard let site = LoginSite.key(for: selectedTab?.webView.url) else { return [] }
+        return passwords.logins(forSite: site)
+    }
+
+    func fillSaved(_ login: SavedLogin) {
+        guard let tab = selectedTab else { return }
+        passwordBridge.fill(login, into: tab)
+    }
+
+    func acceptSavePrompt(on tab: BrowserTab, username: String) {
+        guard let p = tab.savePrompt else { return }
+        tab.savePrompt = nil
+        if let existing = p.updating {
+            passwords.update(existing, username: username, password: p.candidate.password)
+        } else {
+            passwords.save(site: p.candidate.site, username: username, password: p.candidate.password)
+        }
+        if let err = passwords.loadError {
+            post(Notice(text: err, symbol: "exclamationmark.triangle.fill", kind: .error))
+        } else {
+            post(Notice(text: p.updating == nil ? "Password saved for \(p.candidate.site)." : "Password updated.",
+                        symbol: "key.fill", kind: .success))
+        }
+    }
+
+    func neverSavePrompt(on tab: BrowserTab) {
+        guard let p = tab.savePrompt else { return }
+        tab.savePrompt = nil
+        passwords.neverSave(site: p.candidate.site)
+    }
+
+    func fillFromClipboard() {
+        guard let tab = selectedTab, !tab.isStartPage else {
+            post(Notice(text: PasswordAssist.FillRefusal.notAWebPage.message, symbol: "key.slash", kind: .error)); return
+        }
+        PasswordHelper.fillFromClipboard(into: tab) { [weak self] in self?.post($0) }
+    }
+
     func hideFindBar() {
         isFindBarVisible = false
         if let tab = selectedTab { tab.webView.window?.makeFirstResponder(tab.webView) }
@@ -236,6 +304,14 @@ final class TabStore: ObservableObject, TabHost {
         select(tab)
         scheduleSave()
         return tab
+    }
+
+    func makeWebViewConfiguration() -> WKWebViewConfiguration {
+        WebViewFactory.makeConfiguration(contentController: passwordBridge.contentController)
+    }
+
+    func pageDidFinishLoading(_ tab: BrowserTab) {
+        passwordBridge.presentPendingCandidate(for: tab)
     }
 
     func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool) {

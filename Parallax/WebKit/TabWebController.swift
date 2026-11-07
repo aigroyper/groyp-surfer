@@ -13,6 +13,10 @@ protocol TabHost: AnyObject {
     func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool)
     func closeTab(_ tab: BrowserTab)
     func post(_ notice: Notice)
+    /// Configuration for a new (non-popup) tab.
+    func makeWebViewConfiguration() -> WKWebViewConfiguration
+    /// A main-frame load finished: time to offer saving a just-submitted login.
+    func pageDidFinishLoading(_ tab: BrowserTab)
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -96,6 +100,8 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         tab?.refreshFavicon()
+        tab?.refreshLoginFormState()
+        if let tab { host?.pageDidFinishLoading(tab) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

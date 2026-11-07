@@ -40,10 +40,13 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(a.webView.configuration.websiteDataStore === WKWebsiteDataStore.default())
     }
 
-    func testNoCustomUserAgentAndNoInjectedScripts() {
+    func testNoCustomUserAgentAndOnlyThePasswordScript() {
         let tab = makeStore().tabs[0]
         XCTAssertTrue((tab.webView.customUserAgent ?? "").isEmpty)
-        XCTAssertTrue(tab.webView.configuration.userContentController.userScripts.isEmpty)
+        // The only user script is the password manager's (isolated world, see PasswordBridgeTests).
+        let scripts = tab.webView.configuration.userContentController.userScripts
+        XCTAssertLessThanOrEqual(scripts.count, 1)
+        XCTAssertTrue(scripts.allSatisfy { $0.source == PasswordBridge.pageScript })
     }
 
     func testNewTabSelectsIt() {

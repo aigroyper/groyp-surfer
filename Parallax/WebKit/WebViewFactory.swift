@@ -3,14 +3,16 @@ import WebKit
 /// Creates WKWebView configurations with stock WebKit security behavior.
 ///
 /// Deliberately *not* done here: no custom user agent (WebKit's own UA is used, with an
-/// honest app-name suffix), no injected user scripts, no content-rule overrides, no
-/// certificate handling, no disabled fraud warnings.
+/// honest app-name suffix), no content-rule overrides, no certificate handling, no disabled
+/// fraud warnings. The only user script is the password manager's, installed in the
+/// isolated `.defaultClient` world by `PasswordBridge` when that feature is on.
 @MainActor
 enum WebViewFactory {
     static let applicationName = "Parallax/0.1"
 
-    static func makeConfiguration() -> WKWebViewConfiguration {
+    static func makeConfiguration(contentController: WKUserContentController? = nil) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        if let contentController { config.userContentController = contentController }
         // Persistent cookies, local storage and logins, shared by every tab.
         config.websiteDataStore = .default()
         config.applicationNameForUserAgent = applicationName
