@@ -1,0 +1,229 @@
+import AppKit
+import WebKit
+
+/// What a tab's web view needs from the rest of the browser.
+@MainActor
+protocol TabHost: AnyObject {
+    var downloads: DownloadManager { get }
+    var prompter: UserPrompting { get }
+    /// Opens a tab for a page-requested window (target=_blank / window.open). The returned
+    /// tab's web view must be created from `configuration` and NOT loaded by us.
+    func openPopupTab(configuration: WKWebViewConfiguration, from opener: BrowserTab, initialURL: URL?) -> BrowserTab
+    /// Opens a URL in a new background/foreground tab (Cmd-click, middle-click).
+    func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool)
+    func closeTab(_ tab: BrowserTab)
+    func post(_ notice: Notice)
+}
+
+/// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
+/// using pure helpers from Core where possible.
+@MainActor
+final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
+    weak var tab: BrowserTab?
+    weak var host: TabHost?
+    private var externalPromptShowing = false
+
+    init(host: TabHost?) { self.host = host }
+
+    // MARK: Navigation policy
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+
+        switch NavigationPolicy.decide(for: url) {
+        case .block:
+            decisionHandler(.cancel)
+            return
+        case .askToOpenExternally(let external):
+            decisionHandler(.cancel)
+            // Only main-frame navigations or explicit clicks may ask; hidden iframes can't nag.
+            let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+            if isMain || navigationAction.navigationType == .linkActivated {
+                askToOpenExternally(external, from: webView.url)
+            }
+            return
+        case .allow:
+            break
+        }
+
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+
+        // Cmd-click / middle-click on a link → new tab (background unless Shift is held).
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
+           let tab, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            decisionHandler(.cancel)
+            host?.openInNewTab(url, from: tab, select: navigationAction.modifierFlags.contains(.shift))
+            return
+        }
+
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download); return
+        }
+        if navigationResponse.isForMainFrame,
+           let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
+           disposition.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("attachment") {
+            decisionHandler(.download); return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        host?.downloads.adopt(download)
+        tab?.navigationBecameDownload()
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        host?.downloads.adopt(download)
+        tab?.navigationBecameDownload()
+    }
+
+    // MARK: Navigation lifecycle
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        tab?.loadError = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tab?.refreshFavicon()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        report(error, webView: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        report(error, webView: webView)
+    }
+
+    private func report(_ error: Error, webView: WKWebView) {
+        guard !PageLoadError.isIgnorable(error) else { return }
+        tab?.loadError = PageLoadError(error: error, url: tab?.requestedURL ?? webView.url)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        tab?.loadError = .webContentCrashed(url: webView.url ?? tab?.displayURL)
+    }
+
+    // Authentication challenges (including TLS server trust) are intentionally NOT handled:
+    // WebKit's default evaluation applies, and failures surface as errors above.
+
+    // MARK: Windows
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let tab, let host else { return nil }
+        if let url = navigationAction.request.url, case .askToOpenExternally(let ext) = NavigationPolicy.decide(for: url) {
+            askToOpenExternally(ext, from: webView.url)
+            return nil
+        }
+        if let url = navigationAction.request.url, NavigationPolicy.decide(for: url) == .block {
+            return nil
+        }
+        // WebKit only calls this for user-gesture popups (javaScriptCanOpenWindowsAutomatically = false).
+        return host.openPopupTab(configuration: configuration, from: tab, initialURL: navigationAction.request.url).webView
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if let tab { host?.closeTab(tab) }
+    }
+
+    // MARK: Permissions
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard let host else { decisionHandler(.deny); return }
+        let what: String
+        switch type {
+        case .camera: what = "your camera"
+        case .microphone: what = "your microphone"
+        case .cameraAndMicrophone: what = "your camera and microphone"
+        @unknown default: what = "a capture device"
+        }
+        let site = Self.describe(origin)
+        host.prompter.confirm(
+            title: "Allow “\(site)” to use \(what)?",
+            message: "Only allow this if you trust the site. Parallax asks again on each request and doesn’t remember this choice.",
+            confirmTitle: "Allow", cancelTitle: "Don’t Allow", style: .warning
+        ) { allowed in
+            decisionHandler(allowed ? .grant : .deny)
+        }
+    }
+
+    // MARK: JavaScript dialogs
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard let host else { completionHandler(); return }
+        host.prompter.alert(title: "\(Self.describe(frame.securityOrigin)) says", message: message, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let host else { completionHandler(false); return }
+        host.prompter.confirm(title: "\(Self.describe(frame.securityOrigin)) says", message: message,
+                              confirmTitle: "OK", cancelTitle: "Cancel", style: .informational, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard let host else { completionHandler(nil); return }
+        host.prompter.textInput(title: "\(Self.describe(frame.securityOrigin)) asks", message: prompt,
+                                defaultText: defaultText ?? "", completion: completionHandler)
+    }
+
+    // MARK: File upload
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        panel.message = "Choose a file to upload to \(Self.describe(frame.securityOrigin))"
+        if let window = webView.window {
+            panel.beginSheetModal(for: window) { r in completionHandler(r == .OK ? panel.urls : nil) }
+        } else {
+            completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+        }
+    }
+
+    // MARK: External apps
+
+    private func askToOpenExternally(_ url: URL, from page: URL?) {
+        guard let host, !externalPromptShowing else { return }
+        let scheme = url.scheme ?? "this"
+        guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+            host.post(Notice(text: "No app on this Mac can open \(scheme): links", symbol: "questionmark.app", kind: .error))
+            return
+        }
+        let appName = FileManager.default.displayName(atPath: appURL.path).replacingOccurrences(of: ".app", with: "")
+        let site = page?.host() ?? "This page"
+        externalPromptShowing = true
+        host.prompter.confirm(
+            title: "Open “\(appName)”?",
+            message: "\(site) wants to open a \(scheme): link in \(appName).\n\n\(url.absoluteString.prefix(300))",
+            confirmTitle: "Open \(appName)", cancelTitle: "Cancel", style: .informational
+        ) { [weak self] ok in
+            self?.externalPromptShowing = false
+            if ok { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    static func describe(_ origin: WKSecurityOrigin) -> String {
+        let defaultPort = (origin.protocol == "https" && origin.port == 443) || (origin.protocol == "http" && origin.port == 80)
+        if origin.host.isEmpty { return "This page" }
+        return origin.port == 0 || defaultPort ? origin.host : "\(origin.host):\(origin.port)"
+    }
+}

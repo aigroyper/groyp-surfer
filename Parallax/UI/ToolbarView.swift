@@ -1,0 +1,155 @@
+import SwiftUI
+
+struct ToolbarView: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var downloads: DownloadManager
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ChromeButton(symbol: "chevron.left", help: "Back (⌘[)", isEnabled: tab.canGoBack) { tab.goBack() }
+            ChromeButton(symbol: "chevron.right", help: "Forward (⌘])", isEnabled: tab.canGoForward) { tab.goForward() }
+            ChromeButton(symbol: tab.isLoading ? "xmark" : "arrow.clockwise",
+                         help: tab.isLoading ? "Stop (⌘.)" : "Reload (⌘R)",
+                         isEnabled: !tab.isStartPage) {
+                tab.isLoading ? tab.stop() : tab.reload()
+            }
+            AddressBar(store: store, tab: tab)
+                .padding(.horizontal, 8)
+            DownloadsButton(downloads: downloads)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 46)
+        .background(Theme.chrome)
+        .overlay(alignment: .bottom) {
+            LoadingLine(progress: tab.progress, isLoading: tab.isLoading)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Thin glowing progress line along the bottom edge of the toolbar.
+private struct LoadingLine: View {
+    let progress: Double
+    let isLoading: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            Rectangle()
+                .fill(Theme.glow)
+                .frame(width: max(0, geo.size.width * progress), height: 2)
+                .shadow(color: Theme.glowCyan.opacity(0.4), radius: 3)
+                .opacity(isLoading ? 1 : 0)
+                .animation(.easeOut(duration: 0.25), value: progress)
+                .animation(.easeOut(duration: 0.4).delay(isLoading ? 0 : 0.2), value: isLoading)
+        }
+        .frame(height: 2)
+        .allowsHitTesting(false)
+    }
+}
+
+struct AddressBar: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var classification: AddressInput { InputClassifier.classify(text) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            leadingIcon
+                .frame(width: 16)
+            TextField("Enter an address", text: $text)
+                .textFieldStyle(.plain)
+                .font(.dataMono(12.5))
+                .foregroundStyle(Theme.text)
+                .focused($focused)
+                .onSubmit(submit)
+                .onExitCommand {
+                    text = displayText
+                    focused = false
+                    tab.webView.window?.makeFirstResponder(tab.webView)
+                }
+                .autocorrectionDisabled()
+            if focused, let hint = submitHint {
+                Text(hint)
+                    .font(.display(10.5))
+                    .textCase(.uppercase)
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Rectangle().fill(Theme.surfaceRaised))
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(
+            Rectangle()
+                .fill(focused ? Theme.surfaceRaised : Theme.surface)
+        )
+        .overlay(
+            Rectangle()
+                .strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.stroke), lineWidth: focused ? 1.2 : 1)
+        )
+        .shadow(color: focused ? Theme.glowViolet.opacity(0.12) : .clear, radius: 6)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .onAppear { text = displayText }
+        .onChange(of: tab.id) { _, _ in text = displayText }
+        .onChange(of: tab.displayURL) { _, _ in if !focused { text = displayText } }
+        .onChange(of: focused) { _, isFocused in if !isFocused && text.isEmpty { text = displayText } }
+        .onChange(of: store.addressFocusToken) { _, _ in focused = true }
+        .animation(.easeOut(duration: 0.15), value: focused)
+    }
+
+    private var displayText: String { tab.displayURL?.absoluteString ?? "" }
+
+    private func submit() {
+        let input = store.submitAddress(text)
+        if case .rejected = input { return } // keep the text so the user can fix it
+        if case .empty = input { return }
+        if case .prompt = input {
+            text = "" // not a URL: clear it and stay focused so a URL can be typed
+            return
+        }
+        focused = false
+    }
+
+    private var submitHint: String? {
+        guard text != displayText else { return nil }
+        switch classification {
+        case .navigate: return "↩ Open"
+        case .prompt: return "Not a URL"
+        case .rejected: return "Blocked"
+        case .empty: return nil
+        }
+    }
+
+    @ViewBuilder private var leadingIcon: some View {
+        if focused && text != displayText {
+            switch classification {
+            case .prompt: Image(systemName: "questionmark.circle").foregroundStyle(Theme.textTertiary)
+            case .navigate: Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
+            case .rejected: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.danger)
+            case .empty: Image(systemName: "sparkle").foregroundStyle(Theme.textTertiary)
+            }
+        } else if let url = tab.displayURL {
+            if tab.loadError?.isSecurityError == true {
+                Image(systemName: "lock.slash.fill").foregroundStyle(Theme.danger)
+                    .help("Connection blocked")
+            } else if GrokLink.isGrok(url) {
+                Image(systemName: "sparkle").foregroundStyle(Theme.glowDiagonal)
+            } else if url.scheme == "https" {
+                Image(systemName: tab.hasOnlySecureContent || tab.isLoading ? "lock.fill" : "lock.open.fill")
+                    .foregroundStyle(Theme.textSecondary)
+                    .help(tab.hasOnlySecureContent || tab.isLoading ? "Secure connection" : "Some content on this page isn’t secure")
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                    .help("Not secure: this page uses plain HTTP")
+            }
+        } else {
+            Image(systemName: "sparkle").foregroundStyle(Theme.textTertiary)
+        }
+    }
+}

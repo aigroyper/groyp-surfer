@@ -1,0 +1,80 @@
+import SwiftUI
+
+/// Menu bar + keyboard shortcuts. Every command routes through `TabStore`.
+struct BrowserCommands: Commands {
+    @ObservedObject var store: TabStore
+
+    private var tab: BrowserTab? { store.selectedTab }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Tab") { store.newTab() }
+                .keyboardShortcut("t", modifiers: .command)
+            Button("Open Location…") { store.requestAddressFocus() }
+                .keyboardShortcut("l", modifiers: .command)
+            Divider()
+            Button("Close Tab") { store.closeSelected() }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("Reopen Closed Tab") { store.reopenLastClosed() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(store.closedTabs.isEmpty)
+        }
+
+        // Removes the default File ▸ Close (⌘W) so ⌘W closes a tab, not the window.
+        CommandGroup(replacing: .saveItem) { }
+
+        CommandGroup(after: .textEditing) {
+            Divider()
+            Button("Find in Page…") { store.showFindBar() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("Find Next") { store.findInPage(backwards: false) }
+                .keyboardShortcut("g", modifiers: .command)
+            Button("Find Previous") { store.findInPage(backwards: true) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+
+        CommandGroup(before: .toolbar) {
+            Button("Reload Page") { tab?.reload() }
+                .keyboardShortcut("r", modifiers: .command)
+            Button("Stop Loading") { tab?.stop() }
+                .keyboardShortcut(".", modifiers: .command)
+            Divider()
+            Button("Actual Size") { tab?.setZoom(1) }
+                .keyboardShortcut("0", modifiers: .command)
+            Button("Zoom In") { if let t = tab { t.setZoom(t.webView.pageZoom + 0.1) } }
+                .keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { if let t = tab { t.setZoom(t.webView.pageZoom - 0.1) } }
+                .keyboardShortcut("-", modifiers: .command)
+            Divider()
+        }
+
+        CommandMenu("History") {
+            Button("Back") { tab?.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+            Button("Forward") { tab?.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+            Divider()
+            Button("Start Page") { store.newTab() }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Ask Grok…") { store.requestAddressFocus() }
+                .keyboardShortcut("k", modifiers: .command)
+        }
+
+        CommandGroup(before: .windowList) {
+            Button("Show Next Tab") { store.selectNext() }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("Show Previous Tab") { store.selectPrevious() }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+            Button("Next Tab") { store.selectNext() }
+                .keyboardShortcut(.tab, modifiers: .control)
+            Button("Previous Tab") { store.selectPrevious() }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            Divider()
+            ForEach(1...9, id: \.self) { n in
+                Button(n == 9 ? "Last Tab" : "Tab \(n)") { store.selectNumbered(n) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
+            }
+            Divider()
+        }
+    }
+}

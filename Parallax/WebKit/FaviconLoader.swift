@@ -1,0 +1,66 @@
+import AppKit
+import WebKit
+
+/// Best-effort favicons. WebKit has no public favicon API, so after a page finishes
+/// loading we *read* the page's declared `<link rel=icon>` (in an isolated content world,
+/// nothing is injected into the page's own JavaScript) and fall back to `/favicon.ico`.
+/// Icons are fetched with an ephemeral, cookie-less session and cached in memory only.
+@MainActor
+final class FaviconLoader {
+    static let shared = FaviconLoader()
+
+    private var cache: [String: NSImage] = [:]
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 8
+        return URLSession(configuration: c)
+    }()
+
+    private static let script = """
+    (() => {
+      const links = Array.from(document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]'));
+      const pick = links.find(l => /icon/.test(l.rel) && !/mask/.test(l.rel)) || links[0];
+      return pick ? pick.href : null;
+    })()
+    """
+
+    func loadIcon(for webView: WKWebView, completion: @escaping (NSImage?) -> Void) {
+        guard let pageURL = webView.url, let host = pageURL.host(), pageURL.scheme?.hasPrefix("http") == true else {
+            completion(nil); return
+        }
+        webView.evaluateJavaScript(Self.script, in: nil, in: .defaultClient) { [weak self] result in
+            guard let self else { return }
+            var candidates: [URL] = []
+            if case .success(let value) = result, let s = value as? String, let u = URL(string: s),
+               ["http", "https", "data"].contains(u.scheme?.lowercased() ?? "") {
+                candidates.append(u)
+            }
+            var root = URLComponents()
+            root.scheme = pageURL.scheme; root.host = host; root.port = pageURL.port; root.path = "/favicon.ico"
+            if let r = root.url { candidates.append(r) }
+            self.fetchFirst(candidates, completion: completion)
+        }
+    }
+
+    private func fetchFirst(_ urls: [URL], completion: @escaping (NSImage?) -> Void) {
+        guard let url = urls.first else { completion(nil); return }
+        if let hit = cache[url.absoluteString] { completion(hit); return }
+        let task = session.dataTask(with: url) { [weak self] data, response, _ in
+            let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? (url.scheme == "data")
+            let image = (ok && (data?.count ?? 0) < 1_000_000) ? data.flatMap(NSImage.init(data:)) : nil
+            Task { @MainActor in
+                guard let self else { return }
+                if let image, image.isValid, image.size.width > 0 {
+                    self.cache[url.absoluteString] = image
+                    completion(image)
+                } else {
+                    self.fetchFirst(Array(urls.dropFirst()), completion: completion)
+                }
+            }
+        }
+        task.resume()
+    }
+}

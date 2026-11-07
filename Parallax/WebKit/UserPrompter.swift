@@ -1,0 +1,105 @@
+import AppKit
+
+/// Every user-facing question the browser asks (permissions, external apps, JS dialogs).
+/// Abstracted so tab-lifecycle tests can run without modal UI.
+@MainActor
+protocol UserPrompting: AnyObject {
+    func confirm(title: String, message: String, confirmTitle: String, cancelTitle: String,
+                 style: NSAlert.Style, completion: @escaping (Bool) -> Void)
+    func alert(title: String, message: String, completion: @escaping () -> Void)
+    func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void)
+}
+
+/// NSAlert-backed prompts, shown as sheets on the browser window. Requests queue so that
+/// two sites can't stack sheets on top of each other.
+@MainActor
+final class AlertPrompter: UserPrompting {
+    private var queue: [(NSWindow?) -> Void] = []
+    private var isShowing = false
+
+    private func enqueue(_ show: @escaping (NSWindow?, @escaping () -> Void) -> Void) {
+        queue.append { [weak self] window in
+            show(window) { self?.isShowing = false; self?.drain() }
+        }
+        drain()
+    }
+
+    private func drain() {
+        guard !isShowing, !queue.isEmpty else { return }
+        isShowing = true
+        let next = queue.removeFirst()
+        next(NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })
+    }
+
+    private func run(_ alert: NSAlert, on window: NSWindow?, done: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            done(alert.runModal())
+        }
+    }
+
+    func confirm(title: String, message: String, confirmTitle: String, cancelTitle: String,
+                 style: NSAlert.Style, completion: @escaping (Bool) -> Void) {
+        enqueue { [weak self] window, finished in
+            let a = NSAlert()
+            a.alertStyle = style
+            a.messageText = title
+            a.informativeText = message
+            // Cancel is first (default/Return) so the safe answer is the easy one.
+            a.addButton(withTitle: cancelTitle)
+            a.addButton(withTitle: confirmTitle)
+            self?.run(a, on: window) { resp in
+                completion(resp == .alertSecondButtonReturn)
+                finished()
+            }
+        }
+    }
+
+    func alert(title: String, message: String, completion: @escaping () -> Void) {
+        enqueue { [weak self] window, finished in
+            let a = NSAlert()
+            a.messageText = title
+            a.informativeText = message
+            a.addButton(withTitle: "OK")
+            self?.run(a, on: window) { _ in completion(); finished() }
+        }
+    }
+
+    func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void) {
+        enqueue { [weak self] window, finished in
+            let a = NSAlert()
+            a.messageText = title
+            a.informativeText = message
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+            field.stringValue = defaultText
+            a.accessoryView = field
+            a.addButton(withTitle: "OK")
+            a.addButton(withTitle: "Cancel")
+            a.window.initialFirstResponder = field
+            self?.run(a, on: window) { resp in
+                completion(resp == .alertFirstButtonReturn ? field.stringValue : nil)
+                finished()
+            }
+        }
+    }
+}
+
+/// Test double: answers every question with a fixed response and records what was asked.
+@MainActor
+final class ScriptedPrompter: UserPrompting {
+    var answer: Bool
+    private(set) var asked: [String] = []
+    init(answer: Bool = false) { self.answer = answer }
+
+    func confirm(title: String, message: String, confirmTitle: String, cancelTitle: String,
+                 style: NSAlert.Style, completion: @escaping (Bool) -> Void) {
+        asked.append(title); completion(answer)
+    }
+    func alert(title: String, message: String, completion: @escaping () -> Void) {
+        asked.append(title); completion()
+    }
+    func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void) {
+        asked.append(title); completion(answer ? defaultText : nil)
+    }
+}

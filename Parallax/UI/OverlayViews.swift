@@ -1,0 +1,278 @@
+import SwiftUI
+
+// MARK: - Error page
+
+struct ErrorPageView: View {
+    let error: PageLoadError
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var store: TabStore
+
+    var body: some View {
+        ZStack {
+            Theme.window.ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: error.symbol)
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(error.isSecurityError ? AnyShapeStyle(Theme.danger) : AnyShapeStyle(Theme.glowDiagonal))
+                    .padding(.bottom, 4)
+                Text(error.title)
+                    .font(.display(24))
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.center)
+                Text(error.message)
+                    .font(.ui(13.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let url = error.failingURL {
+                    Text(url.absoluteString)
+                        .font(.dataMono(11.5))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 460)
+                        .textSelection(.enabled)
+                }
+                HStack(spacing: 10) {
+                    if tab.canGoBack {
+                        Button("Go Back") { tab.goBack() }
+                            .buttonStyle(PillButtonStyle(prominent: !error.canRetry))
+                    }
+                    if error.canRetry {
+                        Button("Try Again") { tab.reload() }
+                            .buttonStyle(PillButtonStyle(prominent: true))
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(.top, 8)
+                Text(verbatim: "Error \(error.code)")
+                    .font(.ui(10.5))
+                    .foregroundStyle(Theme.textTertiary.opacity(0.7))
+                    .padding(.top, 4)
+            }
+            .padding(40)
+        }
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    var prominent: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.display(13))
+            .textCase(.uppercase)
+            .tracking(0.8)
+            .foregroundStyle(prominent ? Theme.window : Theme.text)
+            .padding(.horizontal, 18).padding(.vertical, 8)
+            .background(Rectangle().fill(prominent ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Theme.surfaceRaised)))
+            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+// MARK: - Find in page
+
+struct FindBarView: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    @State private var query = ""
+    @State private var notFound = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+            TextField("Find in page", text: $query)
+                .textFieldStyle(.plain)
+                .font(.ui(13))
+                .foregroundStyle(Theme.text)
+                .frame(width: 180)
+                .focused($focused)
+                .onSubmit { run(backwards: false) }
+                .onExitCommand { store.hideFindBar() }
+            if notFound {
+                Text("Not found").font(.ui(11)).foregroundStyle(Theme.danger)
+            }
+            ChromeButton(symbol: "chevron.up", help: "Previous (⇧⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: true) }
+            ChromeButton(symbol: "chevron.down", help: "Next (⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: false) }
+            ChromeButton(symbol: "xmark", help: "Done (Esc)", size: 24) { store.hideFindBar() }
+        }
+        .padding(.leading, 12).padding(.trailing, 4)
+        .frame(height: 38)
+        .background(Rectangle().fill(Theme.surfaceRaised))
+        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+        .onAppear { query = store.findQuery; focused = true }
+        .onChange(of: store.findFocusToken) { _, _ in focused = true }
+        .onChange(of: query) { _, q in
+            store.findQuery = q
+            if q.isEmpty { notFound = false } else { run(backwards: false) }
+        }
+        .onChange(of: store.findResultToken) { _, _ in notFound = !store.lastFindMatched }
+    }
+
+    private func run(backwards: Bool) {
+        store.findInPage(backwards: backwards)
+    }
+}
+
+// MARK: - Notices
+
+struct NoticeView: View {
+    @ObservedObject var store: TabStore
+
+    var body: some View {
+        Group {
+            if let n = store.notice {
+                HStack(spacing: 10) {
+                    Image(systemName: n.symbol)
+                        .foregroundStyle(color(n.kind))
+                    Text(n.text)
+                        .font(.ui(12.5, .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    if let title = n.actionTitle, let action = n.action {
+                        Button(title) { action(); store.notice = nil }
+                            .buttonStyle(.plain)
+                            .font(.display(12.5))
+                            .foregroundStyle(Theme.glowCyan)
+                    }
+                    Button { store.notice = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                    }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Rectangle().fill(Theme.surfaceRaised))
+                .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+                .frame(maxWidth: 560)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .id(n.id)
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: store.notice?.id)
+    }
+
+    private func color(_ k: Notice.Kind) -> Color {
+        switch k {
+        case .info: return Theme.textSecondary
+        case .success: return Theme.success
+        case .error: return Theme.danger
+        }
+    }
+}
+
+// MARK: - Downloads
+
+struct DownloadsButton: View {
+    @ObservedObject var downloads: DownloadManager
+    @State private var showing = false
+
+    var body: some View {
+        ChromeButton(symbol: downloads.activeCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle",
+                     help: "Downloads") { showing.toggle() }
+            .overlay(alignment: .topTrailing) {
+                if downloads.activeCount > 0 {
+                    Rectangle().fill(Theme.glowCyan).frame(width: 7, height: 7)
+                        .shadow(color: Theme.glowCyan, radius: 3)
+                        .offset(x: -3, y: 3)
+                }
+            }
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                DownloadsList(downloads: downloads)
+                    .environment(\.colorScheme, .dark)
+            }
+    }
+}
+
+private struct DownloadsList: View {
+    @ObservedObject var downloads: DownloadManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Downloads").font(.display(13)).textCase(.uppercase).tracking(0.8).foregroundStyle(Theme.text)
+                Spacer()
+                if downloads.items.contains(where: { !$0.isActive }) {
+                    Button("Clear") { downloads.clearFinished() }
+                        .buttonStyle(.plain).font(.ui(12)).foregroundStyle(Theme.glowCyan)
+                }
+            }
+            .padding(14)
+            Divider().overlay(Theme.stroke)
+            if downloads.items.isEmpty {
+                Text("No downloads yet")
+                    .font(.ui(12)).foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity).padding(28)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(downloads.items) { DownloadRow(item: $0, downloads: downloads) }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+        }
+        .frame(width: 340)
+        .background(Theme.surface)
+    }
+}
+
+private struct DownloadRow: View {
+    @ObservedObject var item: DownloadItem
+    let downloads: DownloadManager
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint).font(.system(size: 16)).frame(width: 22)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.filename).font(.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.middle)
+                if item.state == .downloading {
+                    ProgressView(value: item.fraction).progressViewStyle(.linear).tint(Theme.glowCyan)
+                }
+                Text(status).font(.ui(11)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if item.state == .finished {
+                ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 24) { downloads.reveal(item) }
+            } else if item.isActive {
+                ChromeButton(symbol: "xmark", help: "Cancel", size: 24) { item.cancel() }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private var icon: String {
+        switch item.state {
+        case .finished: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .cancelled: return "xmark.circle"
+        default: return "arrow.down.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch item.state {
+        case .finished: return Theme.success
+        case .failed: return Theme.danger
+        case .cancelled: return Theme.textTertiary
+        default: return Theme.glowCyan
+        }
+    }
+
+    private var status: String {
+        let fmt = ByteCountFormatter()
+        switch item.state {
+        case .choosingDestination: return "Choosing where to save…"
+        case .downloading:
+            let got = fmt.string(fromByteCount: item.bytesReceived)
+            return item.bytesExpected > 0 ? "\(got) of \(fmt.string(fromByteCount: item.bytesExpected))" : got
+        case .finished: return item.destination?.deletingLastPathComponent().lastPathComponent.isEmpty == false
+            ? "Saved to \(item.destination!.deletingLastPathComponent().lastPathComponent)" : "Done"
+        case .failed(let msg): return "Failed — \(msg)"
+        case .cancelled: return "Cancelled"
+        }
+    }
+}
