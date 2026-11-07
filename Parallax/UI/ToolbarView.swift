@@ -20,7 +20,7 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab, passwords: store.passwords)
             }
             DownloadsButton(downloads: downloads)
-            ChromeButton(symbol: store.settings.grokPanelOpen ? "sparkle" : "sparkle",
+            ChromeButton(grokMark: true,
                          help: store.settings.grokPanelOpen ? "Collapse Grok (⌥⌘G)" : "Grok panel (⌥⌘G)") {
                 store.toggleGrokPanel()
             }

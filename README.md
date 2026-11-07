@@ -144,7 +144,7 @@ Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
 ## Grok panel and the Cursor agent
 
-⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. **New chat** in the column header goes to grok.com. Sign in once there and the session is the same WebKit store as the rest of the browser.
+⌥⌘G (or the Grok mark in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. Sign in once there and the session is the same WebKit store as the rest of the browser.
 
 While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
 

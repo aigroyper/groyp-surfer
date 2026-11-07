@@ -87,24 +87,45 @@ extension Color {
 
 /// A small square icon button used in the toolbar.
 struct ChromeButton: View {
-    let symbol: String
+    private let symbol: String
+    /// Draws the Grok mark instead of `symbol`.
+    private let grokMark: Bool
     var help: String = ""
     var isEnabled: Bool = true
     var size: CGFloat = 28
     let action: () -> Void
     @State private var hovering = false
 
+    init(symbol: String = "", grokMark: Bool = false, help: String = "", isEnabled: Bool = true, size: CGFloat = 28, action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.grokMark = grokMark
+        self.help = help
+        self.isEnabled = isEnabled
+        self.size = size
+        self.action = action
+    }
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(isEnabled ? (hovering ? Theme.text : Theme.textSecondary) : Theme.textTertiary.opacity(0.6))
-                .frame(width: size, height: size)
-                .background(
-                    Rectangle()
-                        .fill(hovering && isEnabled ? Theme.surfaceRaised : .clear)
-                )
-                .contentShape(Rectangle())
+            Group {
+                if grokMark {
+                    Image("GrokMark")
+                        .resizable()
+                        .renderingMode(.template)
+                        .scaledToFit()
+                        .frame(width: 15, height: 15)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                }
+            }
+            .foregroundStyle(isEnabled ? (hovering ? Theme.text : Theme.textSecondary) : Theme.textTertiary.opacity(0.6))
+            .frame(width: size, height: size)
+            .background(
+                Rectangle()
+                    .fill(hovering && isEnabled ? Theme.surfaceRaised : .clear)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
