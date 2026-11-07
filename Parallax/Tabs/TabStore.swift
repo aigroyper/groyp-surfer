@@ -68,6 +68,7 @@ final class TabStore: ObservableObject, TabHost {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.objectWillChange.send()
                 self.passwordBridge.applySettings()
                 if !settings.suggestSavedLogins { self.tabs.forEach { $0.autofill = nil } }
             }
@@ -385,5 +386,25 @@ final class TabStore: ObservableObject, TabHost {
         guard let session else { return }
         let snap = snapshot()
         if snap.tabs.isEmpty { session.clear() } else { session.save(snap) }
+    }
+
+    // MARK: Grok panel + local agent
+
+    /// Side-panel Grok page. Created on first use so tests that never open it stay quiet.
+    lazy var grokPanel = GrokPanelSession(host: self)
+
+    func toggleGrokPanel() { settings.grokPanelOpen.toggle() }
+
+    func openGrokPanel() {
+        settings.grokPanelOpen = true
+        if grokPanel.webView.url == nil { grokPanel.webView.load(URLRequest(url: GrokLink.home)) }
+    }
+
+    /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.
+    func startAgent() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-NGAutomation") { return }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        AgentServer.shared.start(store: self)
     }
 }

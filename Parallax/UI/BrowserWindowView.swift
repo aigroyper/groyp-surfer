@@ -10,7 +10,10 @@ struct BrowserWindowView: View {
             if let tab = store.selectedTab {
                 ToolbarView(store: store, tab: tab, downloads: store.downloads)
                 Rectangle().fill(Theme.stroke).frame(height: 1)
-                ContentArea(store: store, tab: tab)
+                HStack(spacing: 0) {
+                    ContentArea(store: store, tab: tab)
+                    GrokPanel(store: store)
+                }
             }
         }
         .background(Theme.window)

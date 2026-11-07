@@ -67,6 +67,8 @@ another Mac, set your own team under *Signing & Capabilities*.
 | Next / previous tab | ⇧⌘] / ⇧⌘[, ⌃⇥ / ⌃⇧⇥ |
 | Select tab 1–8 / last tab | ⌘1…⌘8 / ⌘9 |
 | Find in page / next / previous | ⌘F / ⌘G / ⇧⌘G (Esc closes) |
+| Open or collapse the Grok panel | ⌥⌘G |
+| Open or collapse the Grok panel | ⌥⌘G |
 | Zoom in / out / actual size | ⌘+ / ⌘− / ⌘0 |
 | Open link in background / foreground tab | ⌘-click / ⇧⌘-click (or middle-click) |
 | Open Apple Passwords for this site / fill login field from clipboard | ⌥⇧⌘P / ⌥⌘P |
@@ -139,6 +141,22 @@ Known ambiguity: a file name whose extension is also a country-code TLD (`readme
 `setup.sh`, `script.py`) is treated as a website, as in other browsers. To send it to Grok
 instead, use the start page's Grok field, which always sends the text as a prompt.
 Uncommon gTLDs outside the built-in list need an explicit `https://`.
+
+## Grok panel and the Cursor agent
+
+⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. **New chat** in the column header goes to grok.com. Sign in once there and the session is the same WebKit store as the rest of the browser.
+
+While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
+
+The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
+
+## Grok panel and the Cursor agent
+
+⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. **New chat** in the column header goes to grok.com. Sign in once there and the session is the same WebKit store as the rest of the browser.
+
+While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
+
+The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
 
 ## Grok integration
 

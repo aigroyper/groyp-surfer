@@ -76,6 +76,10 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Ask Grok…") { store.requestAddressFocus() }
                 .keyboardShortcut("k", modifiers: .command)
+            Button(store.settings.grokPanelOpen ? "Collapse Grok Panel" : "Grok Panel") {
+                store.toggleGrokPanel()
+            }
+            .keyboardShortcut("g", modifiers: [.command, .option])
         }
 
         CommandGroup(before: .windowList) {

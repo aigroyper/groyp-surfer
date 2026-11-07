@@ -78,6 +78,8 @@ final class BrowserSettings: ObservableObject {
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
     /// Show the "Ask Grok" prompt on the new-tab page.
     @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
+    /// Collapsible Grok side panel.
+    @Published var grokPanelOpen: Bool { didSet { defaults.set(grokPanelOpen, forKey: Keys.grokPanel) } }
     /// Link tiles on the new-tab page, in display order.
     @Published var startShortcuts: [StartShortcut] {
         didSet { defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts) }
@@ -93,6 +95,7 @@ final class BrowserSettings: ObservableObject {
         static let requireAuth = "settings.passwords.requireAuthToFill"
         static let appearance = "settings.appearance"
         static let showGrok = "settings.newTab.showGrokPrompt"
+        static let grokPanel = "settings.grokPanelOpen"
         static let shortcuts = "settings.newTab.shortcuts"
     }
 
@@ -105,6 +108,7 @@ final class BrowserSettings: ObservableObject {
         requireAuthToFill = bool(Keys.requireAuth, false)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         showGrokPrompt = bool(Keys.showGrok, true)
+        grokPanelOpen = bool(Keys.grokPanel, false)
         startShortcuts = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
     }

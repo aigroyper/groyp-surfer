@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "parallax": {
+      "command": "/usr/bin/python3",
+      "args": ["/Users/local-user/Projects/Parallax/scripts/parallax-mcp.py"]
+    }
+  }
+}

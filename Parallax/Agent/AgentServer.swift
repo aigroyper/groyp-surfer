@@ -1,0 +1,120 @@
+import Foundation
+import Network
+
+/// Localhost HTTP endpoint the Parallax MCP process forwards tool calls to.
+/// Binds 127.0.0.1 only. The bearer token is written next to the port in the app's
+/// Application Support folder; the MCP script reads it, callers never see it.
+@MainActor
+final class AgentServer {
+    static let shared = AgentServer()
+
+    private var listener: NWListener?
+    private weak var store: TabStore?
+    private let token = UUID().uuidString + UUID().uuidString
+
+    static var statusFile: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("Parallax/agent.json")
+    }
+
+    func start(store: TabStore) {
+        self.store = store
+        guard listener == nil else { return }
+        do {
+            let params = NWParameters.tcp
+            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 0)
+            params.allowLocalEndpointReuse = true
+            let listener = try NWListener(using: params)
+            listener.newConnectionHandler = { [weak self] connection in
+                connection.start(queue: .main)
+                MainActor.assumeIsolated { self?.receive(connection, buffer: Data()) }
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated {
+                    if case .ready = state, let port = listener.port?.rawValue {
+                        self?.writeStatus(port: Int(port))
+                    }
+                }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
+        } catch {
+            store.post(Notice(text: "Grok bot connection failed to start", symbol: "bolt.slash", kind: .error))
+        }
+    }
+
+    private func writeStatus(port: Int) {
+        let file = Self.statusFile
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let body: [String: Any] = ["port": port, "token": token]
+        if let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted]) {
+            try? data.write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+    }
+
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, complete, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                var buffer = buffer
+                if let data { buffer.append(data) }
+                if let request = HTTPRequest(buffer) {
+                    Task { await self.respond(connection, request: request) }
+                } else if complete || buffer.count > 2_000_000 {
+                    connection.cancel()
+                } else {
+                    self.receive(connection, buffer: buffer)
+                }
+            }
+        }
+    }
+
+    private func respond(_ connection: NWConnection, request: HTTPRequest) async {
+        let result: [String: Any]
+        if request.token != token {
+            result = ["ok": false, "error": "Unauthorized"]
+        } else if request.path != "/v1/call" {
+            result = ["ok": false, "error": "Not found"]
+        } else if let store {
+            let name = request.json["tool"] as? String ?? ""
+            let args = request.json["arguments"] as? [String: Any] ?? [:]
+            result = await AgentActions.perform(name, args, store: store)
+        } else {
+            result = ["ok": false, "error": "Browser window is gone"]
+        }
+        let body = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
+        var header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        var bytes = Data(header.utf8)
+        bytes.append(body)
+        connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
+    }
+}
+
+private struct HTTPRequest {
+    var path: String
+    var token: String?
+    var json: [String: Any]
+
+    init?(_ data: Data) {
+        guard let headerEnd = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let head = String(data: data[..<headerEnd.lowerBound], encoding: .utf8) ?? ""
+        let lines = head.components(separatedBy: "\r\n")
+        guard let start = lines.first?.split(separator: " ") , start.count >= 2 else { return nil }
+        path = String(start[1])
+        var length = 0
+        var token: String?
+        for line in lines.dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { continue }
+            if parts[0].caseInsensitiveCompare("Content-Length") == .orderedSame { length = Int(parts[1]) ?? 0 }
+            if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame { token = parts[1].replacingOccurrences(of: "Bearer ", with: "") }
+        }
+        let bodyStart = headerEnd.upperBound
+        guard data.count >= bodyStart + length else { return nil }
+        let body = data[bodyStart..<(bodyStart + length)]
+        self.token = token
+        json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+    }
+}
