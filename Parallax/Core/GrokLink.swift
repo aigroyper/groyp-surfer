@@ -7,6 +7,7 @@ import Foundation
 /// running app (see README "Grok integration") rather than assumed.
 enum GrokLink {
     static let home = URL(string: "https://grok.com/")!
+    static let connectors = URL(string: "https://grok.com/connectors")!
 
     /// RFC 3986 "unreserved" characters. Everything else, including `+`, `&`, `=`, `#`, `%`,
     /// spaces and newlines, is percent-encoded so the prompt survives byte-for-byte.

@@ -1,10 +1,13 @@
 import AppKit
 import WebKit
 
-/// What the local agent (Cursor's Grok bot, via the MCP bridge) can do in this window.
+/// What Grok (through the connector) and the local bot can do in this window.
 @MainActor
 enum AgentActions {
-    static func perform(_ name: String, _ args: [String: Any], store: TabStore) async -> [String: Any] {
+    private static let world = WKContentWorld.world(name: "parallax.agent")
+
+    static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
+        if let denied = await gate(name, args, store: store, caller: caller) { return denied }
         switch name {
         case "status":
             return [
@@ -18,6 +21,7 @@ enum AgentActions {
         case "new_tab":
             let url = (args["url"] as? String).flatMap(httpURL)
             let tab = store.newTab(url: url, focusAddressBar: false)
+            if url != nil { await settle(tab.webView) }
             return ["ok": true, "tab": tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)]
         case "select_tab":
             guard let tab = resolve(args, store: store, fallbackSelected: false) else { return error("No tab matches that id or index") }
@@ -33,19 +37,27 @@ enum AgentActions {
             guard let tab else { return error("No tab") }
             store.select(tab)
             tab.load(url)
+            await settle(tab.webView)
             return ["ok": true, "url": url.absoluteString, "tab": tab.id.uuidString]
         case "back":
             guard let tab = page(args, store: store) else { return error("No tab") }
-            tab.goBack(); return ["ok": true]
+            tab.goBack()
+            await settle(tab.webView)
+            return ["ok": true]
         case "forward":
             guard let tab = page(args, store: store) else { return error("No tab") }
-            tab.goForward(); return ["ok": true]
+            tab.goForward()
+            await settle(tab.webView)
+            return ["ok": true]
         case "reload":
             guard let tab = page(args, store: store) else { return error("No tab") }
-            tab.reload(); return ["ok": true]
+            tab.reload()
+            await settle(tab.webView)
+            return ["ok": true]
         case "stop":
             guard let tab = page(args, store: store) else { return error("No tab") }
-            tab.stop(); return ["ok": true]
+            tab.stop()
+            return ["ok": true]
         case "read_page":
             return await read(surface(args, store: store))
         case "click":
@@ -70,14 +82,75 @@ enum AgentActions {
             guard let prompt = args["prompt"] as? String, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return error("Need prompt")
             }
-            store.openGrokPanel()
-            store.grokPanel.loadPrompt(prompt)
-            return ["ok": true, "url": GrokLink.promptURL(prompt).absoluteString]
+            return await store.askInPanel(prompt, includePage: false)
         case "read_grok":
             store.openGrokPanel()
             return await read(.web(store.grokPanel.webView))
         default:
             return error("Unknown tool \(name)")
+        }
+    }
+
+    /// Title, URL, and control ids for the tab the user is looking at.
+    static func brief(_ tab: BrowserTab) async -> (title: String, url: String, controls: [GrokPrompt.Control]) {
+        let snapshot = await read(.tab(tab))
+        let title = (snapshot["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
+        let url = (snapshot["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayURL?.absoluteString ?? ""
+        let controls = (snapshot["elements"] as? [[String: Any]] ?? []).compactMap { item -> GrokPrompt.Control? in
+            guard let id = item["id"] as? String else { return nil }
+            return GrokPrompt.Control(id: id, kind: item["kind"] as? String ?? "control", label: item["label"] as? String ?? "")
+        }
+        return (title, url, controls)
+    }
+
+    // MARK: Permission gate
+
+    /// Nil when the action may proceed. An error dictionary when it must not.
+    private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
+        let host = actionHost(name, args, store: store)
+        switch AgentPermission.decide(tool: name, caller: caller, host: host, allowedHosts: Set(store.settings.agentAllowedHosts), tunnelEval: store.settings.allowTunnelEval) {
+        case .allow:
+            return nil
+        case .deny:
+            return error("Scripting from the Grok connector is off. Turn it on in Settings → General → Grok connector.")
+        case .ask:
+            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host), host: host)
+            switch choice {
+            case .once: return nil
+            case .always:
+                store.settings.allowAgent(host: host)
+                return nil
+            case .deny:
+                return error("You denied this action")
+            }
+        }
+    }
+
+    private static func actionHost(_ name: String, _ args: [String: Any], store: TabStore) -> String {
+        if name == "navigate" || name == "new_tab" {
+            if let raw = args["url"] as? String, let url = httpURL(raw) { return AgentPermission.host(of: url) }
+        }
+        if (args["target"] as? String)?.lowercased() == "grok" { return "grok.com" }
+        let tab = resolve(args, store: store, fallbackSelected: true) ?? store.selectedTab
+        return AgentPermission.host(of: tab?.displayURL)
+    }
+
+    private static func actionDetail(_ name: String, _ args: [String: Any], host: String) -> String {
+        let site = host.isEmpty ? "this tab" : host
+        switch name {
+        case "navigate": return "Go to \(args["url"] as? String ?? site)"
+        case "new_tab": return args["url"] == nil ? "Open a new tab" : "Open a tab to \(args["url"] as? String ?? "")"
+        case "close_tab": return "Close the tab on \(site)"
+        case "back": return "Go back on \(site)"
+        case "forward": return "Go forward on \(site)"
+        case "reload": return "Reload \(site)"
+        case "click":
+            let which = (args["ref"] as? String) ?? (args["text"] as? String) ?? (args["selector"] as? String) ?? "a control"
+            return "Click \(which) on \(site)"
+        case "type_text": return "Type into \(site)"
+        case "press_key": return "Press \(args["key"] as? String ?? "a key") on \(site)"
+        case "eval": return "Run a script on \(site)"
+        default: return "Change \(site)"
         }
     }
 
@@ -144,18 +217,67 @@ enum AgentActions {
         return nil
     }
 
+    private static func settle(_ webView: WKWebView) async {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let start = Date()
+        while webView.isLoading, Date().timeIntervalSince(start) < 12 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 180_000_000)
+    }
+
     // MARK: Page scripting
+
+    private static let snapshotJS = """
+    (() => {
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return false;
+        const s = getComputedStyle(el);
+        return s.visibility !== "hidden" && s.display !== "none";
+      };
+      const interesting = (el) => {
+        const tag = el.tagName;
+        if (tag === "A" || tag === "BUTTON" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "SUMMARY") return true;
+        const role = (el.getAttribute("role") || "").toLowerCase();
+        if (["button","link","textbox","searchbox","combobox","checkbox","radio","menuitem","tab","switch"].includes(role)) return true;
+        return el.isContentEditable === true;
+      };
+      const labelOf = (el) => {
+        const bits = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.innerText, el.value, el.getAttribute("title"), el.getAttribute("alt")];
+        const text = (bits.find((v) => v && String(v).trim()) || el.tagName).replace(/\\s+/g, " ").trim();
+        return text.slice(0, 80);
+      };
+      const all = [];
+      const walk = (root) => {
+        const nodes = root.querySelectorAll ? root.querySelectorAll("*") : [];
+        for (const el of nodes) {
+          if (el.shadowRoot) walk(el.shadowRoot);
+          if (interesting(el) && visible(el)) all.push(el);
+        }
+      };
+      walk(document);
+      if (!globalThis.__pxRefs) globalThis.__pxRefs = new Map();
+      globalThis.__pxRefs.clear();
+      const elements = [];
+      for (const el of all) {
+        if (elements.length >= 60) break;
+        const id = "e" + (elements.length + 1);
+        globalThis.__pxRefs.set(id, el);
+        elements.push({id, kind: (el.getAttribute("role") || el.tagName).toLowerCase(), label: labelOf(el)});
+      }
+      return JSON.stringify({
+        title: document.title || "",
+        url: location.href,
+        text: (document.body && document.body.innerText || "").slice(0, 12000),
+        elements
+      });
+    })()
+    """
 
     private static func read(_ surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
-        let js = """
-        (() => JSON.stringify({
-          title: document.title || "",
-          url: location.href,
-          text: (document.body && document.body.innerText || "").slice(0, 20000)
-        }))()
-        """
-        guard let raw = await evalRaw(js, webView: surface.webView),
+        guard let raw = await evalRaw(snapshotJS, webView: surface.webView, isolated: true),
               let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return error("Page had no document yet")
@@ -167,81 +289,106 @@ enum AgentActions {
 
     private static func click(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
+        let ref = args["ref"] as? String ?? ""
         let selector = args["selector"] as? String ?? ""
         let text = args["text"] as? String ?? ""
-        guard !selector.isEmpty || !text.isEmpty else { return error("Need selector or text") }
+        guard !ref.isEmpty || !selector.isEmpty || !text.isEmpty else { return error("Need ref, selector, or text") }
         let js = """
         (() => {
+          const ref = \(json(ref));
           const selector = \(json(selector));
           const text = \(json(text)).trim().toLowerCase();
           const visible = (el) => {
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.height > 0;
           };
-          let el = selector ? document.querySelector(selector) : null;
+          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
+          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
+          if (!el && selector) el = document.querySelector(selector);
           if (!el && text) {
-            const all = document.querySelectorAll("a, button, input, [role=button], summary, label");
-            el = [...all].find((n) => visible(n) && (n.innerText || n.value || n.getAttribute("aria-label") || "").trim().toLowerCase().includes(text));
+            const all = [];
+            const walk = (root) => {
+              const nodes = root.querySelectorAll ? root.querySelectorAll("a, button, input, textarea, select, summary, [role=button], [role=link]") : [];
+              for (const n of nodes) { if (n.shadowRoot) walk(n.shadowRoot); all.push(n); }
+            };
+            walk(document);
+            el = all.find((n) => visible(n) && (n.innerText || n.value || n.getAttribute("aria-label") || "").trim().toLowerCase().includes(text));
           }
-          if (!el) return JSON.stringify({ok:false, error:"not found"});
+          if (!el || !el.isConnected) return JSON.stringify({ok:false, error:"not found"});
           el.scrollIntoView({block:"center", inline:"center"});
           el.click();
-          return JSON.stringify({ok:true, tag: el.tagName, text: (el.innerText || el.value || "").slice(0, 120)});
+          return JSON.stringify({ok:true, ref, tag: el.tagName, text: (el.innerText || el.value || "").slice(0, 120)});
         })()
         """
-        return await jsonResult(js, webView: surface.webView)
+        let result = await jsonResult(js, webView: surface.webView, isolated: true)
+        await settle(surface.webView)
+        return result
     }
 
     private static func type(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
         guard let text = args["text"] as? String else { return error("Need text") }
+        let ref = args["ref"] as? String ?? ""
         let selector = args["selector"] as? String ?? ""
         let submit = (args["submit"] as? Bool) ?? ((args["submit"] as? NSNumber)?.boolValue ?? false)
         let js = """
         (() => {
+          const ref = \(json(ref));
           const selector = \(json(selector));
           const text = \(json(text));
           const submit = \(submit ? "true" : "false");
-          const el = selector ? document.querySelector(selector) : document.activeElement;
+          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
+          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
+          if (!el) el = selector ? document.querySelector(selector) : document.activeElement;
           if (!el) return JSON.stringify({ok:false, error:"no field"});
           el.focus();
-          const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-          if (setter && ("value" in el)) setter.call(el, text);
-          else if ("value" in el) el.value = text;
-          else el.textContent = text;
-          el.dispatchEvent(new Event("input", {bubbles:true}));
-          el.dispatchEvent(new Event("change", {bubbles:true}));
+          if (el.isContentEditable) {
+            el.textContent = text;
+            el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text}));
+          } else {
+            const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+            if (setter && ("value" in el)) setter.call(el, text);
+            else if ("value" in el) el.value = text;
+            else el.textContent = text;
+            el.dispatchEvent(new Event("input", {bubbles:true}));
+            el.dispatchEvent(new Event("change", {bubbles:true}));
+          }
           if (submit) {
             if (el.form && el.form.requestSubmit) el.form.requestSubmit();
             else el.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", code:"Enter", bubbles:true}));
           }
-          return JSON.stringify({ok:true});
+          return JSON.stringify({ok:true, ref});
         })()
         """
-        return await jsonResult(js, webView: surface.webView)
+        return await jsonResult(js, webView: surface.webView, isolated: true)
     }
 
     private static func press(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
         guard let key = args["key"] as? String, !key.isEmpty else { return error("Need key") }
+        let ref = args["ref"] as? String ?? ""
         let js = """
         (() => {
           const key = \(json(key));
-          const el = document.activeElement || document.body;
+          const ref = \(json(ref));
+          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
+          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
+          el = el || document.activeElement || document.body;
+          el.focus();
           el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true}));
           el.dispatchEvent(new KeyboardEvent("keyup", {key, bubbles:true}));
-          return JSON.stringify({ok:true, key});
+          return JSON.stringify({ok:true, key, ref});
         })()
         """
-        return await jsonResult(js, webView: surface.webView)
+        return await jsonResult(js, webView: surface.webView, isolated: true)
     }
 
     private static func eval(_ script: String, on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
         guard script.count < 100_000 else { return error("Script too long") }
         let wrapped = "(() => { try { const v = (\(script)); return JSON.stringify({ok:true, value: v === undefined ? null : v}); } catch (e) { return JSON.stringify({ok:false, error: String(e)}); } })()"
-        return await jsonResult(wrapped, webView: surface.webView)
+        return await jsonResult(wrapped, webView: surface.webView, isolated: false)
     }
 
     private static func shot(_ surface: Surface?) async -> [String: Any] {
@@ -275,8 +422,8 @@ enum AgentActions {
         return out
     }
 
-    private static func jsonResult(_ js: String, webView: WKWebView) async -> [String: Any] {
-        guard let raw = await evalRaw(js, webView: webView),
+    private static func jsonResult(_ js: String, webView: WKWebView, isolated: Bool) async -> [String: Any] {
+        guard let raw = await evalRaw(js, webView: webView, isolated: isolated),
               let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return error("Script returned nothing")
@@ -284,12 +431,22 @@ enum AgentActions {
         return obj
     }
 
-    private static func evalRaw(_ js: String, webView: WKWebView) async -> String? {
+    private static func evalRaw(_ js: String, webView: WKWebView, isolated: Bool) async -> String? {
         await withCheckedContinuation { cont in
-            webView.evaluateJavaScript(js) { value, _ in
+            let finish: (Any?) -> Void = { value in
                 if let s = value as? String { cont.resume(returning: s) }
                 else if let value { cont.resume(returning: String(describing: value)) }
                 else { cont.resume(returning: nil) }
+            }
+            if isolated {
+                webView.evaluateJavaScript(js, in: nil, in: world) { result in
+                    switch result {
+                    case .success(let value): finish(value)
+                    case .failure: finish(nil)
+                    }
+                }
+            } else {
+                webView.evaluateJavaScript(js) { value, _ in finish(value) }
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// Starts the Grok connector tunnel (outside the sandbox) and reads the URL it publishes.
 @MainActor
@@ -6,12 +7,19 @@ final class TunnelLauncher: ObservableObject {
     static let shared = TunnelLauncher()
 
     @Published private(set) var url: String?
+    @Published private(set) var stable = false
     @Published private(set) var detail = "Starting connector…"
+    @Published private(set) var signedIn = false
+    @Published private(set) var lastCall: Date?
 
     private var poll: Timer?
 
+    private static var supportDirectory: URL {
+        AgentServer.statusFile.deletingLastPathComponent()
+    }
+
     private static var tunnelFile: URL {
-        AgentServer.statusFile.deletingLastPathComponent().appendingPathComponent("tunnel.json")
+        supportDirectory.appendingPathComponent("tunnel.json")
     }
 
     private var hookURL: URL? {
@@ -22,6 +30,7 @@ final class TunnelLauncher: ObservableObject {
 
     func start() {
         refresh()
+        refreshAccount()
         if poll == nil {
             poll = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -35,17 +44,48 @@ final class TunnelLauncher: ObservableObject {
         task.execute(withArguments: []) { _ in }
     }
 
+    /// Asks the hook to replace the running tunnel. Used after a named-tunnel config is added.
+    func restart() {
+        let flag = Self.supportDirectory.appendingPathComponent("restart-tunnel")
+        try? FileManager.default.createDirectory(at: flag.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("restart".utf8).write(to: flag)
+        start()
+        detail = "Restarting the connector…"
+    }
+
     func copyURL() {
         guard let url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
     }
 
+    func refreshAccount() {
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            let noise: Set<String> = ["__cf_bm", "cf_clearance", "_cfuvid", "__cflb"]
+            let signed = cookies.contains { cookie in
+                let domain = cookie.domain.lowercased()
+                let grok = domain == "grok.com" || domain.hasSuffix(".grok.com") || domain == "x.ai" || domain.hasSuffix(".x.ai")
+                return grok && !noise.contains(cookie.name)
+            }
+            Task { @MainActor in self.signedIn = signed }
+        }
+    }
+
     private func refresh() {
+        if let data = try? Data(contentsOf: Self.supportDirectory.appendingPathComponent("connector.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let stamp = json["lastCall"] as? String {
+            lastCall = ISO8601DateFormatter().date(from: stamp)
+        }
         guard let data = try? Data(contentsOf: Self.tunnelFile),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = json["url"] as? String, value.hasPrefix("https://") else { return }
         url = value
-        detail = "Paste into Grok → Custom Connector"
+        stable = json["stable"] as? Bool ?? false
+        if stable {
+            detail = "This address stays put. Paste it once into Grok → Custom Connector, and name it Parallax."
+        } else {
+            detail = "This address changes when the quick tunnel restarts. Add a named Cloudflare tunnel to keep it."
+        }
     }
 }

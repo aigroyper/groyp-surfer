@@ -57,6 +57,11 @@ EOF
 #!/bin/bash
 # Installed by $REPO/scripts/install.sh. Parallax runs this outside the sandbox.
 PIDFILE="$REPO/build/tunnel.pid"
+RESTART="\$HOME/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/restart-tunnel"
+if [[ -f "\$RESTART" ]]; then
+  rm -f "\$RESTART"
+  if [[ -f "\$PIDFILE" ]]; then kill "\$(cat "\$PIDFILE")" 2>/dev/null || true; rm -f "\$PIDFILE"; sleep 0.3; fi
+fi
 if [[ -f "\$PIDFILE" ]] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; then exit 0; fi
 mkdir -p "$REPO/build"
 /usr/bin/nohup /usr/bin/python3 "$REPO/scripts/parallax-tunnel.py" >>"$REPO/build/tunnel.log" 2>&1 &

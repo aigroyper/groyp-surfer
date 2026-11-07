@@ -2,11 +2,16 @@
 """Public MCP SSE endpoint for the Grok panel's Custom Connector.
 
 Serves the same tools as parallax-mcp.py on 127.0.0.1, then opens a
-Cloudflare quick tunnel and writes the https URL next to agent.json.
+Cloudflare tunnel and writes the https URL next to agent.json.
 The URL includes the bearer token. Grok's servers cannot see localhost.
+
+A named tunnel is used when ~/Library/Application Support/Parallax/cloudflared/config.yml
+contains `tunnel`, `credentials-file`, and `hostname`. That hostname stays put.
+Otherwise a quick tunnel is used and the address changes every start.
 """
 
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -15,6 +20,8 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+os.environ["PARALLAX_VIA"] = "tunnel"
 
 import importlib.util
 
@@ -127,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+NAMED_CONFIG = Path.home() / "Library/Application Support/Parallax/cloudflared/config.yml"
+
+
 def find_cloudflared():
     candidates = [
         Path("/opt/homebrew/bin/cloudflared"),
@@ -139,44 +149,118 @@ def find_cloudflared():
     return None
 
 
+def parse_named_config(text):
+    """Pull tunnel id, credentials path, and hostname out of a cloudflared config."""
+    tunnel = creds = hostname = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("-"):
+            line = line.lstrip("-").strip()
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        value = value.strip().strip("'\"")
+        if key == "tunnel" and tunnel is None:
+            tunnel = value
+        elif key == "credentials-file" and creds is None:
+            creds = value
+        elif key == "hostname" and hostname is None:
+            hostname = value
+    if not tunnel or not hostname:
+        return None
+    return tunnel, creds, hostname
+
+
+def publish(public, stable):
+    info = mcp.status() or {}
+    url = f"{public}/sse?token={urllib.parse.quote(info.get('token', ''))}"
+    TUNNEL_FILE.parent.mkdir(parents=True, exist_ok=True)
+    TUNNEL_FILE.write_text(json.dumps({"url": url, "stable": stable}, indent=2))
+    TUNNEL_FILE.chmod(0o600)
+    print(url, flush=True)
+
+
+def watch_log(proc, ready):
+    log = Path(__file__).resolve().parents[1] / "build" / "tunnel.log"
+    for line in proc.stdout:
+        try:
+            with log.open("a") as fh:
+                fh.write(line)
+        except OSError:
+            pass
+        lowered = line.lower()
+        if ready["url"] is None and "trycloudflare.com" in line:
+            for part in line.split():
+                if part.startswith("https://") and "trycloudflare.com" in part:
+                    ready["url"] = part.strip().rstrip("/")
+        if "registered tunnel connection" in lowered or "connection registered" in lowered:
+            ready["registered"] = True
+
+
+def start_process(binary, args):
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    ready = {"url": None, "registered": False}
+    threading.Thread(target=watch_log, args=(proc, ready), daemon=True).start()
+    return proc, ready
+
+
+def open_named(binary, port):
+    parsed = parse_named_config(NAMED_CONFIG.read_text()) if NAMED_CONFIG.is_file() else None
+    if not parsed:
+        return None
+    tunnel, creds, hostname = parsed
+    if creds and not Path(creds).is_absolute():
+        creds = str((NAMED_CONFIG.parent / creds).resolve())
+    generated = Path(__file__).resolve().parents[1] / "build" / "cloudflared.yml"
+    generated.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"tunnel: {tunnel}"]
+    if creds:
+        lines.append(f"credentials-file: {creds}")
+    lines += [
+        "ingress:",
+        f"  - hostname: {hostname}",
+        f"    service: http://127.0.0.1:{port}",
+        "  - service: http_status:404",
+        "",
+    ]
+    generated.write_text("\n".join(lines))
+    proc, ready = start_process(binary, [binary, "tunnel", "--config", str(generated), "--no-autoupdate", "run"])
+    for _ in range(80):
+        if ready["registered"]:
+            publish(f"https://{hostname}", stable=True)
+            return proc
+        if proc.poll() is not None:
+            break
+        threading.Event().wait(0.25)
+    proc.terminate()
+    return None
+
+
+def open_quick(binary, port):
+    proc, ready = start_process(
+        binary,
+        [binary, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate", "--protocol", "http2"],
+    )
+    for _ in range(40):
+        if ready["url"]:
+            publish(ready["url"], stable=False)
+            return proc
+        if proc.poll() is not None:
+            break
+        threading.Event().wait(0.25)
+    raise SystemExit("cloudflared did not return a URL")
+
+
 def open_tunnel(port):
     binary = find_cloudflared()
     if not binary:
         raise SystemExit("cloudflared is not installed")
-    proc = subprocess.Popen(
-        [binary, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate", "--protocol", "http2"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    public = None
-    def watch():
-        nonlocal public
-        log = Path(__file__).resolve().parents[1] / "build" / "tunnel.log"
-        for line in proc.stdout:
-            try:
-                with log.open("a") as fh:
-                    fh.write(line)
-            except OSError:
-                pass
-            if public is None and "trycloudflare.com" in line:
-                for part in line.split():
-                    if part.startswith("https://") and "trycloudflare.com" in part:
-                        public = part.strip().rstrip("/")
-    threading.Thread(target=watch, daemon=True).start()
-    for _ in range(40):
-        if public:
-            break
-        threading.Event().wait(0.25)
-    if not public:
-        raise SystemExit("cloudflared did not return a URL")
-    info = mcp.status() or {}
-    url = f"{public}/sse?token={urllib.parse.quote(info.get('token', ''))}"
-    TUNNEL_FILE.parent.mkdir(parents=True, exist_ok=True)
-    TUNNEL_FILE.write_text(json.dumps({"url": url}))
-    TUNNEL_FILE.chmod(0o600)
-    print(url, flush=True)
-    return proc
+    named = open_named(binary, port)
+    if named is not None:
+        return named
+    return open_quick(binary, port)
 
 
 def main():

@@ -7,6 +7,7 @@ running, tools return that error instead of failing the protocol.
 """
 
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -28,10 +29,10 @@ TOOLS = [
     ("forward", "Go forward in a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
     ("reload", "Reload a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
     ("stop", "Stop loading a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
-    ("read_page", "Title, URL, and visible text of a tab, or the Grok panel when target is grok.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("click", "Click an element by CSS selector or visible text.", {"selector": {"type": "string"}, "text": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("type_text", "Type into the focused field, or the field matching selector. submit presses Enter / submits the form.", {"text": {"type": "string"}, "selector": {"type": "string"}, "submit": {"type": "boolean"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("press_key", "Dispatch a key (Enter, Escape, Tab, ArrowDown, …) to the focused element.", {"key": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("read_page", "Title, URL, visible text, and numbered controls (e1, e2, …). Use those ids with click, type_text, and press_key. target grok reads the panel.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("click", "Click a control. Pass ref from read_page. selector or visible text are fallbacks.", {"ref": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("type_text", "Type into a control. Pass ref from read_page, or selector. submit presses Enter / submits the form.", {"text": {"type": "string"}, "ref": {"type": "string"}, "selector": {"type": "string"}, "submit": {"type": "boolean"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("press_key", "Dispatch a key (Enter, Escape, Tab, ArrowDown, …). Pass ref to focus that control first.", {"key": {"type": "string"}, "ref": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
     ("eval", "Run a JavaScript expression in the page and return its value.", {"script": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
     ("screenshot", "PNG screenshot of a tab, or the Grok panel when target is grok.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
     ("grok_panel", "Open, collapse, or toggle the Grok side panel.", {"state": {"type": "string", "enum": ["open", "collapse", "toggle"]}}),
@@ -54,13 +55,16 @@ def call(name, arguments):
     if not info:
         return {"ok": False, "error": "Parallax isn't running. Launch the app, then try again."}
     body = json.dumps({"tool": name, "arguments": arguments or {}}).encode()
+    headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
+    if os.environ.get("PARALLAX_VIA") == "tunnel":
+        headers["X-Parallax-Via"] = "tunnel"
     req = urllib.request.Request(
         f"http://127.0.0.1:{info['port']}/v1/call",
         data=body,
-        headers={"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"},
+        headers=headers,
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=120) as resp:
             return json.loads(resp.read().decode())
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         return {"ok": False, "error": f"Parallax didn't answer: {exc}"}

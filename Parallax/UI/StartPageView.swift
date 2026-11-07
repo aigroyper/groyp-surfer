@@ -21,7 +21,7 @@ struct StartPageView: View {
                         promptField
                             .frame(maxWidth: 640)
                             .padding(.horizontal, 32)
-                        Text("Opens in this tab on grok.com · Press ⌘L to use the address bar")
+                        Text("Opens in the Grok panel · Press ⌘L to use the address bar")
                             .font(.ui(11.5))
                             .foregroundStyle(Theme.textTertiary)
                             .padding(.top, 12)
@@ -131,20 +131,27 @@ private struct ShortcutGlyph: View {
     let shortcut: StartShortcut
 
     var tint: Color {
+        if shortcut.usesAFMark { return Theme.text }
         switch shortcut.id {
-        case "x": Theme.text
-        case "youtube": Color(hex: 0xFF4E45)
-        case "amazon": Color(hex: 0xFFA43A)
-        default: Theme.textSecondary
+        case "x": return Theme.text
+        case "youtube": return Color(hex: 0xFF4E45)
+        case "amazon": return Color(hex: 0xFFA43A)
+        default: return Theme.textSecondary
         }
     }
 
     var body: some View {
-        switch shortcut.id {
-        case "x": Text("𝕏").font(.system(size: 22, weight: .bold))
-        case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 22, weight: .semibold))
-        case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 20, weight: .semibold))
-        default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
+        if shortcut.usesAFMark {
+            Text("AF")
+                .font(.system(size: 17, weight: .black))
+                .tracking(-0.6)
+        } else {
+            switch shortcut.id {
+            case "x": Text("𝕏").font(.system(size: 22, weight: .bold))
+            case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 22, weight: .semibold))
+            case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 20, weight: .semibold))
+            default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
+            }
         }
     }
 }

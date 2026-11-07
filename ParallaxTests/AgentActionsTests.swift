@@ -45,7 +45,38 @@ final class AgentActionsTests: XCTestCase {
         let result = await AgentActions.perform("ask_grok", ["prompt": "hello & world"], store: store)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertTrue(store.settings.grokPanelOpen)
-        let url = result["url"] as? String ?? ""
-        XCTAssertTrue(url.contains("grok.com/?q=hello%20%26%20world"))
+        if (result["method"] as? String) == "url" {
+            XCTAssertTrue((result["url"] as? String ?? "").contains("hello%20%26%20world"))
+        } else {
+            XCTAssertEqual(result["method"] as? String, "composer")
+        }
+    }
+
+    func testTunnelClickIsDeniedUntilAllowed() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.tabs[0].load(URL(string: "https://www.example.com/item")!)
+        let denied = await AgentActions.perform("click", ["ref": "e1"], store: store, caller: .tunnel)
+        XCTAssertEqual(denied["ok"] as? Bool, false)
+        XCTAssertEqual(denied["error"] as? String, "You denied this action")
+        XCTAssertEqual(prompter.asked, ["Grok wants to click"])
+
+        prompter.choice = 2
+        let allowed = await AgentActions.perform("type_text", ["text": "hi", "ref": "e1"], store: store, caller: .tunnel)
+        XCTAssertEqual(store.settings.agentAllowedHosts, ["example.com"])
+        // The page has no document, so the action fails after the gate lets it through.
+        XCTAssertEqual(allowed["ok"] as? Bool, false)
+        XCTAssertNotEqual(allowed["error"] as? String, "You denied this action")
+
+        let again = await AgentActions.perform("click", ["text": "Go"], store: store, caller: .tunnel)
+        XCTAssertNotEqual(again["error"] as? String, "You denied this action")
+        XCTAssertEqual(prompter.asked, ["Grok wants to click", "Grok wants to type"])
+    }
+
+    func testTunnelEvalStaysOff() async {
+        let store = store()
+        let result = await AgentActions.perform("eval", ["script": "1"], store: store, caller: .tunnel)
+        XCTAssertEqual(result["ok"] as? Bool, false)
+        XCTAssertTrue((result["error"] as? String ?? "").contains("connector"))
     }
 }

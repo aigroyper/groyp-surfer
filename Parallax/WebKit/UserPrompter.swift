@@ -8,6 +8,8 @@ protocol UserPrompting: AnyObject {
                  style: NSAlert.Style, completion: @escaping (Bool) -> Void)
     func alert(title: String, message: String, completion: @escaping () -> Void)
     func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void)
+    /// Returns the index of the chosen option. The first option is the default.
+    func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void)
 }
 
 /// NSAlert-backed prompts, shown as sheets on the browser window. Requests queue so that
@@ -66,6 +68,26 @@ final class AlertPrompter: UserPrompting {
         }
     }
 
+    func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
+        enqueue { [weak self] window, finished in
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = title
+            a.informativeText = message
+            for option in options.prefix(3) { a.addButton(withTitle: option) }
+            self?.run(a, on: window) { resp in
+                let index: Int
+                switch resp {
+                case .alertSecondButtonReturn: index = 1
+                case .alertThirdButtonReturn: index = 2
+                default: index = 0
+                }
+                completion(index)
+                finished()
+            }
+        }
+    }
+
     func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void) {
         enqueue { [weak self] window, finished in
             let a = NSAlert()
@@ -89,6 +111,8 @@ final class AlertPrompter: UserPrompting {
 @MainActor
 final class ScriptedPrompter: UserPrompting {
     var answer: Bool
+    /// Index returned by `choose`. 0 is Deny.
+    var choice = 0
     private(set) var asked: [String] = []
     init(answer: Bool = false) { self.answer = answer }
 
@@ -101,5 +125,9 @@ final class ScriptedPrompter: UserPrompting {
     }
     func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void) {
         asked.append(title); completion(answer ? defaultText : nil)
+    }
+    func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
+        asked.append(title)
+        completion(choice)
     }
 }

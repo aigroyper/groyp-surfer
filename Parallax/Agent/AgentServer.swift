@@ -10,7 +10,14 @@ final class AgentServer {
 
     private var listener: NWListener?
     private weak var store: TabStore?
-    private let token = UUID().uuidString + UUID().uuidString
+    private var port: Int?
+    private var token: String
+
+    private var directory: URL { Self.statusFile.deletingLastPathComponent() }
+
+    private init() {
+        token = AgentCredential.loadOrCreate(in: Self.statusFile.deletingLastPathComponent())
+    }
 
     static var statusFile: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -33,6 +40,7 @@ final class AgentServer {
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
                     if case .ready = state, let port = listener.port?.rawValue {
+                        self?.port = Int(port)
                         self?.writeStatus(port: Int(port))
                     }
                 }
@@ -71,6 +79,12 @@ final class AgentServer {
         }
     }
 
+    /// Replaces the bearer token. The connector URL changes, so it has to be pasted again.
+    func rotateToken() {
+        token = AgentCredential.rotate(in: directory)
+        if let port { writeStatus(port: port) }
+    }
+
     private func respond(_ connection: NWConnection, request: HTTPRequest) async {
         let result: [String: Any]
         if request.token != token {
@@ -78,9 +92,11 @@ final class AgentServer {
         } else if request.path != "/v1/call" {
             result = ["ok": false, "error": "Not found"]
         } else if let store {
+            if request.viaTunnel { AgentCredential.recordCall(in: directory) }
             let name = request.json["tool"] as? String ?? ""
             let args = request.json["arguments"] as? [String: Any] ?? [:]
-            result = await AgentActions.perform(name, args, store: store)
+            let caller: AgentCaller = request.viaTunnel ? .tunnel : .local
+            result = await AgentActions.perform(name, args, store: store, caller: caller)
         } else {
             result = ["ok": false, "error": "Browser window is gone"]
         }
@@ -95,6 +111,7 @@ final class AgentServer {
 private struct HTTPRequest {
     var path: String
     var token: String?
+    var viaTunnel = false
     var json: [String: Any]
 
     init?(_ data: Data) {
@@ -110,6 +127,7 @@ private struct HTTPRequest {
             guard parts.count == 2 else { continue }
             if parts[0].caseInsensitiveCompare("Content-Length") == .orderedSame { length = Int(parts[1]) ?? 0 }
             if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame { token = parts[1].replacingOccurrences(of: "Bearer ", with: "") }
+            if parts[0].caseInsensitiveCompare("X-Parallax-Via") == .orderedSame { viaTunnel = parts[1].lowercased() == "tunnel" }
         }
         let bodyStart = headerEnd.upperBound
         guard data.count >= bodyStart + length else { return nil }

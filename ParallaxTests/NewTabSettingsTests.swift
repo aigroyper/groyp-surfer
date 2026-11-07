@@ -50,6 +50,13 @@ final class NewTabSettingsTests: XCTestCase {
         XCTAssertNil(StartShortcut.make(title: "", address: "foo"))
     }
 
+    func testAmericaFirstMark() {
+        let njf = StartShortcut.make(title: "America First NJF", address: "https://rumble.com/c/nickjfuentes/livestreams?e9s=src_v1_sa")
+        XCTAssertEqual(njf?.usesAFMark, true)
+        XCTAssertEqual(StartShortcut.make(title: "Rumble", address: "https://rumble.com")?.usesAFMark, false)
+        XCTAssertEqual(StartShortcut.make(title: "X", address: "https://x.com/")?.usesAFMark, false)
+    }
+
     func testShortcutLimit() {
         let s = BrowserSettings(defaults: freshDefaults())
         while s.startShortcuts.count < StartShortcut.maxCount { XCTAssertTrue(s.addShortcut(title: "", address: "a\(s.startShortcuts.count).com")) }

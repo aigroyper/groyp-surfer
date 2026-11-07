@@ -52,7 +52,7 @@ struct SettingsPage: View {
                         .tracking(1.2)
                         .foregroundStyle(Theme.text)
                     switch store.settingsTab {
-                    case .general: GeneralSettings(settings: store.settings)
+                    case .general: GeneralSettings(store: store, settings: store.settings)
                     case .newTab: NewTabSettings(settings: store.settings)
                     case .passwords: PasswordSettings(settings: store.settings, passwords: store.passwords, modal: $modal)
                     }
@@ -185,6 +185,7 @@ private struct SidebarItem: View {
 // MARK: - General
 
 private struct GeneralSettings: View {
+    @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject private var updater = SelfUpdater.shared
 
@@ -205,7 +206,7 @@ private struct GeneralSettings: View {
             RowDivider()
             ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
         }
-        GrokConnectorSettings()
+        GrokConnectorSettings(store: store, settings: settings)
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
                 HStack(spacing: 12) {
@@ -219,37 +220,79 @@ private struct GeneralSettings: View {
     }
 }
 
-/// The public address for grok.com → Custom Connector. It changes every launch.
+/// The public address for the signed-in Grok account's Custom Connector.
 private struct GrokConnectorSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
     @ObservedObject private var tunnel = TunnelLauncher.shared
     @State private var copied = false
+    @State private var rotated = false
+
+    private var footer: String {
+        if tunnel.stable {
+            return "Sign in from the Grok panel, then add this address once at grok.com/connectors as a Custom connector named Parallax. Rotate the token only when you want the old address to stop working. A named tunnel lives in ~/Library/Application Support/Parallax/cloudflared/config.yml."
+        }
+        return "Sign in from the Grok panel, then paste this address at grok.com/connectors as a Custom connector named Parallax. A quick tunnel gets a new address every restart. To keep it, add a named Cloudflare tunnel config at ~/Library/Application Support/Parallax/cloudflared/config.yml with tunnel, credentials-file, and hostname, then restart the connector."
+    }
 
     var body: some View {
-        SettingsCard(title: "Grok connector",
-                     footer: "This address changes whenever Parallax or the tunnel restarts. Copy it and paste it into the Grok panel: Plugins → Connectors → Custom Connector. Name it Parallax. Replace the old connector when the address changes.") {
+        SettingsCard(title: "Grok connector", footer: footer) {
             VStack(alignment: .leading, spacing: 10) {
+                Text(tunnel.signedIn ? "Grok account is signed in in this browser." : "Sign in from the Grok panel. The connector uses that account.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(tunnel.signedIn ? Theme.textSecondary : Theme.textTertiary)
+                Text(rotated ? "Token rotated. Paste the new address into the connector." : tunnel.detail)
+                    .font(.ui(12.5))
+                    .foregroundStyle(Theme.textSecondary)
                 if let url = tunnel.url {
-                    Text(tunnel.detail)
-                        .font(.ui(12.5))
-                        .foregroundStyle(Theme.textSecondary)
                     Text(url)
                         .font(.dataMono(11.5))
                         .foregroundStyle(Theme.text)
                         .textSelection(.enabled)
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(tunnel.detail)
-                        .font(.ui(12.5))
+                }
+                if let last = tunnel.lastCall {
+                    Text("Grok last called this browser \(last.formatted(date: .omitted, time: .shortened)).")
+                        .font(.ui(12))
                         .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Button(copied ? "Copied" : "Copy connector URL") {
-                    tunnel.copyURL()
-                    copied = tunnel.url != nil
+                HStack(spacing: 8) {
+                    Button(copied ? "Copied" : "Copy URL") {
+                        tunnel.copyURL()
+                        copied = tunnel.url != nil
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(tunnel.url == nil)
+                    Button("Open Connectors") {
+                        store.openGrokPanel()
+                        store.grokPanel.showConnectors()
+                        store.hideSettings()
+                    }
+                    .buttonStyle(SettingsButtonStyle())
                 }
-                .buttonStyle(SettingsButtonStyle())
-                .disabled(tunnel.url == nil)
+                HStack(spacing: 8) {
+                    Button("Rotate token") {
+                        AgentServer.shared.rotateToken()
+                        tunnel.start()
+                        rotated = true
+                        copied = false
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    Button("Restart connector") { tunnel.restart() }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+                ToggleRow(title: "Let the connector run scripts", isOn: $settings.allowTunnelEval)
+                if !settings.agentAllowedHosts.isEmpty {
+                    ForEach(settings.agentAllowedHosts, id: \.self) { host in
+                        HStack {
+                            Text(host).font(.ui(12.5)).foregroundStyle(Theme.textSecondary)
+                            Spacer()
+                            Button("Remove") { settings.revokeAgent(host: host) }
+                                .buttonStyle(SettingsButtonStyle())
+                        }
+                    }
+                }
             }
             .padding(16)
         }

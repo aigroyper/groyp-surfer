@@ -43,6 +43,14 @@ struct StartShortcut: Codable, Identifiable, Equatable {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// The America First NJF tile uses an AF mark instead of a one-letter monogram.
+    var usesAFMark: Bool {
+        if title.caseInsensitiveCompare("America First NJF") == .orderedSame { return true }
+        let host = (url.host() ?? "").lowercased()
+        return host == "rumble.com" || host.hasSuffix(".rumble.com")
+            ? url.path.lowercased().contains("nickjfuentes") : false
+    }
+
     /// Builds a shortcut from what someone typed in Settings. Accepts "example.com" or a full
     /// http(s) URL; returns nil for anything else. An empty title falls back to the host.
     static func make(title: String, address: String) -> StartShortcut? {
@@ -77,6 +85,12 @@ final class BrowserSettings: ObservableObject {
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
     /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
+    /// The Grok connector may run `eval` on a page. The local bot is not limited by this.
+    @Published var allowTunnelEval: Bool { didSet { defaults.set(allowTunnelEval, forKey: Keys.tunnelEval) } }
+    /// Sites the Grok connector may change without asking again.
+    @Published var agentAllowedHosts: [String] {
+        didSet { defaults.set(agentAllowedHosts, forKey: Keys.allowedHosts) }
+    }
 
     /// Light, dark, or follow macOS.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
@@ -103,6 +117,8 @@ final class BrowserSettings: ObservableObject {
         static let shortcuts = "settings.newTab.shortcuts"
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
+        static let tunnelEval = "settings.agent.tunnelEval"
+        static let allowedHosts = "settings.agent.allowedHosts"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -117,6 +133,8 @@ final class BrowserSettings: ObservableObject {
         grokPanelOpen = bool(Keys.grokPanel, false)
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
+        allowTunnelEval = bool(Keys.tunnelEval, false)
+        agentAllowedHosts = defaults.stringArray(forKey: Keys.allowedHosts) ?? []
         startShortcuts = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
     }
@@ -141,4 +159,21 @@ final class BrowserSettings: ObservableObject {
     }
 
     func restoreDefaultShortcuts() { startShortcuts = StartShortcut.defaults }
+
+    func allowAgent(host: String) {
+        let key = host.lowercased()
+        guard !key.isEmpty, !agentAllowedHosts.contains(key) else { return }
+        agentAllowedHosts.append(key)
+    }
+
+    func revokeAgent(host: String) {
+        agentAllowedHosts.removeAll { $0.caseInsensitiveCompare(host) == .orderedSame }
+    }
+}
+
+/// The answer to a connector confirmation.
+enum AgentAnswer: Equatable {
+    case once
+    case always
+    case deny
 }

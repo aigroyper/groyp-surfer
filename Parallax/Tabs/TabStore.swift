@@ -235,8 +235,8 @@ final class TabStore: ObservableObject, TabHost {
         switch input {
         case .navigate(let url):
             navigateSelected(to: url)
-        case .prompt:
-            break // not an address: do nothing (the address bar clears itself)
+        case .prompt(let text):
+            Task { await askInPanel(text) }
         case .rejected(let reason):
             post(Notice(text: reason, symbol: "hand.raised.fill", kind: .error))
         case .empty:
@@ -245,11 +245,81 @@ final class TabStore: ObservableObject, TabHost {
         return input
     }
 
-    /// Sends text to Grok verbatim, regardless of whether it looks like a URL.
+    /// Sends text to the signed-in Grok panel, with the current page attached.
     func askGrok(_ prompt: String) {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        navigateSelected(to: GrokLink.promptURL(trimmed))
+        Task { await askInPanel(prompt) }
+    }
+
+    /// The question the toolbar sends when the user hands Grok the current page.
+    func sendPageToGrok() {
+        Task { await askInPanel("What is on this page?") }
+    }
+
+    /// Puts the question in the Grok panel's composer. The page snapshot is included
+    /// unless this is a bare `ask_grok` tool call, which already has its own prompt.
+    @discardableResult
+    func askInPanel(_ question: String, includePage: Bool = true) async -> [String: Any] {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ["ok": false, "error": "Need prompt"] }
+        openGrokPanel()
+        var title: String?
+        var pageURL: String?
+        var controls: [GrokPrompt.Control] = []
+        if includePage, let tab = selectedTab, !tab.isStartPage {
+            let brief = await AgentActions.brief(tab)
+            title = brief.title
+            pageURL = brief.url
+            controls = brief.controls
+        }
+        let message = GrokPrompt.message(question: trimmed, title: title, pageURL: pageURL, controls: controls)
+        if await grokPanel.submitToComposer(message) {
+            return ["ok": true, "method": "composer"]
+        }
+        let clip = String(message.prefix(1800))
+        grokPanel.loadPrompt(clip)
+        return ["ok": true, "method": "url", "url": GrokLink.promptURL(clip).absoluteString]
+    }
+
+    /// Asks before a connector action changes a page. Deny is the default if nobody answers.
+    func askAgent(tool: String, detail: String, host: String) async -> AgentAnswer {
+        let title = "Grok wants to \(verb(tool))"
+        var options = ["Deny", "Allow once"]
+        if !host.isEmpty { options.append("Always allow \(host)") }
+        let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
+            var finished = false
+            let finish: (Int) -> Void = { choice in
+                guard !finished else { return }
+                finished = true
+                cont.resume(returning: choice)
+            }
+            prompter.choose(title: title, message: detail, options: options) { choice in
+                Task { @MainActor in finish(choice) }
+            }
+            let wait: UInt64 = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? 200_000_000 : 90_000_000_000
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: wait)
+                finish(0)
+            }
+        }
+        switch index {
+        case 1: return .once
+        case 2: return .always
+        default: return .deny
+        }
+    }
+
+    private func verb(_ tool: String) -> String {
+        switch tool {
+        case "click": "click"
+        case "type_text": "type"
+        case "press_key": "press a key"
+        case "eval": "run a script"
+        case "navigate", "new_tab": "open a page"
+        case "close_tab": "close a tab"
+        case "back", "forward": "move through history"
+        case "reload": "reload a page"
+        default: "change a page"
+        }
     }
 
     func navigateSelected(to url: URL) {

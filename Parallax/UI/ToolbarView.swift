@@ -20,6 +20,9 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab, passwords: store.passwords)
             }
             DownloadsButton(downloads: downloads)
+            ChromeButton(symbol: "arrow.up.message", help: "Send page to Grok", isEnabled: !tab.isStartPage) {
+                store.sendPageToGrok()
+            }
             ChromeButton(grokMark: true,
                          help: store.settings.grokPanelOpen ? "Collapse Grok (⌥⌘G)" : "Grok panel (⌥⌘G)") {
                 store.toggleGrokPanel()
@@ -133,7 +136,7 @@ struct AddressBar: View {
         guard text != displayText else { return nil }
         switch classification {
         case .navigate: return "↩ Open"
-        case .prompt: return "Not a URL"
+        case .prompt: return "↩ Ask Grok"
         case .rejected: return "Blocked"
         case .empty: return nil
         }

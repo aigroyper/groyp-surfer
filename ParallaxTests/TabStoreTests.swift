@@ -191,14 +191,22 @@ final class TabStoreTests: XCTestCase {
 
         let before = tab.loadRequestCount
         XCTAssertEqual(store.submitAddress("what is a monad?"), .prompt("what is a monad?"))
-        XCTAssertEqual(tab.loadRequestCount, before, "non-URL text must not navigate or ask Grok")
+        XCTAssertEqual(tab.loadRequestCount, before, "a question must not navigate the current tab")
         XCTAssertEqual(tab.displayURL?.absoluteString, "https://example.com/")
     }
 
-    func testAskGrokSendsURLLookingTextAsPrompt() {
+    func testAskGrokSendsURLLookingTextAsPrompt() async {
         let store = makeStore()
-        store.askGrok("example.com")
-        XCTAssertEqual(store.tabs[0].displayURL?.absoluteString, "https://grok.com/?q=example.com")
+        let result = await store.askInPanel("example.com", includePage: false)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertTrue(store.settings.grokPanelOpen)
+        XCTAssertNotEqual(store.tabs[0].displayURL?.host(), "example.com")
+        let method = result["method"] as? String
+        if method == "url" {
+            XCTAssertTrue((result["url"] as? String ?? "").contains("q=example.com"))
+        } else {
+            XCTAssertEqual(method, "composer")
+        }
     }
 
     func testStartPageShortcutsTargetTheRightSites() {

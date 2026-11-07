@@ -117,8 +117,9 @@ this with a per-tab load counter. Restored tabs load lazily the first time they'
 ## Address bar rules
 
 Classification is deterministic and lives in `InputClassifier.classify`. Rules are applied in order.
-Input classified as a **prompt** (i.e. not a URL) does nothing when you press Return: the address bar
-just clears so you can type a URL. Use the start page's Grok field to ask Grok.
+Input classified as a **prompt** (i.e. not a URL) opens the Grok panel and sends the text, plus a
+snapshot of the current tab, through the signed-in grok.com composer. The start page's Grok field
+does the same. The current tab stays where it is.
 
 | # | Input | Result |
 |---|---|---|
@@ -150,11 +151,12 @@ While Parallax is running it listens on `127.0.0.1` and writes the port plus a b
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
 
-`scripts/parallax-tunnel.py` serves that API over SSE and opens a Cloudflare quick tunnel. **Settings → General → Grok connector** shows `https://….trycloudflare.com/sse?token=…`. Paste that into grok.com → Plugins → Connectors → Custom Connector and name it Parallax. The token is the only lock on a public URL that can drive this browser. The address changes each time the tunnel starts. `scripts/install.sh` installs a hook so the app starts the tunnel outside the sandbox. `cloudflared` lives in `~/Library/Application Support/Parallax/` (or on `PATH`).
+`scripts/parallax-tunnel.py` serves that API over SSE and opens a Cloudflare tunnel. **Settings → General → Grok connector** shows the address. Sign in from the Grok panel, then add it once at grok.com/connectors as a Custom connector named Parallax. The token in the URL is the only lock. It stays the same across launches until you press Rotate token. A named tunnel (`~/Library/Application Support/Parallax/cloudflared/config.yml` with `tunnel`, `credentials-file`, and `hostname`) keeps the hostname too. Without that file, a quick tunnel is used and the address changes every restart. Calls that come through the tunnel ask before they click, type, or navigate. Reads do not. `eval` from the connector stays off until Settings turns it on. The local bot does not ask. `scripts/install.sh` installs a hook so the app starts the tunnel outside the sandbox. `cloudflared` lives in `~/Library/Application Support/Parallax/` (or on `PATH`).
 
 ## Grok integration
 
-Prompts open in the **active tab** at `https://grok.com/?q=<prompt>`. The whole prompt (trimmed of
+Prompts open in the **Grok panel**. Parallax types them into the signed-in composer, and falls back to
+`https://grok.com/?q=<prompt>` when the composer isn't on the page. The whole prompt (trimmed of
 outer whitespace) is percent-encoded using the RFC 3986 unreserved set, so `+`, `&`, `#`, `%`, `?`,
 newlines and non-ASCII text all survive exactly; the tests round-trip them. There's no API, API key or private endpoint.
 
