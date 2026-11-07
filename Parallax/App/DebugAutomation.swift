@@ -13,6 +13,7 @@ import WebKit
 ///   grok:<text>        – submit through the start page Grok field
 ///   shortcut:<id>      – click a start-page shortcut (x, youtube, amazon)
 ///   newtab | close | reopen | select:<n> | find:<text>
+///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -53,7 +54,12 @@ enum DebugAutomation {
                 case "type": store.submitAddress(arg)
                 case "grok": store.askGrok(arg)
                 case "shortcut":
-                    if let s = StartPageView.shortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }
+                    if let s = store.settings.startShortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }
+                case "appearance":
+                    if let a = AppAppearance(rawValue: arg) { store.settings.appearance = a }
+                case "grokbar": store.settings.showGrokPrompt = arg != "off"
+                case "addshortcut": store.settings.addShortcut(title: "", address: arg)
+                case "rmshortcut": store.settings.removeShortcut(id: arg)
                 case "newtab": store.newTab()
                 case "close": store.closeSelected()
                 case "reopen": store.reopenLastClosed()
@@ -191,7 +197,8 @@ enum DebugAutomation {
             // Re-render the password overlays, which sit above the web view.
             if let tab = store.selectedTab {
                 func draw<V: View>(_ view: V, topLeft: CGPoint) {
-                    let r = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+                    let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    let r = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
                     r.scale = window.backingScaleFactor
                     guard let img = r.nsImage else { return }
                     let y = bounds.height - topLeft.y - img.size.height // NSImage drawing is bottom-up

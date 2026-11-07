@@ -1,31 +1,52 @@
 import SwiftUI
+import AppKit
 import CoreText
 
 /// Browser chrome palette. Applies to Parallax's own UI only — web content is never recolored.
+/// Every color adapts to the effective appearance (Settings ▸ General ▸ Appearance).
 enum Theme {
-    // Monochrome "void" palette inspired by darkweather.ai: near-black surfaces, off-white ink,
-    // hairline white strokes, square corners everywhere.
-    static let window = Color(hex: 0x050505)
-    static let chrome = Color(hex: 0x0A0A0A)
-    static let surface = Color(hex: 0x121212)
-    static let surfaceRaised = Color(hex: 0x1C1C1C)
-    static let surfaceHover = Color(hex: 0x171717)
-    static let stroke = Color.white.opacity(0.10)
-    static let strokeStrong = Color.white.opacity(0.20)
+    // Dark: monochrome "void" palette inspired by darkweather.ai — near-black surfaces,
+    // off-white ink, hairline white strokes, square corners everywhere.
+    // Light: the same idea inverted — paper surfaces, near-black ink, hairline black strokes.
+    static let window = adaptive(dark: 0x050505, light: 0xF6F6F6)
+    static let chrome = adaptive(dark: 0x0A0A0A, light: 0xEFEFEF)
+    static let surface = adaptive(dark: 0x121212, light: 0xFFFFFF)
+    static let surfaceRaised = adaptive(dark: 0x1C1C1C, light: 0xE6E6E6)
+    static let surfaceHover = adaptive(dark: 0x171717, light: 0xEBEBEB)
+    static let stroke = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.10, lightAlpha: 0.10)
+    static let strokeStrong = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.20, lightAlpha: 0.22)
 
-    static let text = Color(hex: 0xFEFEFF)
-    static let textSecondary = Color(hex: 0xA1A1A1)
-    static let textTertiary = Color(hex: 0x737373)
+    static let text = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
+    static let textSecondary = adaptive(dark: 0xA1A1A1, light: 0x4F4F4F)
+    static let textTertiary = adaptive(dark: 0x737373, light: 0x858585)
 
-    // Accent "glow" is now off-white fading to grey, matching darkweather's white-on-void buttons.
-    static let glowViolet = Color(hex: 0xFEFEFF)
-    static let glowCyan = Color(hex: 0xCFD0D4)
-    static let danger = Color(hex: 0xFF6568)
-    static let success = Color(hex: 0x5EE6A8)
-    static let warning = Color(hex: 0xF99C00)
+    // Accent "glow": ink fading to grey (white-on-void in dark, black-on-paper in light).
+    static let glowViolet = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
+    static let glowCyan = adaptive(dark: 0xCFD0D4, light: 0x404040)
+    static let danger = adaptive(dark: 0xFF6568, light: 0xD62C30)
+    static let success = adaptive(dark: 0x5EE6A8, light: 0x12915A)
+    static let warning = adaptive(dark: 0xF99C00, light: 0xB86E00)
 
     static let glow = LinearGradient(colors: [glowViolet, glowCyan], startPoint: .leading, endPoint: .trailing)
     static let glowDiagonal = LinearGradient(colors: [glowViolet, glowCyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    /// AppKit version of `window`, for the NSWindow background behind the SwiftUI content.
+    static let windowNS = adaptiveNS(dark: 0x050505, light: 0xF6F6F6)
+
+    private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
+        Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))
+    }
+
+    private static func adaptiveNS(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> NSColor {
+        func ns(_ hex: UInt32, _ a: CGFloat) -> NSColor {
+            NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                    blue: CGFloat(hex & 0xFF) / 255, alpha: a)
+        }
+        let d = ns(dark, darkAlpha), l = ns(light, lightAlpha)
+        return NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l
+        }
+    }
 }
 
 /// Bundled typefaces (SIL OFL, see Resources/Fonts), mirroring darkweather.ai:

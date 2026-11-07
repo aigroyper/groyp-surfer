@@ -181,7 +181,6 @@ struct DownloadsButton: View {
             }
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 DownloadsList(downloads: downloads)
-                    .environment(\.colorScheme, .dark)
             }
     }
 }

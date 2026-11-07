@@ -15,6 +15,7 @@ struct ParallaxApp: App {
         Window("Parallax", id: "browser") {
             BrowserWindowView(store: store)
                 .frame(minWidth: 760, minHeight: 480)
+                .onReceive(store.settings.$appearance) { NSApp.appearance = $0.nsAppearance }
                 .onAppear {
                     #if DEBUG
                     if let script = DebugAutomation.script { DebugAutomation.run(script, store: store) }

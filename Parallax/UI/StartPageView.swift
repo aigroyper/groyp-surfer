@@ -1,47 +1,46 @@
 import SwiftUI
 
-/// The local new-tab page: a Grok prompt and three shortcuts. Rendered natively, no web content.
+/// The local new-tab page: an optional Grok prompt and the user's shortcut tiles
+/// (Settings ▸ New Tab). Rendered natively, no web content.
 struct StartPageView: View {
     @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
     @State private var prompt = ""
     @FocusState private var promptFocused: Bool
-
-    struct Shortcut: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let url: URL
-        let tint: Color
-        let glyph: AnyView
-    }
-
-    static let shortcuts: [Shortcut] = [
-        Shortcut(id: "x", title: "X", subtitle: "x.com", url: URL(string: "https://x.com/")!, tint: Color(hex: 0xE7E9EE),
-                 glyph: AnyView(Text("𝕏").font(.system(size: 22, weight: .bold)))),
-        Shortcut(id: "youtube", title: "YouTube", subtitle: "youtube.com", url: URL(string: "https://www.youtube.com/")!, tint: Color(hex: 0xFF4E45),
-                 glyph: AnyView(Image(systemName: "play.rectangle.fill").font(.system(size: 22, weight: .semibold)))),
-        Shortcut(id: "amazon", title: "Amazon", subtitle: "amazon.com", url: URL(string: "https://www.amazon.com/")!, tint: Color(hex: 0xFFA43A),
-                 glyph: AnyView(Image(systemName: "shippingbox.fill").font(.system(size: 20, weight: .semibold)))),
-    ]
 
     var body: some View {
         ZStack {
             background
-            VStack(spacing: 0) {
-                Spacer(minLength: 40)
-                wordmark
-                    .padding(.bottom, 34)
-                promptField
-                    .frame(maxWidth: 640)
-                    .padding(.horizontal, 32)
-                Text("Opens in this tab on grok.com · Press ⌘L to use the address bar")
-                    .font(.ui(11.5))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.top, 12)
-                shortcutsRow
-                    .padding(.top, 44)
-                Spacer(minLength: 40)
-                Spacer(minLength: 0)
+            GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    wordmark
+                        .padding(.bottom, 34)
+                    if settings.showGrokPrompt {
+                        promptField
+                            .frame(maxWidth: 640)
+                            .padding(.horizontal, 32)
+                        Text("Opens in this tab on grok.com · Press ⌘L to use the address bar")
+                            .font(.ui(11.5))
+                            .foregroundStyle(Theme.textTertiary)
+                            .padding(.top, 12)
+                    } else {
+                        Text("Press ⌘L to search or enter an address")
+                            .font(.ui(11.5))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    if !settings.startShortcuts.isEmpty {
+                        shortcutsGrid
+                            .padding(.top, 44)
+                    }
+                    Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 40)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             }
         }
     }
@@ -108,12 +107,15 @@ struct StartPageView: View {
         .animation(.easeOut(duration: 0.18), value: promptFocused)
     }
 
-    private var shortcutsRow: some View {
-        HStack(spacing: 16) {
-            ForEach(Self.shortcuts) { s in
+    private var shortcutsGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(112), spacing: 16),
+                                 count: min(settings.startShortcuts.count, 6)),
+                  spacing: 16) {
+            ForEach(settings.startShortcuts) { s in
                 ShortcutTile(shortcut: s) { store.navigateSelected(to: s.url) }
             }
         }
+        .padding(.horizontal, 32)
     }
 
     private func send() {
@@ -124,23 +126,46 @@ struct StartPageView: View {
     }
 }
 
+/// Icon and tint for a shortcut: hand-drawn for the built-in sites, a monogram otherwise.
+private struct ShortcutGlyph: View {
+    let shortcut: StartShortcut
+
+    var tint: Color {
+        switch shortcut.id {
+        case "x": Theme.text
+        case "youtube": Color(hex: 0xFF4E45)
+        case "amazon": Color(hex: 0xFFA43A)
+        default: Theme.textSecondary
+        }
+    }
+
+    var body: some View {
+        switch shortcut.id {
+        case "x": Text("𝕏").font(.system(size: 22, weight: .bold))
+        case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 22, weight: .semibold))
+        case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 20, weight: .semibold))
+        default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
+        }
+    }
+}
+
 private struct ShortcutTile: View {
-    let shortcut: StartPageView.Shortcut
+    let shortcut: StartShortcut
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 10) {
-                shortcut.glyph
-                    .foregroundStyle(shortcut.tint)
+                ShortcutGlyph(shortcut: shortcut)
+                    .foregroundStyle(ShortcutGlyph(shortcut: shortcut).tint)
                     .frame(width: 52, height: 52)
                     .background(Rectangle().fill(Theme.surfaceRaised))
                     .overlay(Rectangle().strokeBorder(Theme.stroke))
-                    .shadow(color: shortcut.tint.opacity(hovering ? 0.35 : 0), radius: 14)
+                    .shadow(color: ShortcutGlyph(shortcut: shortcut).tint.opacity(hovering ? 0.35 : 0), radius: 14)
                 VStack(spacing: 2) {
-                    Text(shortcut.title).font(.display(12.5)).foregroundStyle(Theme.text)
-                    Text(shortcut.subtitle).font(.dataMono(10.5)).foregroundStyle(Theme.textTertiary)
+                    Text(shortcut.title).font(.display(12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(shortcut.subtitle).font(.dataMono(10.5)).foregroundStyle(Theme.textTertiary).lineLimit(1)
                 }
             }
             .frame(width: 112, height: 116)

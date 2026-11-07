@@ -133,7 +133,6 @@ struct AutofillDropdown: View {
         .background(Rectangle().fill(Theme.surfaceRaised))
         .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
         .shadow(color: .black.opacity(0.4), radius: 14, y: 5)
-        .environment(\.colorScheme, .dark)
     }
 }
 

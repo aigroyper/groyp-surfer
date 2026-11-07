@@ -1,8 +1,8 @@
 # Parallax
 
-A personal, native macOS browser built with Swift, SwiftUI and `WKWebView`. Dark charcoal
-chrome, a unified address/prompt bar, and a local start page with Grok, X, YouTube
-and Amazon.
+A personal, native macOS browser built with Swift, SwiftUI and `WKWebView`. Dark or light
+chrome, a unified address/prompt bar, and a local start page with a Grok prompt and
+customizable shortcuts (X, YouTube and Amazon by default).
 
 > **This is a personal prototype, not a production-hardened browser.** It relies entirely on
 > WebKit for web security and adds no extra protections of its own. It hasn't been security-audited, fuzzed,
@@ -234,8 +234,10 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
   WebKit's default persistent `WKWebsiteDataStore`, shared by all tabs.
 - **Favicons** are found by reading `<link rel=icon>` in WebKit's isolated `.defaultClient` content
   world (the page's scripts can't see this) and fetched with an ephemeral, cookie-less `URLSession`.
-- **Dark chrome only**: the window chrome is styled dark, while web views follow your system
-  appearance and are never recolored.
+- **Appearance**: *Settings ▸ General ▸ Appearance* switches the chrome between Dark (default),
+  Light, or following macOS. Web views follow your system appearance and are never recolored.
+- **New-tab page**: *Settings ▸ New Tab* turns the "Ask Grok" prompt on or off and adds, removes,
+  reorders or resets the shortcut tiles (up to 12, http/https only). Stored in UserDefaults.
 
 ## What was verified
 

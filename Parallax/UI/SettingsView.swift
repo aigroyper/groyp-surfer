@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsTab: String {
-    case general, passwords
+    case general, newTab, passwords
     static let storageKey = "settings.selectedTab"
     /// Lets other views open Settings on a specific tab.
     static func select(_ tab: SettingsTab) { UserDefaults.standard.set(tab.rawValue, forKey: storageKey) }
@@ -18,6 +18,9 @@ struct SettingsView: View {
             GeneralSettings(settings: store.settings)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general.rawValue)
+            NewTabSettings(settings: store.settings)
+                .tabItem { Label("New Tab", systemImage: "square.grid.2x2") }
+                .tag(SettingsTab.newTab.rawValue)
             PasswordSettings(settings: store.settings, passwords: store.passwords)
                 .tabItem { Label("Passwords", systemImage: "key") }
                 .tag(SettingsTab.passwords.rawValue)
@@ -34,6 +37,15 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
+                Picker("Appearance", selection: $settings.appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Changes Parallax’s tabs, toolbar and new-tab page. Websites choose their own colors.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
             } footer: {
                 Text("Only tab addresses are kept, never page contents or form data. Takes effect on next launch.")
@@ -41,7 +53,97 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 160)
+        .frame(height: 260)
+    }
+}
+
+// MARK: - New Tab
+
+private struct NewTabSettings: View {
+    @ObservedObject var settings: BrowserSettings
+    @State private var newTitle = ""
+    @State private var newAddress = ""
+    @State private var addFailed = false
+
+    private var atLimit: Bool { settings.startShortcuts.count >= StartShortcut.maxCount }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show “Ask Grok” prompt", isOn: $settings.showGrokPrompt)
+            } footer: {
+                Text("A text box on the new-tab page that opens your question on grok.com.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Section {
+                if settings.startShortcuts.isEmpty {
+                    Text("No shortcuts. Add one below.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 6)
+                }
+                ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.title)
+                            Text(s.url.absoluteString).font(.system(.callout, design: .monospaced))
+                                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button { settings.moveShortcut(id: s.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                            .buttonStyle(.borderless).disabled(index == 0).help("Move left")
+                        Button { settings.moveShortcut(id: s.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                            .buttonStyle(.borderless).disabled(index == settings.startShortcuts.count - 1).help("Move right")
+                        Button { settings.removeShortcut(id: s.id) } label: {
+                            Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                        }
+                        .buttonStyle(.borderless).help("Remove \(s.title)")
+                    }
+                }
+            } header: {
+                Text("Shortcuts (\(settings.startShortcuts.count) of \(StartShortcut.maxCount))")
+            }
+
+            Section {
+                HStack {
+                    TextField("Name", text: $newTitle, prompt: Text("Name (optional)"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 160)
+                    TextField("Address", text: $newAddress, prompt: Text("example.com"))
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(add)
+                    Button("Add", action: add)
+                        .disabled(atLimit || newAddress.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if addFailed {
+                    Text("Enter a web address like example.com or https://example.com.")
+                        .font(.footnote).foregroundStyle(.red)
+                } else if atLimit {
+                    Text("You’ve reached the limit of \(StartShortcut.maxCount) shortcuts.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Spacer()
+                    Button("Restore Default Shortcuts") { settings.restoreDefaultShortcuts() }
+                        .disabled(settings.startShortcuts == StartShortcut.defaults)
+                }
+            } header: {
+                Text("Add a Shortcut")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 520)
+        .onChange(of: newAddress) { addFailed = false }
+    }
+
+    private func add() {
+        guard !atLimit else { return }
+        if settings.addShortcut(title: newTitle, address: newAddress) {
+            newTitle = ""; newAddress = ""; addFailed = false
+        } else {
+            addFailed = true
+        }
     }
 }
 

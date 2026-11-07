@@ -28,7 +28,6 @@ struct TabBarView: View {
         .padding(.trailing, 10)
         .frame(height: 42)
         .background(Theme.window)
-        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -79,7 +78,7 @@ private struct TabPill: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
-        .help(tab.displayURL?.absoluteString ?? "New Tab")
+        .help(tab.displayURL?.absoluteString ?? "PARALLAX")
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

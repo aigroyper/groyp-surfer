@@ -185,9 +185,9 @@ final class TabStoreTests: XCTestCase {
     }
 
     func testStartPageShortcutsTargetTheRightSites() {
-        let hosts = StartPageView.shortcuts.map { $0.url.host() ?? "" }
+        let hosts = StartShortcut.defaults.map { $0.url.host() ?? "" }
         XCTAssertEqual(hosts, ["x.com", "www.youtube.com", "www.amazon.com"])
-        XCTAssertTrue(StartPageView.shortcuts.allSatisfy { $0.url.scheme == "https" })
+        XCTAssertTrue(StartShortcut.defaults.allSatisfy { $0.url.scheme == "https" })
     }
 
     func testPopupTabIsInsertedAfterOpenerAndUsesGivenConfiguration() {

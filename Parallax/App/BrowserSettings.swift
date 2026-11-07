@@ -1,5 +1,65 @@
 import Foundation
 import Combine
+import AppKit
+
+/// Light/dark look for Parallax's own chrome (web pages pick their own colors).
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+    /// The value for `NSApp.appearance`; nil follows macOS.
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+/// A link tile on the new-tab page.
+struct StartShortcut: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var url: URL
+
+    static let defaults: [StartShortcut] = [
+        StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
+        StartShortcut(id: "youtube", title: "YouTube", url: URL(string: "https://www.youtube.com/")!),
+        StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
+    ]
+
+    static let maxCount = 12
+
+    /// Short host shown under the title, e.g. "youtube.com".
+    var subtitle: String {
+        let host = url.host() ?? url.absoluteString
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// Builds a shortcut from what someone typed in Settings. Accepts "example.com" or a full
+    /// http(s) URL; returns nil for anything else. An empty title falls back to the host.
+    static func make(title: String, address: String) -> StartShortcut? {
+        let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !raw.contains(" ") else { return nil }
+        let withScheme = raw.contains("://") ? raw : "https://\(raw)"
+        guard let url = URL(string: withScheme),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host(), !host.isEmpty, host.contains(".") || host == "localhost"
+        else { return nil }
+        var name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        return StartShortcut(id: UUID().uuidString, title: name, url: url)
+    }
+}
 
 /// User-facing browser settings, persisted in UserDefaults.
 @MainActor
@@ -14,6 +74,15 @@ final class BrowserSettings: ObservableObject {
     /// Ask for Touch ID or the Mac password before filling a saved login.
     @Published var requireAuthToFill: Bool { didSet { defaults.set(requireAuthToFill, forKey: Keys.requireAuth) } }
 
+    /// Light, dark, or follow macOS.
+    @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
+    /// Show the "Ask Grok" prompt on the new-tab page.
+    @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
+    /// Link tiles on the new-tab page, in display order.
+    @Published var startShortcuts: [StartShortcut] {
+        didSet { defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts) }
+    }
+
     /// Whether the save/fill page script is needed at all.
     var passwordManagerActive: Bool { offerToSavePasswords || suggestSavedLogins }
 
@@ -22,6 +91,9 @@ final class BrowserSettings: ObservableObject {
         static let offerSave = "settings.passwords.offerToSave"
         static let suggest = "settings.passwords.suggest"
         static let requireAuth = "settings.passwords.requireAuthToFill"
+        static let appearance = "settings.appearance"
+        static let showGrok = "settings.newTab.showGrokPrompt"
+        static let shortcuts = "settings.newTab.shortcuts"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -31,5 +103,30 @@ final class BrowserSettings: ObservableObject {
         offerToSavePasswords = bool(Keys.offerSave, true)
         suggestSavedLogins = bool(Keys.suggest, true)
         requireAuthToFill = bool(Keys.requireAuth, false)
+        appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
+        showGrokPrompt = bool(Keys.showGrok, true)
+        startShortcuts = defaults.data(forKey: Keys.shortcuts)
+            .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
     }
+
+    // MARK: New-tab shortcuts
+
+    @discardableResult
+    func addShortcut(title: String, address: String) -> Bool {
+        guard startShortcuts.count < StartShortcut.maxCount,
+              let s = StartShortcut.make(title: title, address: address) else { return false }
+        startShortcuts.append(s)
+        return true
+    }
+
+    func removeShortcut(id: String) { startShortcuts.removeAll { $0.id == id } }
+
+    func moveShortcut(id: String, by offset: Int) {
+        guard let i = startShortcuts.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + offset
+        guard startShortcuts.indices.contains(j) else { return }
+        startShortcuts.swapAt(i, j)
+    }
+
+    func restoreDefaultShortcuts() { startShortcuts = StartShortcut.defaults }
 }

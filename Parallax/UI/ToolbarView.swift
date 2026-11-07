@@ -27,7 +27,6 @@ struct ToolbarView: View {
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading)
         }
-        .environment(\.colorScheme, .dark)
     }
 }
 

@@ -1,0 +1,58 @@
+import XCTest
+@testable import Parallax
+
+@MainActor
+final class NewTabSettingsTests: XCTestCase {
+    private func freshDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "parallax.tests.newtab.\(UUID().uuidString)")!
+    }
+
+    func testDefaults() {
+        let s = BrowserSettings(defaults: freshDefaults())
+        XCTAssertTrue(s.showGrokPrompt)
+        XCTAssertEqual(s.appearance, .dark)
+        XCTAssertEqual(s.startShortcuts, StartShortcut.defaults)
+    }
+
+    func testSettingsPersistAcrossInstances() {
+        let d = freshDefaults()
+        let s = BrowserSettings(defaults: d)
+        s.showGrokPrompt = false
+        s.appearance = .light
+        s.removeShortcut(id: "amazon")
+        XCTAssertTrue(s.addShortcut(title: "Wiki", address: "en.wikipedia.org"))
+        s.moveShortcut(id: "youtube", by: -1)
+
+        let reloaded = BrowserSettings(defaults: d)
+        XCTAssertFalse(reloaded.showGrokPrompt)
+        XCTAssertEqual(reloaded.appearance, .light)
+        XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["YouTube", "X", "Wiki"])
+        XCTAssertEqual(reloaded.startShortcuts.last?.url.absoluteString, "https://en.wikipedia.org")
+    }
+
+    func testEmptyShortcutListPersists() {
+        let d = freshDefaults()
+        let s = BrowserSettings(defaults: d)
+        s.startShortcuts.forEach { s.removeShortcut(id: $0.id) }
+        XCTAssertTrue(BrowserSettings(defaults: d).startShortcuts.isEmpty)
+        s.restoreDefaultShortcuts()
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, StartShortcut.defaults)
+    }
+
+    func testShortcutAddressValidation() {
+        XCTAssertEqual(StartShortcut.make(title: "", address: "www.github.com")?.title, "github.com")
+        XCTAssertEqual(StartShortcut.make(title: " GH ", address: "https://github.com/x")?.url.absoluteString, "https://github.com/x")
+        XCTAssertNotNil(StartShortcut.make(title: "", address: "http://localhost:3000"))
+        XCTAssertNil(StartShortcut.make(title: "", address: ""))
+        XCTAssertNil(StartShortcut.make(title: "", address: "not a url"))
+        XCTAssertNil(StartShortcut.make(title: "", address: "javascript:alert(1)"))
+        XCTAssertNil(StartShortcut.make(title: "", address: "file:///etc/passwd"))
+        XCTAssertNil(StartShortcut.make(title: "", address: "foo"))
+    }
+
+    func testShortcutLimit() {
+        let s = BrowserSettings(defaults: freshDefaults())
+        while s.startShortcuts.count < StartShortcut.maxCount { XCTAssertTrue(s.addShortcut(title: "", address: "a\(s.startShortcuts.count).com")) }
+        XCTAssertFalse(s.addShortcut(title: "", address: "one-more.com"))
+    }
+}

@@ -18,7 +18,6 @@ struct BrowserWindowView: View {
         .background(WindowConfigurator())
         .overlay(alignment: .bottom) {
             NoticeView(store: store)
-                .environment(\.colorScheme, .dark)
                 .padding(.bottom, 18)
         }
     }
@@ -36,14 +35,13 @@ private struct ContentArea: View {
 
             Group {
                 if tab.isStartPage {
-                    StartPageView(store: store)
+                    StartPageView(store: store, settings: store.settings)
                         .transition(.opacity)
                 } else if let error = tab.loadError {
                     ErrorPageView(error: error, tab: tab, store: store)
                         .transition(.opacity)
                 }
             }
-            .environment(\.colorScheme, .dark)
 
             if !tab.isStartPage {
                 AutofillLayer(store: store, tab: tab)
@@ -59,7 +57,6 @@ private struct ContentArea: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .environment(\.colorScheme, .dark)
             .padding(12)
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)
@@ -68,7 +65,7 @@ private struct ContentArea: View {
     }
 }
 
-/// Tunes the hosting NSWindow: dark charcoal chrome behind a transparent title bar,
+/// Tunes the hosting NSWindow: themed chrome behind a transparent title bar,
 /// no system tabbing (Parallax has its own tabs).
 private struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
@@ -78,7 +75,7 @@ private struct WindowConfigurator: NSViewRepresentable {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.styleMask.insert(.fullSizeContentView)
-            w.backgroundColor = NSColor(red: 0.059, green: 0.063, blue: 0.075, alpha: 1)
+            w.backgroundColor = Theme.windowNS
             w.tabbingMode = .disallowed
             w.isMovableByWindowBackground = false
             w.setFrameAutosaveName("ParallaxMainWindow")
