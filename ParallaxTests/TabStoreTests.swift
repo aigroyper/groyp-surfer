@@ -49,7 +49,7 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.hasSuffix("Parallax/0.1"))
         // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource])
+        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource])
     }
 
     func testNewTabSelectsIt() {

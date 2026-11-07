@@ -169,10 +169,12 @@ final class PasswordBridgeTests: XCTestCase {
     }
 
     func testScriptOnlyInstalledWhenEnabled() {
-        XCTAssertTrue(makeStore(enabled: false).tabs[0].webView.configuration.userContentController.userScripts.isEmpty)
+        let off = makeStore(enabled: false).tabs[0].webView.configuration.userContentController.userScripts
+        XCTAssertEqual(off.map(\.source), [ViewportMetrics.pageSource])
         let on = makeStore(enabled: true).tabs[0].webView.configuration.userContentController.userScripts
-        XCTAssertEqual(on.count, 1)
-        XCTAssertTrue(on[0].isForMainFrameOnly)
+        XCTAssertEqual(on.count, 2)
+        let password = on.first { $0.source == PasswordBridge.pageScript }
+        XCTAssertEqual(password?.isForMainFrameOnly, true)
     }
 
     func testAllTabsShareOneContentController() {

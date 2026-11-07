@@ -38,6 +38,17 @@ final class PrimeVideoAdBlockTests: XCTestCase {
             .contains { $0.source == PrimeVideoAdBlock.pageSource })
     }
 
+    func testScriptRewritesPlaybackResponses() {
+        let source = PrimeVideoAdBlock.pageSource
+        XCTAssertTrue(source.contains("Response.prototype.json"))
+        XCTAssertTrue(source.contains("XMLHttpRequest.prototype"))
+        XCTAssertTrue(source.contains("HTMLMediaElement.prototype"))
+        XCTAssertTrue(source.contains("type === \"Main\""))
+        XCTAssertTrue(source.contains("getVideoAds"))
+        XCTAssertTrue(source.contains("SupplementalProperty"))
+        XCTAssertTrue(source.contains("currentTime"))
+    }
+
     func testRulesCompile() async throws {
         let data = Data(PrimeVideoAdBlock.rulesJSON.utf8)
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])

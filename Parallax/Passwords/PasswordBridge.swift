@@ -41,6 +41,8 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     /// Installs or removes the page script to match the settings.
     func applySettings() {
         contentController.removeAllUserScripts()
+        // Installed first, and always: page scripts read outerWidth during their own startup.
+        contentController.addUserScript(ViewportMetrics.pageScript)
         if settings.passwordManagerActive {
             contentController.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentEnd,
                                                          forMainFrameOnly: true, in: .defaultClient))
