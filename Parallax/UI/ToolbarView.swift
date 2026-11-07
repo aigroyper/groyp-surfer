@@ -74,8 +74,10 @@ struct AddressBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            leadingIcon
-                .frame(width: 16)
+            if showsLeadingIcon {
+                leadingIcon
+                    .frame(width: 16)
+            }
             TextField("Enter an address", text: $text)
                 .textFieldStyle(.plain)
                 .font(.dataMono(12.5))
@@ -142,13 +144,22 @@ struct AddressBar: View {
         }
     }
 
+    /// Empty new-tab field has no mark. A page still shows lock, globe, or warning.
+    private var showsLeadingIcon: Bool {
+        if focused && text != displayText {
+            if case .empty = classification { return false }
+            return true
+        }
+        return tab.displayURL != nil
+    }
+
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
             switch classification {
             case .prompt: Image(systemName: "questionmark.circle").foregroundStyle(Theme.textTertiary)
             case .navigate: Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
             case .rejected: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.danger)
-            case .empty: Image(systemName: "sparkle").foregroundStyle(Theme.textTertiary)
+            case .empty: EmptyView()
             }
         } else if let url = tab.displayURL {
             if tab.loadError?.isSecurityError == true {
@@ -164,8 +175,6 @@ struct AddressBar: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                     .help("Not secure: this page uses plain HTTP")
             }
-        } else {
-            Image(systemName: "sparkle").foregroundStyle(Theme.textTertiary)
         }
     }
 }

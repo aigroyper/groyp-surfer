@@ -32,40 +32,45 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: Navigation policy
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let decision = navigationDecision(for: navigationAction, webView: webView)
+        if decision == .allow {
+            MediaAutoplay.allowAudiblePlayback(preferences)
+        }
+        decisionHandler(decision, preferences)
+    }
+
+    private func navigationDecision(for navigationAction: WKNavigationAction, webView: WKWebView) -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .cancel }
 
         switch NavigationPolicy.decide(for: url) {
         case .block:
-            decisionHandler(.cancel)
-            return
+            return .cancel
         case .askToOpenExternally(let external):
-            decisionHandler(.cancel)
             // Only main-frame navigations or explicit clicks may ask; hidden iframes can't nag.
             let isMain = navigationAction.targetFrame?.isMainFrame ?? true
             if isMain || navigationAction.navigationType == .linkActivated {
                 askToOpenExternally(external, from: webView.url)
             }
-            return
+            return .cancel
         case .allow:
             break
         }
 
         if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
-            return
+            return .download
         }
 
         // Cmd-click / middle-click on a link → new tab (background unless Shift is held).
         if navigationAction.navigationType == .linkActivated,
            navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
            let tab, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            decisionHandler(.cancel)
             host?.openInNewTab(url, from: tab, select: navigationAction.modifierFlags.contains(.shift))
-            return
+            return .cancel
         }
 
-        decisionHandler(.allow)
+        return .allow
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,

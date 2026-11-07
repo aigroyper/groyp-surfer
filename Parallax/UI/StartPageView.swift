@@ -11,36 +11,40 @@ struct StartPageView: View {
     var body: some View {
         ZStack {
             background
-            GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    wordmark
-                        .padding(.bottom, 34)
-                    if settings.showGrokPrompt {
-                        promptField
-                            .frame(maxWidth: 640)
-                            .padding(.horizontal, 32)
-                        Text("Opens in the Grok panel · Press ⌘L to use the address bar")
-                            .font(.ui(11.5))
-                            .foregroundStyle(Theme.textTertiary)
-                            .padding(.top, 12)
-                    } else {
-                        Text("Press ⌘L to search or enter an address")
-                            .font(.ui(11.5))
-                            .foregroundStyle(Theme.textTertiary)
+            VStack(spacing: 0) {
+                wordmark
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 18)
+                    .padding(.leading, 28)
+                GeometryReader { geo in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if settings.showGrokPrompt {
+                                promptField
+                                    .frame(maxWidth: 640)
+                                    .padding(.horizontal, 32)
+                                Text("Opens in the Grok panel · Press ⌘L to use the address bar")
+                                    .font(.ui(11.5))
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .padding(.top, 12)
+                            } else {
+                                Text("Press ⌘L to search or enter an address")
+                                    .font(.ui(11.5))
+                                    .foregroundStyle(Theme.textTertiary)
+                            }
+                            if !settings.startShortcuts.isEmpty {
+                                shortcutsGrid
+                                    .padding(.top, 44)
+                            }
+                            Spacer(minLength: 0)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height)
                     }
-                    if !settings.startShortcuts.isEmpty {
-                        shortcutsGrid
-                            .padding(.top, 44)
-                    }
-                    Spacer(minLength: 0)
-                    Spacer(minLength: 0)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .padding(.vertical, 40)
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
             }
         }
     }
@@ -57,18 +61,9 @@ struct StartPageView: View {
     }
 
     private var wordmark: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Rectangle().strokeBorder(Theme.glowDiagonal, lineWidth: 2.5).frame(width: 46, height: 46)
-                    .shadow(color: Theme.glowViolet.opacity(0.25), radius: 8)
-                Rectangle().fill(Theme.glowDiagonal).frame(width: 10, height: 10)
-                    .offset(x: 10, y: -10)
-                    .shadow(color: Theme.glowCyan.opacity(0.9), radius: 6)
-            }
-            Text("PARALLAX")
-                .font(.wordmark(56))
-                .foregroundStyle(Theme.text)
-        }
+        Text("PARALLAX")
+            .font(.wordmark(22))
+            .foregroundStyle(Theme.text)
     }
 
     private var promptField: some View {

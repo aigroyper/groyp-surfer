@@ -45,6 +45,9 @@ enum WebViewFactory {
         config.preferences.isElementFullscreenEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // Default policy allows playback only while muted. Every site may play with sound
+        // without a click on that document. Pages that set muted themselves stay muted.
+        MediaAutoplay.allowAudiblePlayback(config)
         if #available(macOS 15.0, *) {
             config.upgradeKnownHostsToHTTPS = true
         }
@@ -56,8 +59,9 @@ enum WebViewFactory {
     /// `createWebViewWith`, it must be used as-is so `window.opener` keeps working.
     static func makeWebView(configuration: WKWebViewConfiguration?) -> WKWebView {
         let configuration = configuration ?? makeConfiguration()
-        // Popup configurations are created by WebKit and do not pick up the default above.
+        // Popup configurations are created by WebKit and do not pick up the defaults above.
         configuration.preferences.isElementFullscreenEnabled = true
+        MediaAutoplay.allowAudiblePlayback(configuration)
         let wv = WKWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true

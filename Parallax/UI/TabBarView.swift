@@ -41,7 +41,9 @@ private struct TabPill: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TabIcon(tab: tab)
+            if showsIcon {
+                TabIcon(tab: tab)
+            }
             Text(tab.displayTitle)
                 .font(.ui(12, isSelected ? .medium : .regular))
                 .foregroundStyle(isSelected ? Theme.text : Theme.textSecondary)
@@ -70,17 +72,17 @@ private struct TabPill: View {
             Rectangle()
                 .strokeBorder(isSelected ? Theme.strokeStrong : .clear, lineWidth: 1)
         )
-        .overlay(alignment: .top) {
-            if isSelected {
-                Rectangle().fill(Theme.glow).frame(height: 1.5).padding(.horizontal, 22)
-                    .shadow(color: Theme.glowViolet.opacity(0.3), radius: 3)
-            }
-        }
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
         .help(tab.displayURL?.absoluteString ?? "New Tab")
         .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+
+    /// A blank new tab has no glyph. Loading, a favicon, Grok, and other pages do.
+    private var showsIcon: Bool {
+        if tab.favicon != nil || tab.isLoading { return true }
+        return !tab.isStartPage
     }
 }
 
@@ -94,7 +96,7 @@ private struct TabIcon: View {
             } else if let icon = tab.favicon {
                 Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .clipShape(Rectangle())
-            } else if tab.isStartPage || GrokLink.isGrok(tab.displayURL) {
+            } else if GrokLink.isGrok(tab.displayURL) {
                 Image(systemName: "sparkle").foregroundStyle(Theme.glowDiagonal)
                     .font(.system(size: 11, weight: .semibold))
             } else {
