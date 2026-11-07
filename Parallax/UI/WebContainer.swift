@@ -17,6 +17,12 @@ final class WebHostView: NSView {
     private weak var current: WKWebView?
 
     func attach(_ webView: WKWebView) {
+        // Element fullscreen moves the web view into a WebKit window. Putting it
+        // back into this host cancels fullscreen on the next SwiftUI update.
+        if webView.fullscreenState != .notInFullscreen {
+            current = webView
+            return
+        }
         guard current !== webView else { return }
         let hadFocus = current.map { window?.firstResponder === $0 || ($0.window?.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false
         current?.removeFromSuperview()

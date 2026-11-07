@@ -215,6 +215,15 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(StartShortcut.defaults.allSatisfy { $0.url.scheme == "https" })
     }
 
+    func testElementFullscreenIsEnabled() {
+        let webView = WebViewFactory.makeWebView(configuration: nil)
+        XCTAssertTrue(webView.configuration.preferences.isElementFullscreenEnabled)
+        let given = WKWebViewConfiguration()
+        given.preferences.isElementFullscreenEnabled = false
+        let popup = WebViewFactory.makeWebView(configuration: given)
+        XCTAssertTrue(popup.configuration.preferences.isElementFullscreenEnabled)
+    }
+
     func testPopupTabIsInsertedAfterOpenerAndUsesGivenConfiguration() {
         let store = makeStore(restoring: ["https://a.example/", "https://b.example/"])
         let opener = store.tabs[0]

@@ -40,6 +40,9 @@ enum WebViewFactory {
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         // Popups only from user gestures (WebKit default, stated explicitly).
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Off by default. Without it, player fullscreen buttons (Rumble, YouTube, …)
+        // call requestFullscreen() and nothing happens.
+        config.preferences.isElementFullscreenEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         if #available(macOS 15.0, *) {
@@ -52,7 +55,10 @@ enum WebViewFactory {
     /// Builds a web view from `configuration`. When WebKit hands us a configuration in
     /// `createWebViewWith`, it must be used as-is so `window.opener` keeps working.
     static func makeWebView(configuration: WKWebViewConfiguration?) -> WKWebView {
-        let wv = WKWebView(frame: .zero, configuration: configuration ?? makeConfiguration())
+        let configuration = configuration ?? makeConfiguration()
+        // Popup configurations are created by WebKit and do not pick up the default above.
+        configuration.preferences.isElementFullscreenEnabled = true
+        let wv = WKWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
         wv.allowsLinkPreview = true
