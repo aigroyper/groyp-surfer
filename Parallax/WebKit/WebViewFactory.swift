@@ -1,21 +1,42 @@
+import AppKit
 import WebKit
 
 /// Creates WKWebView configurations with stock WebKit security behavior.
 ///
-/// Deliberately *not* done here: no custom user agent (WebKit's own UA is used, with an
-/// honest app-name suffix), no certificate handling, no disabled fraud warnings. Page scripts
-/// are installed by `PasswordBridge`: the password manager's (isolated world, when that
-/// feature is on) and the YouTube and Prime Video ad blockers (page world, those sites only).
+/// The user agent stays WebKit's own string. The suffix adds the system WebKit version
+/// token (`Version/… Safari/605.1.15`, the same frozen token Safari sends) and then
+/// `Parallax/0.1`. YouTube live chat refuses the request when that Safari token is missing
+/// and returns an "older version of your browser" page. No certificate handling, no
+/// disabled fraud warnings. Page scripts are installed by `PasswordBridge`: the password
+/// manager's (isolated world, when that feature is on) and the YouTube and Prime Video
+/// ad blockers (page world, those sites only).
 @MainActor
 enum WebViewFactory {
     static let applicationName = "Parallax/0.1"
+
+    /// Appended to WebKit's default user agent. Not a replacement for it.
+    static var applicationNameForUserAgent: String {
+        "Version/\(engineMarketingVersion) Safari/605.1.15 \(applicationName)"
+    }
+
+    /// Safari's marketing version, which tracks the system WebKit this app is linked to.
+    /// Falls back to the OS version when Safari.app can't be read.
+    static var engineMarketingVersion: String {
+        if let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari"),
+           let version = Bundle(url: safari)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !version.isEmpty {
+            return version
+        }
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    }
 
     static func makeConfiguration(contentController: WKUserContentController? = nil) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         if let contentController { config.userContentController = contentController }
         // Persistent cookies, local storage and logins, shared by every tab.
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = applicationName
+        config.applicationNameForUserAgent = applicationNameForUserAgent
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         // Popups only from user gestures (WebKit default, stated explicitly).
         config.preferences.javaScriptCanOpenWindowsAutomatically = false

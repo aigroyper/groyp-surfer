@@ -43,6 +43,10 @@ final class TabStoreTests: XCTestCase {
     func testNoCustomUserAgentAndKnownPageScripts() {
         let tab = makeStore().tabs[0]
         XCTAssertTrue((tab.webView.customUserAgent ?? "").isEmpty)
+        let suffix = tab.webView.configuration.applicationNameForUserAgent ?? ""
+        XCTAssertTrue(suffix.hasPrefix("Version/"))
+        XCTAssertTrue(suffix.contains("Safari/605.1.15"))
+        XCTAssertTrue(suffix.hasSuffix("Parallax/0.1"))
         // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
         XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource])

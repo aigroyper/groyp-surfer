@@ -234,8 +234,9 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
 ## Security & privacy choices
 
 - **Stock WebKit security.** No certificate handling at all: TLS errors surface as an error page
-  with no bypass. No custom user agent (WebKit's own UA plus the honest suffix `Parallax/0.1`;
-  no Safari spoofing). The fraud warning stays on. No injected user scripts, no content-rule
+  with no bypass. No replaced user agent: WebKit's own UA, plus `Version/<Safari> Safari/605.1.15`
+  (the token Safari sends; YouTube live chat refuses the request without it) and `Parallax/0.1`.
+  The fraud warning stays on. No injected user scripts, no content-rule
   changes, no telemetry. Everything Parallax runs in pages is in WebKit's isolated `.defaultClient` world,
   where the page's scripts can't see it: the favicon lookup, the password-field check, the clipboard fill (⌥⌘P), and
   the password manager's script (see [Passwords](#passwords)). Values to fill are passed as script arguments and never
@@ -340,7 +341,7 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 - Find in page reports found / not found but not a match count (WebKit's public `find` API doesn't expose one).
 - Favicons are best-effort and cached in memory only.
 - No content blocking, no reader mode, no printing UI, no PDF tools beyond WebKit's inline viewer.
-- Some sites may serve degraded pages to a non-Safari WebKit user agent. Parallax deliberately
-  doesn't spoof Safari to work around this.
+- The user agent names the system WebKit with Safari's version token, then `Parallax/0.1`.
+  It is not rewritten to look like Chrome.
 - Grok `?q=` is an undocumented website behavior (see above).
 - Not notarized, not localized, no auto-update, no crash reporting, and accessibility only lightly considered.
