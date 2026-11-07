@@ -92,8 +92,11 @@ def handle(msg):
     method = msg.get("method")
     mid = msg.get("id")
     if method == "initialize":
+        supported = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"}
+        requested = ((msg.get("params") or {}).get("protocolVersion"))
+        version = requested if requested in supported else "2025-03-26"
         return {"jsonrpc": "2.0", "id": mid, "result": {
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "parallax", "version": "0.1"},
         }}

@@ -66,6 +66,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        # Streamable HTTP has no standalone event stream. A GET here is how the
+        # old client opened one, and Cloudflare was canceling that stream
+        # before any reply could be written.
+        if path == "/mcp":
+            self.send_response(405)
+            self.send_header("Allow", "POST, OPTIONS")
+            self._cors()
+            self.end_headers()
+            return
         if path != "/sse":
             self.send_error(404)
             return
@@ -106,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
-        if path != "/message":
+        if path not in ("/mcp", "/message", "/sse"):
             self.send_error(404)
             return
         if not self._authorized():
@@ -122,16 +131,25 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         reply = mcp.handle(msg)
+        encoded = json.dumps(reply, separators=(",", ":")).encode() if reply is not None else b""
         with LOCK:
             inbox = SESSIONS.get(session)
-        if reply is not None and inbox is not None:
-            inbox.put(json.dumps(reply, separators=(",", ":")))
-        body = b""
-        self.send_response(202)
-        self.send_header("Content-Length", "0")
+        if encoded and inbox is not None:
+            inbox.put(encoded.decode())
+        # The reply is the POST body. Grok reads that. The old event stream
+        # never delivered it through the tunnel.
+        if reply is None:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self._cors()
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
         self._cors()
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(encoded)
 
 
 NAMED_CONFIG = Path.home() / "Library/Application Support/Parallax/cloudflared/config.yml"
@@ -175,7 +193,7 @@ def parse_named_config(text):
 
 def publish(public, stable):
     info = mcp.status() or {}
-    url = f"{public}/sse?token={urllib.parse.quote(info.get('token', ''))}"
+    url = f"{public}/mcp?token={urllib.parse.quote(info.get('token', ''))}"
     TUNNEL_FILE.parent.mkdir(parents=True, exist_ok=True)
     TUNNEL_FILE.write_text(json.dumps({"url": url, "stable": stable}, indent=2))
     TUNNEL_FILE.chmod(0o600)
