@@ -45,6 +45,9 @@ final class TabStore: ObservableObject, TabHost {
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     private var terminateObserver: NSObjectProtocol?
+    /// Called instead of closing when the only tab left is a start page (the live app quits).
+    /// Nil keeps the old behaviour of leaving a fresh start page, which tests rely on.
+    var onCloseLastStartPage: (() -> Void)?
 
     static let maxClosedTabs = 25
 
@@ -96,8 +99,10 @@ final class TabStore: ObservableObject, TabHost {
             return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false)
         }
         let settings = BrowserSettings()
-        return TabStore(session: .standard, prompter: AlertPrompter(), restore: settings.restoreTabsOnLaunch,
-                        settings: settings, passwords: .live())
+        let store = TabStore(session: .standard, prompter: AlertPrompter(), restore: settings.restoreTabsOnLaunch,
+                             settings: settings, passwords: .live())
+        store.onCloseLastStartPage = { NSApp.terminate(nil) }
+        return store
     }
 
     // MARK: Queries
@@ -157,6 +162,10 @@ final class TabStore: ObservableObject, TabHost {
 
     func closeTab(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        if tabs.count == 1, tab.isStartPage, let quit = onCloseLastStartPage {
+            quit()
+            return
+        }
         if let url = SessionStore.sanitize(tab.displayURL) {
             closedTabs.append(ClosedTab(url: url, title: tab.displayTitle, index: index))
             if closedTabs.count > Self.maxClosedTabs { closedTabs.removeFirst(closedTabs.count - Self.maxClosedTabs) }
