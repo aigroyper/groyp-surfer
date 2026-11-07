@@ -222,12 +222,22 @@ private struct GrokConnectorSettings: View {
         SettingsCard(title: "Grok connector",
                      footer: "This address changes whenever Parallax or the tunnel restarts. Copy it and paste it into the Grok panel: Plugins → Connectors → Custom Connector. Name it Parallax. Replace the old connector when the address changes.") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(tunnel.url ?? tunnel.detail)
-                    .font(.dataMono(11.5))
-                    .foregroundStyle(tunnel.url == nil ? Theme.textTertiary : Theme.text)
-                    .textSelection(.enabled)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let url = tunnel.url {
+                    Text(tunnel.detail)
+                        .font(.ui(12.5))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text(url)
+                        .font(.dataMono(11.5))
+                        .foregroundStyle(Theme.text)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(tunnel.detail)
+                        .font(.ui(12.5))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Button(copied ? "Copied" : "Copy connector URL") {
                     tunnel.copyURL()
                     copied = tunnel.url != nil
