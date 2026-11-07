@@ -199,6 +199,7 @@ private struct GeneralSettings: View {
                      footer: "Only tab addresses are kept, never page contents or form data. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
+        GrokConnectorSettings()
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
                 HStack(spacing: 12) {
@@ -209,6 +210,35 @@ private struct GeneralSettings: View {
                 }
             }
         }
+    }
+}
+
+/// The public address for grok.com → Custom Connector. It changes every launch.
+private struct GrokConnectorSettings: View {
+    @ObservedObject private var tunnel = TunnelLauncher.shared
+    @State private var copied = false
+
+    var body: some View {
+        SettingsCard(title: "Grok connector",
+                     footer: "This address changes whenever Parallax or the tunnel restarts. Copy it and paste it into the Grok panel: Plugins → Connectors → Custom Connector. Name it Parallax. Replace the old connector when the address changes.") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tunnel.url ?? tunnel.detail)
+                    .font(.dataMono(11.5))
+                    .foregroundStyle(tunnel.url == nil ? Theme.textTertiary : Theme.text)
+                    .textSelection(.enabled)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(copied ? "Copied" : "Copy connector URL") {
+                    tunnel.copyURL()
+                    copied = tunnel.url != nil
+                }
+                .buttonStyle(SettingsButtonStyle())
+                .disabled(tunnel.url == nil)
+            }
+            .padding(16)
+        }
+        .onAppear { TunnelLauncher.shared.start() }
+        .onChange(of: tunnel.url) { _, _ in copied = false }
     }
 }
 

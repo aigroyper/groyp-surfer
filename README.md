@@ -144,19 +144,13 @@ Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
 ## Grok panel and the Cursor agent
 
-⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. **New chat** in the column header goes to grok.com. Sign in once there and the session is the same WebKit store as the rest of the browser.
+⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. Sign in once there and the session is the same WebKit store as the rest of the browser.
 
 While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
 
-## Grok panel and the Cursor agent
-
-⌥⌘G (or the sparkle button in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. **New chat** in the column header goes to grok.com. Sign in once there and the session is the same WebKit store as the rest of the browser.
-
-While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
-
-The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
+`scripts/parallax-tunnel.py` serves that API over SSE and opens a Cloudflare quick tunnel. The panel shows `https://….trycloudflare.com/sse?token=…`. Paste that into grok.com's Custom Connector and name it Parallax. The token is the only lock on a public URL that can drive this browser. The address changes each time the tunnel starts. `scripts/install.sh` installs a hook so the app starts the tunnel outside the sandbox. `cloudflared` lives in `~/Library/Application Support/Parallax/` (or on `PATH`).
 
 ## Grok integration
 

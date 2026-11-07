@@ -18,6 +18,7 @@ DERIVED="$REPO/build/dd"
 BUILT="$DERIVED/Build/Products/Release/$APP_NAME.app"
 HOOK_DIR="$HOME/Library/Application Scripts/$BUNDLE_ID"
 HOOK="$HOOK_DIR/update-from-source"
+TUNNEL_HOOK="$HOOK_DIR/start-grok-tunnel"
 LOG="$REPO/build/last-update.log"
 
 FROM_APP_PID=""
@@ -52,6 +53,17 @@ install_hook() {
 exec "$REPO/scripts/install.sh" --from-app "\$1"
 EOF
     chmod 755 "$HOOK"
+    cat >"$TUNNEL_HOOK" <<EOF
+#!/bin/bash
+# Installed by $REPO/scripts/install.sh. Parallax runs this outside the sandbox.
+PIDFILE="$REPO/build/tunnel.pid"
+if [[ -f "\$PIDFILE" ]] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; then exit 0; fi
+mkdir -p "$REPO/build"
+/usr/bin/nohup /usr/bin/python3 "$REPO/scripts/parallax-tunnel.py" >>"$REPO/build/tunnel.log" 2>&1 &
+echo \$! >"\$PIDFILE"
+exit 0
+EOF
+    chmod 755 "$TUNNEL_HOOK"
 }
 
 swap_and_launch() {

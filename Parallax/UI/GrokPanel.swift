@@ -11,7 +11,7 @@ struct GrokPanel: View {
         HStack(spacing: 0) {
             Rectangle().fill(Theme.stroke).frame(width: open ? 1 : 0)
             VStack(spacing: 0) {
-                header
+                ConnectorBar()
                 GrokWebHost(webView: store.grokPanel.webView)
             }
             .frame(width: open ? 420 : 0)
@@ -26,26 +26,32 @@ struct GrokPanel: View {
         }
     }
 
-    private var header: some View {
+}
+
+/// The https address Grok's Custom Connector needs. The token is part of the URL.
+private struct ConnectorBar: View {
+    @ObservedObject private var tunnel = TunnelLauncher.shared
+
+    var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.glowDiagonal)
-            Text("GROK")
-                .font(.display(11))
-                .foregroundStyle(Theme.textSecondary)
-            Spacer()
-            ChromeButton(symbol: "plus", help: "New Grok chat", size: 24) {
-                store.grokPanel.webView.load(URLRequest(url: GrokLink.home))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tunnel.detail)
+                    .font(.ui(10))
+                    .foregroundStyle(Theme.textTertiary)
+                Text(tunnel.url ?? "Waiting for the tunnel")
+                    .font(.dataMono(10))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            ChromeButton(symbol: "chevron.right", help: "Collapse (⌥⌘G)", size: 24) {
-                store.settings.grokPanelOpen = false
+            Spacer(minLength: 0)
+            ChromeButton(symbol: "doc.on.doc", help: "Copy connector URL", isEnabled: tunnel.url != nil, size: 24) {
+                tunnel.copyURL()
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: 36)
-        .background(Theme.chrome)
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+        .background(Theme.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
 }

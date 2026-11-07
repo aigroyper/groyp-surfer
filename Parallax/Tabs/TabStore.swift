@@ -406,5 +406,6 @@ final class TabStore: ObservableObject, TabHost {
         if args.contains("-NGAutomation") { return }
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         AgentServer.shared.start(store: self)
+        TunnelLauncher.shared.start()
     }
 }
