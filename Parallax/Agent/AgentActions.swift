@@ -7,6 +7,7 @@ enum AgentActions {
     private static let world = WKContentWorld.world(name: "parallax.agent")
 
     static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
+        if let rejected = rejectColumnTarget(name, args) { return rejected }
         if let denied = await gate(name, args, store: store, caller: caller) { return denied }
         switch name {
         case "status":
@@ -21,8 +22,10 @@ enum AgentActions {
         case "new_tab":
             let url = (args["url"] as? String).flatMap(httpURL)
             let tab = store.newTab(url: url, focusAddressBar: false)
-            if url != nil { await settle(tab.webView) }
-            return ["ok": true, "tab": tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)]
+            let ready = url != nil ? await settle(tab.webView) : true
+            var body = tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)
+            body["ready"] = ready
+            return ["ok": true, "tab": body, "ready": ready]
         case "select_tab":
             guard let tab = resolve(args, store: store, fallbackSelected: false) else { return error("No tab matches that id or index") }
             store.select(tab)
@@ -37,23 +40,20 @@ enum AgentActions {
             guard let tab else { return error("No tab") }
             store.select(tab)
             tab.load(url)
-            await settle(tab.webView)
-            return ["ok": true, "url": url.absoluteString, "tab": tab.id.uuidString]
+            let ready = await settle(tab.webView)
+            return ["ok": true, "url": url.absoluteString, "tab": tab.id.uuidString, "ready": ready]
         case "back":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.goBack()
-            await settle(tab.webView)
-            return ["ok": true]
+            return ["ok": true, "ready": await settle(tab.webView)]
         case "forward":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.goForward()
-            await settle(tab.webView)
-            return ["ok": true]
+            return ["ok": true, "ready": await settle(tab.webView)]
         case "reload":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.reload()
-            await settle(tab.webView)
-            return ["ok": true]
+            return ["ok": true, "ready": await settle(tab.webView)]
         case "stop":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.stop()
@@ -85,25 +85,33 @@ enum AgentActions {
             return await store.askInPanel(prompt, includePage: false)
         case "read_grok":
             store.openGrokPanel()
-            return await read(.web(store.grokPanel.webView))
+            return ["ok": true, "text": store.grokPanel.transcript.text]
         default:
             return error("Unknown tool \(name)")
         }
     }
 
-    /// Title, URL, and control ids for the tab the user is looking at.
-    static func brief(_ tab: BrowserTab) async -> (title: String, url: String, controls: [GrokPrompt.Control]) {
+    /// Title, URL, page text, and control ids for the tab the user is looking at.
+    static func brief(_ tab: BrowserTab) async -> (title: String, url: String, pageText: String, controls: [GrokPrompt.Control]) {
         let snapshot = await read(.tab(tab))
         let title = (snapshot["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
         let url = (snapshot["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayURL?.absoluteString ?? ""
+        let pageText = snapshot["text"] as? String ?? ""
         let controls = (snapshot["elements"] as? [[String: Any]] ?? []).compactMap { item -> GrokPrompt.Control? in
             guard let id = item["id"] as? String else { return nil }
             return GrokPrompt.Control(id: id, kind: item["kind"] as? String ?? "control", label: item["label"] as? String ?? "")
         }
-        return (title, url, controls)
+        return (title, url, pageText, controls)
     }
 
     // MARK: Permission gate
+
+    /// The assistant column is not a web page. Click, type, and screenshot cannot target it.
+    private static func rejectColumnTarget(_ name: String, _ args: [String: Any]) -> [String: Any]? {
+        let pageTools: Set<String> = ["read_page", "click", "type_text", "press_key", "eval", "screenshot"]
+        guard pageTools.contains(name), (args["target"] as? String)?.lowercased() == "grok" else { return nil }
+        return error("The assistant column is not a web page.")
+    }
 
     /// Nil when the action may proceed. An error dictionary when it must not.
     private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
@@ -158,21 +166,15 @@ enum AgentActions {
 
     private enum Surface {
         case tab(BrowserTab)
-        case web(WKWebView)
         var webView: WKWebView {
             switch self {
             case .tab(let tab): tab.webView
-            case .web(let web): web
             }
         }
     }
 
-    /// `target: "grok"` acts in the side panel. Otherwise a tab id, 1-based index, or the selected tab.
+    /// A tab id, 1-based index, or the selected tab. The assistant column is not a surface.
     private static func surface(_ args: [String: Any], store: TabStore) -> Surface? {
-        if (args["target"] as? String)?.lowercased() == "grok" {
-            store.openGrokPanel()
-            return .web(store.grokPanel.webView)
-        }
         guard let tab = resolve(args, store: store, fallbackSelected: true) else { return nil }
         return .tab(tab)
     }
@@ -217,13 +219,21 @@ enum AgentActions {
         return nil
     }
 
-    private static func settle(_ webView: WKWebView) async {
+    /// Waits until the main frame has stopped loading. `ready` is false when that does not happen in time.
+    private static func settle(_ webView: WKWebView) async -> Bool {
         try? await Task.sleep(nanoseconds: 50_000_000)
         let start = Date()
-        while webView.isLoading, Date().timeIntervalSince(start) < 12 {
+        while Date().timeIntervalSince(start) < 12 {
+            if !webView.isLoading {
+                let state = await evalRaw("document.readyState", webView: webView, isolated: true)
+                if state == "complete" || state == nil {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    return !webView.isLoading
+                }
+            }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        return false
     }
 
     // MARK: Page scripting
@@ -244,32 +254,72 @@ enum AgentActions {
         return el.isContentEditable === true;
       };
       const labelOf = (el) => {
-        const bits = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.innerText, el.value, el.getAttribute("title"), el.getAttribute("alt")];
+        const bits = [el.getAttribute("aria-label"), el.getAttribute("name"), el.getAttribute("placeholder"), el.innerText, el.value, el.getAttribute("title"), el.getAttribute("alt")];
         const text = (bits.find((v) => v && String(v).trim()) || el.tagName).replace(/\\s+/g, " ").trim();
         return text.slice(0, 80);
       };
+      const roleOf = (el) => {
+        const role = (el.getAttribute("role") || "").toLowerCase();
+        if (role) return role;
+        const tag = el.tagName;
+        if (tag === "A") return "link";
+        if (tag === "BUTTON") return "button";
+        if (tag === "TEXTAREA") return "textbox";
+        if (tag === "SELECT") return "combobox";
+        if (tag === "INPUT") {
+          const type = (el.getAttribute("type") || "text").toLowerCase();
+          if (type === "checkbox") return "checkbox";
+          if (type === "radio") return "radio";
+          if (type === "button" || type === "submit") return "button";
+          return "textbox";
+        }
+        if (el.isContentEditable) return "textbox";
+        return tag.toLowerCase();
+      };
+      const frames = [];
+      const docs = [];
+      const pushFrame = (id, url, sameOrigin, doc) => {
+        frames.push({id, url: url || "", sameOrigin});
+        if (sameOrigin && doc) docs.push({id, doc});
+      };
+      pushFrame("f0", location.href, true, document);
+      const nodes = document.querySelectorAll("iframe, frame");
+      for (const frame of nodes) {
+        let same = false;
+        let url = frame.src || "";
+        let doc = null;
+        try {
+          doc = frame.contentDocument;
+          same = !!doc;
+          if (same && frame.contentWindow) url = frame.contentWindow.location.href;
+        } catch (e) { same = false; doc = null; }
+        pushFrame("f" + frames.length, url, same, doc);
+      }
       const all = [];
-      const walk = (root) => {
-        const nodes = root.querySelectorAll ? root.querySelectorAll("*") : [];
-        for (const el of nodes) {
-          if (el.shadowRoot) walk(el.shadowRoot);
-          if (interesting(el) && visible(el)) all.push(el);
+      const walk = (root, frameId) => {
+        const list = root.querySelectorAll ? root.querySelectorAll("*") : [];
+        for (const el of list) {
+          if (el.shadowRoot) walk(el.shadowRoot, frameId);
+          if (interesting(el) && visible(el)) all.push({el, frameId});
         }
       };
-      walk(document);
+      for (const item of docs) walk(item.doc, item.id);
       if (!globalThis.__pxRefs) globalThis.__pxRefs = new Map();
       globalThis.__pxRefs.clear();
       const elements = [];
-      for (const el of all) {
-        if (elements.length >= 60) break;
+      for (const item of all) {
+        if (elements.length >= 80) break;
         const id = "e" + (elements.length + 1);
-        globalThis.__pxRefs.set(id, el);
-        elements.push({id, kind: (el.getAttribute("role") || el.tagName).toLowerCase(), label: labelOf(el)});
+        globalThis.__pxRefs.set(id, item.el);
+        elements.push({id, frame: item.frameId, role: roleOf(item.el), kind: roleOf(item.el), label: labelOf(item.el)});
       }
+      const text = docs.map((item) => (item.doc.body && item.doc.body.innerText) || "").join("\\n").slice(0, 12000);
       return JSON.stringify({
         title: document.title || "",
         url: location.href,
-        text: (document.body && document.body.innerText || "").slice(0, 12000),
+        ready: document.readyState === "complete",
+        text,
+        frames,
         elements
       });
     })()
@@ -320,8 +370,8 @@ enum AgentActions {
           return JSON.stringify({ok:true, ref, tag: el.tagName, text: (el.innerText || el.value || "").slice(0, 120)});
         })()
         """
-        let result = await jsonResult(js, webView: surface.webView, isolated: true)
-        await settle(surface.webView)
+        var result = await jsonResult(js, webView: surface.webView, isolated: true)
+        result["ready"] = await settle(surface.webView)
         return result
     }
 

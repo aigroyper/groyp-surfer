@@ -1,10 +1,14 @@
 import SwiftUI
 
-/// Menu bar + keyboard shortcuts. Every command routes through `TabStore`.
+/// Menu bar + keyboard shortcuts. Commands go to the key window.
 struct BrowserCommands: Commands {
-    @ObservedObject var store: TabStore
+    @ObservedObject var app: AppModel
 
-    private var tab: BrowserTab? { store.selectedTab }
+    private var store: TabStore? {
+        _ = app.revision
+        return app.keyStore
+    }
+    private var tab: BrowserTab? { store?.selectedTab }
 
     @ObservedObject private var updater = SelfUpdater.shared
 
@@ -14,23 +18,35 @@ struct BrowserCommands: Commands {
                 .disabled(updater.isUpdating)
         }
 
-        // Settings open inside the browser window, not in a separate system window.
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { store.showSettings() }
+            Button("Settings…") { store?.showSettings() }
                 .keyboardShortcut(",", modifiers: .command)
+                .disabled(store == nil)
         }
 
         CommandGroup(replacing: .newItem) {
-            Button("New Tab") { store.newTab() }
+            Button("New Window") { app.openWindow(profile: store?.profile ?? .personal) }
+                .keyboardShortcut("n", modifiers: .command)
+            Button("New Private Window") { app.openWindow(profile: .private) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Work Window") { app.openWindow(profile: .work) }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+            Button("New Tab") { store?.newTab() }
                 .keyboardShortcut("t", modifiers: .command)
-            Button("Open Location…") { store.requestAddressFocus() }
+                .disabled(store == nil)
+            Button("Open Location…") { store?.requestAddressFocus() }
                 .keyboardShortcut("l", modifiers: .command)
+                .disabled(store == nil)
             Divider()
-            Button("Close Tab") { store.closeSelected() }
+            Button("Close Tab") { store?.closeSelected() }
                 .keyboardShortcut("w", modifiers: .command)
-            Button("Reopen Closed Tab") { store.reopenLastClosed() }
+                .disabled(store == nil)
+            Button("Close Window") { store?.window?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("Reopen Closed Tab") { store?.reopenLastClosed() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(store.closedTabs.isEmpty)
+                .disabled(store?.closedTabs.isEmpty ?? true)
         }
 
         // Removes the default File ▸ Close (⌘W) so ⌘W closes a tab, not the window.
@@ -38,65 +54,94 @@ struct BrowserCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             Divider()
-            Button("Find in Page…") { store.showFindBar() }
+            Button("Find in Page…") { store?.showFindBar() }
                 .keyboardShortcut("f", modifiers: .command)
-            Button("Find Next") { store.findInPage(backwards: false) }
+                .disabled(store == nil)
+            Button("Find Next") { store?.findInPage(backwards: false) }
                 .keyboardShortcut("g", modifiers: .command)
-            Button("Find Previous") { store.findInPage(backwards: true) }
+                .disabled(store == nil)
+            Button("Find Previous") { store?.findInPage(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(store == nil)
             Divider()
-            Button("Open Passwords for This Site") { store.openPasswords() }
+            Button("Open Passwords for This Site") { store?.openPasswords() }
                 .keyboardShortcut("p", modifiers: [.command, .shift, .option])
-            Button("Fill Login Field from Clipboard") { store.fillFromClipboard() }
+                .disabled(store == nil)
+            Button("Fill Login Field from Clipboard") { store?.fillFromClipboard() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(store == nil)
         }
 
         CommandGroup(before: .toolbar) {
             Button("Reload Page") { tab?.reload() }
                 .keyboardShortcut("r", modifiers: .command)
+                .disabled(tab == nil)
             Button("Stop Loading") { tab?.stop() }
                 .keyboardShortcut(".", modifiers: .command)
+                .disabled(tab == nil)
             Divider()
             Button("Actual Size") { tab?.setZoom(1) }
                 .keyboardShortcut("0", modifiers: .command)
+                .disabled(tab == nil)
             Button("Zoom In") { if let t = tab { t.setZoom(t.webView.pageZoom + 0.1) } }
                 .keyboardShortcut("+", modifiers: .command)
+                .disabled(tab == nil)
             Button("Zoom Out") { if let t = tab { t.setZoom(t.webView.pageZoom - 0.1) } }
                 .keyboardShortcut("-", modifiers: .command)
+                .disabled(tab == nil)
             Divider()
+            Button(tab?.isAudioMuted == true ? "Unmute Site" : "Mute Site") {
+                if let tab, let store { store.toggleMute(tab) }
+            }
+            .keyboardShortcut("m", modifiers: [.command, .control])
+            .disabled(tab?.isStartPage ?? true)
         }
 
         CommandMenu("History") {
             Button("Back") { tab?.goBack() }
                 .keyboardShortcut("[", modifiers: .command)
+                .disabled(tab?.canGoBack != true)
             Button("Forward") { tab?.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
+                .disabled(tab?.canGoForward != true)
             Divider()
-            Button("Start Page") { store.newTab() }
+            Button("Start Page") { store?.newTab() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("Ask Grok…") { store.requestAddressFocus() }
+                .disabled(store == nil)
+            Button("Ask Grok…") { store?.requestAddressFocus() }
                 .keyboardShortcut("k", modifiers: .command)
-            Button("Send Page to Grok") { store.sendPageToGrok() }
+                .disabled(store == nil)
+            Button("Send Page to Grok") { store?.sendPageToGrok() }
                 .disabled(tab?.isStartPage ?? true)
-            Button(store.settings.grokPanelOpen ? "Collapse Grok Panel" : "Grok Panel") {
-                store.toggleGrokPanel()
+            Button(store?.settings.grokPanelOpen == true ? "Collapse Grok Panel" : "Grok Panel") {
+                store?.toggleGrokPanel()
             }
             .keyboardShortcut("g", modifiers: [.command, .option])
+            .disabled(store == nil)
         }
 
         CommandGroup(before: .windowList) {
-            Button("Show Next Tab") { store.selectNext() }
+            Button("Search Tabs") { store?.showTabSearch() }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Divider()
+            Button("Show Next Tab") { store?.selectNext() }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
-            Button("Show Previous Tab") { store.selectPrevious() }
+                .disabled(store == nil)
+            Button("Show Previous Tab") { store?.selectPrevious() }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Next Tab") { store.selectNext() }
+                .disabled(store == nil)
+            Button("Next Tab") { store?.selectNext() }
                 .keyboardShortcut(.tab, modifiers: .control)
-            Button("Previous Tab") { store.selectPrevious() }
+                .disabled(store == nil)
+            Button("Previous Tab") { store?.selectPrevious() }
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
+                .disabled(store == nil)
             Divider()
             ForEach(1...9, id: \.self) { n in
-                Button(n == 9 ? "Last Tab" : "Tab \(n)") { store.selectNumbered(n) }
+                Button(n == 9 ? "Last Tab" : "Tab \(n)") { store?.selectNumbered(n) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
+                    .disabled(store == nil)
             }
             Divider()
         }

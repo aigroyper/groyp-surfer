@@ -44,38 +44,51 @@ struct SettingsPage: View {
         HStack(spacing: 0) {
             sidebar
             Rectangle().fill(Theme.stroke).frame(width: 1)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    Text(store.settingsTab.title)
-                        .font(.display(28))
-                        .textCase(.uppercase)
-                        .tracking(1.2)
-                        .foregroundStyle(Theme.text)
-                    switch store.settingsTab {
-                    case .general: GeneralSettings(store: store, settings: store.settings)
-                    case .newTab: NewTabSettings(settings: store.settings)
-                    case .passwords: PasswordSettings(settings: store.settings, passwords: store.passwords, modal: $modal)
-                    }
+            VStack(spacing: 0) {
+                // Sibling of the scroll view, not an overlay on it. The page
+                // scroll view is an AppKit view and takes clicks drawn over it,
+                // so a floating close button there never fires.
+                HStack {
+                    Spacer(minLength: 0)
+                    ChromeButton(symbol: "xmark", help: "Close Settings (Esc)") { store.hideSettings() }
+                        .accessibilityLabel("Close Settings")
                 }
-                .frame(maxWidth: 720, alignment: .leading)
-                .padding(.horizontal, 44)
-                .padding(.vertical, 36)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 14)
+                .padding(.trailing, 14)
+                .padding(.bottom, 2)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        Text(store.settingsTab.title)
+                            .font(.display(28))
+                            .textCase(.uppercase)
+                            .tracking(1.2)
+                            .foregroundStyle(Theme.text)
+                        switch store.settingsTab {
+                        case .general: GeneralSettings(store: store, settings: store.settings)
+                        case .newTab: NewTabSettings(settings: store.settings)
+                        case .passwords: PasswordSettings(settings: store.settings, passwords: store.passwords, modal: $modal)
+                        }
+                    }
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 44)
+                    .padding(.top, 8)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.automatic)
             }
-            .scrollIndicators(.automatic)
         }
         .background(Theme.window)
-        .overlay(alignment: .topTrailing) {
-            ChromeButton(symbol: "xmark", help: "Close Settings (Esc)") { store.hideSettings() }
-                .padding(14)
-        }
         .overlay { modalLayer }
         .background {
             // Esc closes the open dialog first, then the settings page.
+            // Zero size so this control cannot sit over the close button.
             Button("") { if modal != nil { modal = nil } else { store.hideSettings() } }
                 .keyboardShortcut(.cancelAction)
+                .frame(width: 0, height: 0)
                 .opacity(0)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .animation(.easeOut(duration: 0.14), value: modal?.id)
     }
@@ -197,15 +210,17 @@ private struct GeneralSettings: View {
             }
         }
         SettingsCard(title: "Startup",
-                     footer: "Only tab addresses are kept, never page contents or form data. Takes effect on next launch.") {
+                     footer: "Reopens each window’s tabs and the pages you can go back to. Private windows are not saved. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
+        SitesSettings(store: store, sites: store.siteSettings)
         SettingsCard(title: "Ads",
                      footer: "Blocks ads on YouTube and Prime Video. Other sites, including the rest of Amazon, are unchanged. An open tab on that site reloads when you change its switch.") {
             ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
             RowDivider()
             ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
         }
+        AssistantSettings(store: store, panel: store.grokPanel)
         GrokConnectorSettings(store: store, settings: settings)
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
@@ -220,6 +235,143 @@ private struct GeneralSettings: View {
     }
 }
 
+private struct SitesSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var sites: SiteSettingsStore
+
+    var body: some View {
+        let hosts = sites.customizedHosts
+        SettingsCard(title: "Sites",
+                     footer: "Camera, microphone, popups, zoom, and mute are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close.") {
+            if let host = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL) {
+                let popups = sites.policy(for: host).popups
+                SettingsRow(title: host, detail: "Popups on this site") {
+                    Menu(popupLabel(popups)) {
+                        Button("Ask") { store.setPopups(.ask, host: host) }
+                        Button("Allow") { store.setPopups(.allow, host: host) }
+                        Button("Block") { store.setPopups(.deny, host: host) }
+                    }
+                    .font(.ui(12.5))
+                }
+                if !hosts.isEmpty { RowDivider() }
+            }
+            if hosts.isEmpty && SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL) == nil {
+                Text("Nothing remembered yet.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            } else {
+                ForEach(hosts, id: \.self) { host in
+                    let policy = sites.policy(for: host)
+                    SettingsRow(title: host, detail: detail(policy)) {
+                        Button("Reset") { sites.reset(host: host) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                    if host != hosts.last { RowDivider() }
+                }
+            }
+        }
+    }
+
+    private func popupLabel(_ choice: SiteChoice) -> String {
+        switch choice {
+        case .ask: "Ask"
+        case .allow: "Allow"
+        case .deny: "Block"
+        }
+    }
+
+    private func detail(_ policy: SitePolicy) -> String {
+        var parts: [String] = []
+        if policy.camera != .ask { parts.append("Camera \(policy.camera.rawValue)") }
+        if policy.microphone != .ask { parts.append("Mic \(policy.microphone.rawValue)") }
+        if policy.popups != .ask { parts.append("Popups \(policy.popups.rawValue)") }
+        if abs(policy.zoom - 1) > 0.01 { parts.append("Zoom \(Int((policy.zoom * 100).rounded()))%") }
+        if policy.audioMuted { parts.append("Muted") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Grok Build or Claude Code for the assistant column.
+private struct AssistantSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var panel: GrokPanelSession
+    /// Local copy so typing does not rebuild the editor from the published value.
+    @State private var preamble: String
+
+    init(store: TabStore, panel: GrokPanelSession) {
+        self.store = store
+        self.panel = panel
+        _preamble = State(initialValue: store.settings.assistantPreamble)
+    }
+
+    var body: some View {
+        SettingsCard(title: "Assistant",
+                     footer: "The column chats with Grok Build or Claude Code on this Mac. Connect is available when that program is installed. Run scripts/install.sh once if the column asks for it.") {
+            backendRow(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
+            RowDivider()
+            backendRow(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
+            if panel.status.hookMissing {
+                Text(panel.status.detail)
+                    .font(.ui(12.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+        }
+        SettingsCard(title: "First message",
+                     footer: "Parallax adds this ahead of the first message in a chat. The column still shows only what you typed. A new chat picks up edits. {{tab_title}}, {{tab_url}}, and {{start_page}} fill in from the tab in the Sharing row. Clear the box to send nothing extra.") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextEditor(text: $preamble)
+                    .font(.ui(13))
+                    .foregroundStyle(Theme.text)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(height: 280)
+                    .clipped()
+                    .background(Rectangle().fill(Theme.window))
+                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                HStack {
+                    Spacer()
+                    Button("Reset") { preamble = AssistantPreamble.defaultText }
+                        .buttonStyle(SettingsButtonStyle())
+                        .disabled(preamble == AssistantPreamble.defaultText)
+                }
+            }
+            .padding(16)
+        }
+        .onAppear { panel.startBridge() }
+        .onChange(of: preamble) { _, newValue in
+            guard store.settings.assistantPreamble != newValue else { return }
+            store.settings.assistantPreamble = newValue
+        }
+    }
+
+    private func backendRow(name: String, backend: String, path: String) -> some View {
+        SettingsRow(title: name, detail: path.isEmpty ? "Not found" : shortPath(path)) {
+            HStack(spacing: 8) {
+                Text(path.isEmpty ? "Not found" : "Found")
+                    .font(.display(11))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
+                Button(store.settings.assistantBackend == backend ? "Connected" : "Connect") {
+                    panel.connect(backend)
+                }
+                .buttonStyle(SettingsButtonStyle(kind: .primary))
+                .disabled(path.isEmpty || store.settings.assistantBackend == backend)
+            }
+        }
+    }
+
+    private func shortPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+}
+
 /// The public address for the signed-in Grok account's Custom Connector.
 private struct GrokConnectorSettings: View {
     @ObservedObject var store: TabStore
@@ -230,15 +382,15 @@ private struct GrokConnectorSettings: View {
 
     private var footer: String {
         if tunnel.stable {
-            return "Sign in from the Grok panel, then add this address once at grok.com/connectors as a Custom connector named Parallax. Rotate the token only when you want the old address to stop working. A named tunnel lives in ~/Library/Application Support/Parallax/cloudflared/config.yml."
+            return "Sign in at grok.com, then add this address once at grok.com/connectors as a Custom connector named Parallax. Rotate the token only when you want the old address to stop working. A named tunnel lives in ~/Library/Application Support/Parallax/cloudflared/config.yml."
         }
-        return "Sign in from the Grok panel, then paste this address at grok.com/connectors as a Custom connector named Parallax. A quick tunnel gets a new address every restart. To keep it, add a named Cloudflare tunnel config at ~/Library/Application Support/Parallax/cloudflared/config.yml with tunnel, credentials-file, and hostname, then restart the connector."
+        return "Sign in at grok.com, then paste this address at grok.com/connectors as a Custom connector named Parallax. A quick tunnel gets a new address every restart. To keep it, add a named Cloudflare tunnel config at ~/Library/Application Support/Parallax/cloudflared/config.yml with tunnel, credentials-file, and hostname, then restart the connector."
     }
 
     var body: some View {
         SettingsCard(title: "Grok connector", footer: footer) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(tunnel.signedIn ? "Grok account is signed in in this browser." : "Sign in from the Grok panel. The connector uses that account.")
+                Text(tunnel.signedIn ? "Grok account is signed in in this browser." : "Sign in at grok.com. The connector uses that account.")
                     .font(.ui(12.5))
                     .foregroundStyle(tunnel.signedIn ? Theme.textSecondary : Theme.textTertiary)
                 Text(rotated ? "Token rotated. Paste the new address into the connector." : tunnel.detail)
@@ -265,8 +417,7 @@ private struct GrokConnectorSettings: View {
                     .buttonStyle(SettingsButtonStyle())
                     .disabled(tunnel.url == nil)
                     Button("Open Connectors") {
-                        store.openGrokPanel()
-                        store.grokPanel.showConnectors()
+                        _ = store.newTab(url: GrokLink.connectors, focusAddressBar: false)
                         store.hideSettings()
                     }
                     .buttonStyle(SettingsButtonStyle())
@@ -312,7 +463,7 @@ private struct NewTabSettings: View {
     private var atLimit: Bool { settings.startShortcuts.count >= StartShortcut.maxCount }
 
     var body: some View {
-        SettingsCard(title: "Grok", footer: "A text box on the new-tab page that opens your question on grok.com.") {
+        SettingsCard(title: "Grok", footer: "A text box on the new-tab page that drafts your question into the assistant column.") {
             ToggleRow(title: "Show “Ask Grok” prompt", isOn: $settings.showGrokPrompt)
         }
 

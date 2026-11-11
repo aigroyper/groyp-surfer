@@ -21,6 +21,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import parallax_lifecycle as lifecycle
+
 os.environ["PARALLAX_VIA"] = "tunnel"
 
 import importlib.util
@@ -217,8 +220,14 @@ def watch_log(proc, ready):
             ready["registered"] = True
 
 
+# The cloudflared process the lifetime watcher kills when Parallax quits.
+_child = {"proc": None}
+_PIDFILE = Path(__file__).resolve().parents[1] / "build" / "tunnel.pid"
+
+
 def start_process(binary, args):
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    _child["proc"] = proc
     ready = {"url": None, "registered": False}
     threading.Thread(target=watch_log, args=(proc, ready), daemon=True).start()
     return proc, ready
@@ -281,7 +290,15 @@ def open_tunnel(port):
     return open_quick(binary, port)
 
 
+def _stop_children():
+    proc = _child.get("proc")
+    if proc is not None and proc.poll() is None:
+        lifecycle.terminate_tree(proc.pid)
+    lifecycle.clear_pidfile(_PIDFILE)
+
+
 def main():
+    lifecycle.install(_stop_children)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()

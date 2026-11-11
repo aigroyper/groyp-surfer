@@ -13,11 +13,22 @@ struct Notice: Identifiable {
     var action: (() -> Void)? = nil
 }
 
-/// A record of a closed tab for Cmd+Shift+T. Only the URL is kept, not back/forward history.
+/// A record of a closed tab for Cmd+Shift+T, including its back-forward addresses.
 struct ClosedTab: Equatable {
     var url: URL
     var title: String
     var index: Int
+    var pinned: Bool = false
+    var trail: [SessionSnapshot.Entry] = []
+    var trailIndex: Int = 0
+    var interaction: Data? = nil
+}
+
+struct TabSearchHit: Identifiable {
+    var id: UUID { tab.id }
+    var store: TabStore
+    var tab: BrowserTab
+    var profile: BrowserProfile
 }
 
 /// Owns the list of tabs, selection, the closed-tab stack, session persistence, and
@@ -35,12 +46,26 @@ final class TabStore: ObservableObject, TabHost {
     /// Incremented to ask the address bar to take focus (Cmd+L, Cmd+T).
     @Published private(set) var addressFocusToken = 0
     @Published private(set) var findFocusToken = 0
+    /// What the address field currently contains, so history suggestions can sit above the page.
+    @Published var addressDraft = ""
+    @Published var addressFocused = false
+    @Published var suggestionIndex = -1
+    @Published var isTabSearchVisible = false
+    @Published var tabSearchQuery = ""
 
     let downloads: DownloadManager
     let prompter: UserPrompting
     let settings: BrowserSettings
+    let profile: BrowserProfile
+    let dataStore: WKWebsiteDataStore
+    let grokPanel: GrokPanelSession
     let passwords: PasswordStore
     let passwordBridge: PasswordBridge
+    let history: HistoryStore?
+    let siteSettings: SiteSettingsStore
+    /// Set when this window belongs to the multi-window app model.
+    weak var app: AppModel?
+    weak var window: NSWindow?
     private var settingsObserver: AnyCancellable?
     private var youtubeAdsObserver: AnyCancellable?
     private var primeVideoAdsObserver: AnyCancellable?
@@ -54,18 +79,26 @@ final class TabStore: ObservableObject, TabHost {
     static let maxClosedTabs = 25
 
     init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool,
-         settings: BrowserSettings? = nil, passwords: PasswordStore? = nil) {
+         settings: BrowserSettings? = nil, passwords: PasswordStore? = nil,
+         profile: BrowserProfile = .personal, history: HistoryStore? = nil,
+         siteSettings: SiteSettingsStore? = nil, passwordBridge: PasswordBridge? = nil,
+         restored: SessionSnapshot? = nil) {
         self.session = session
         self.prompter = prompter
         self.downloads = downloads ?? DownloadManager()
         let settings = settings ?? BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!)
         let passwords = passwords ?? .inMemory()
         self.settings = settings
+        self.profile = profile
+        self.dataStore = profile.makeDataStore()
+        self.history = profile.recordsHistory ? history : nil
+        self.siteSettings = siteSettings ?? SiteSettingsStore()
+        self.grokPanel = GrokPanelSession(settings: settings)
         self.passwords = passwords
-        self.passwordBridge = PasswordBridge(store: passwords, settings: settings)
+        self.passwordBridge = passwordBridge ?? PasswordBridge(store: passwords, settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
-        passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
-        passwordBridge.post = { [weak self] in self?.post($0) }
+        self.passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
+        self.passwordBridge.post = { [weak self] in self?.post($0) }
         settingsObserver = settings.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -95,11 +128,16 @@ final class TabStore: ObservableObject, TabHost {
                 }
             }
 
-        if restore, let snap = session?.load() {
+        let snap = restored ?? (restore ? session?.load() : nil)
+        if let snap, !snap.tabs.isEmpty {
             for saved in snap.tabs {
-                append(BrowserTab(pendingURL: saved.url, title: saved.title, host: self), at: tabs.count)
+                let tab = BrowserTab(pendingURL: saved.url, title: saved.title, pinned: saved.pinned,
+                                      trail: saved.trail, trailIndex: saved.trailIndex,
+                                      interaction: saved.interaction, host: self)
+                append(tab, at: tabs.count)
             }
-            select(tabs[snap.selectedIndex])
+            let index = min(max(0, snap.selectedIndex), tabs.count - 1)
+            select(tabs[index])
         } else {
             newTab(select: true, focusAddressBar: false)
         }
@@ -111,21 +149,16 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
-    /// The app's real store: persisted session, NSAlert prompts. Under XCTest the host
-    /// app starts with a throwaway session so tests never touch the user's tabs.
-    static func live() -> TabStore {
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-NGAutomation") {
-            return TabStore(session: nil, prompter: AlertPrompter(), restore: false)
-        }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false)
-        }
-        let settings = BrowserSettings()
-        let store = TabStore(session: .standard, prompter: AlertPrompter(), restore: settings.restoreTabsOnLaunch,
-                             settings: settings, passwords: .live())
-        store.onCloseLastStartPage = { NSApp.terminate(nil) }
-        return store
+    /// The address-bar matches for the text currently in the field.
+    func historySuggestions() -> [HistoryEntry] {
+        guard addressFocused, let history else { return [] }
+        return history.suggestions(matching: addressDraft)
+    }
+
+    func chooseSuggestion(_ entry: HistoryEntry) {
+        addressFocused = false
+        suggestionIndex = -1
+        navigateSelected(to: entry.url)
     }
 
     // MARK: Queries
@@ -139,9 +172,8 @@ final class TabStore: ObservableObject, TabHost {
     func newTab(url: URL? = nil, select shouldSelect: Bool = true, after opener: BrowserTab? = nil,
                 focusAddressBar: Bool = true) -> BrowserTab {
         let tab = BrowserTab(host: self)
-        let index = opener.flatMap { o in tabs.firstIndex { $0.id == o.id }.map { $0 + 1 } } ?? tabs.count
-        append(tab, at: index)
-        if let url { tab.load(url) }
+        append(tab, at: insertionIndex(after: opener))
+        if let url { tab.load(url, fromNewTab: false) }
         if shouldSelect { select(tab) }
         if shouldSelect && url == nil && focusAddressBar { requestAddressFocus() }
         scheduleSave()
@@ -189,8 +221,9 @@ final class TabStore: ObservableObject, TabHost {
             quit()
             return
         }
-        if let url = SessionStore.sanitize(tab.displayURL) {
-            closedTabs.append(ClosedTab(url: url, title: tab.displayTitle, index: index))
+        if let record = tab.sessionRecord() {
+            closedTabs.append(ClosedTab(url: record.url, title: record.title, index: index, pinned: record.pinned,
+                                         trail: record.trail, trailIndex: record.trailIndex, interaction: record.interaction))
             if closedTabs.count > Self.maxClosedTabs { closedTabs.removeFirst(closedTabs.count - Self.maxClosedTabs) }
         }
         let wasSelected = tab.id == selectedID
@@ -209,9 +242,11 @@ final class TabStore: ObservableObject, TabHost {
 
     func reopenLastClosed() {
         guard let closed = closedTabs.popLast() else { return }
-        let tab = BrowserTab(host: self)
-        append(tab, at: min(closed.index, tabs.count))
-        tab.load(closed.url)
+        let tab = BrowserTab(pendingURL: closed.url, title: closed.title, pinned: closed.pinned,
+                              trail: closed.trail, trailIndex: closed.trailIndex,
+                              interaction: closed.interaction, host: self)
+        let index = closed.pinned ? min(closed.index, firstUnpinnedIndex) : max(closed.index, firstUnpinnedIndex)
+        append(tab, at: min(index, tabs.count))
         select(tab)
         // If the only other tab is an untouched start page, it has served its purpose.
         if tabs.count == 2, let other = tabs.first(where: { $0.id != tab.id }), other.isStartPage {
@@ -221,9 +256,108 @@ final class TabStore: ObservableObject, TabHost {
         scheduleSave()
     }
 
+    private var firstUnpinnedIndex: Int { tabs.firstIndex { !$0.isPinned } ?? tabs.count }
+
+    /// New tabs land after the pinned ones. A popup from a normal tab opens beside its opener.
+    private func insertionIndex(after opener: BrowserTab?) -> Int {
+        if let opener, let index = tabs.firstIndex(where: { $0.id == opener.id }), !opener.isPinned {
+            return index + 1
+        }
+        return tabs.count
+    }
+
+    func togglePin(_ tab: BrowserTab) {
+        guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        tab.setPinned(!tab.isPinned)
+        tabs.removeAll { $0.id == tab.id }
+        if tab.isPinned {
+            tabs.insert(tab, at: firstUnpinnedIndex)
+        } else {
+            tabs.insert(tab, at: firstUnpinnedIndex)
+        }
+        scheduleSave()
+    }
+
+    /// Reorder within the pinned group or within the normal group. Pins stay on the left.
+    /// Inserts the tab in front of `target`. A different pin group is left unchanged.
+    func moveTab(_ id: UUID, before target: UUID) {
+        guard let from = tabs.firstIndex(where: { $0.id == id }),
+              let to = tabs.firstIndex(where: { $0.id == target }),
+              from != to, tabs[from].isPinned == tabs[to].isPinned else { return }
+        let tab = tabs.remove(at: from)
+        let destination = tabs.firstIndex(where: { $0.id == target }) ?? tabs.count
+        tabs.insert(tab, at: destination)
+        scheduleSave()
+    }
+
+    /// `index` is the slot the tab should occupy after the move. A pinned tab cannot
+    /// cross into the unpinned group, and the other way around.
+    func moveTab(_ id: UUID, to index: Int) {
+        guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let pinned = tabs[from].isPinned
+        let group = tabs.indices.filter { tabs[$0].isPinned == pinned }
+        guard let lower = group.first, let upper = group.last else { return }
+        let dest = min(max(index, lower), upper)
+        guard dest != from else { return }
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: dest)
+        scheduleSave()
+    }
+
+    func toggleMute(_ tab: BrowserTab) {
+        guard let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
+        let muted = !siteSettings.policy(for: host).audioMuted
+        siteSettings.setAudioMuted(muted, host: host)
+        for open in tabs where SiteHost.key(for: open.url ?? open.displayURL) == host {
+            open.setMuted(muted)
+        }
+    }
+
+    func pollAudio() {
+        for tab in tabs where !tab.isStartPage { tab.refreshAudible() }
+    }
+
+    func tabSearchHits() -> [TabSearchHit] {
+        let query = tabSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let windows = app?.stores ?? [self]
+        var hits: [TabSearchHit] = []
+        for window in windows {
+            for tab in window.tabs {
+                let title = tab.displayTitle.lowercased()
+                let url = tab.displayURL?.absoluteString.lowercased() ?? ""
+                if query.isEmpty || title.contains(query) || url.contains(query) {
+                    hits.append(TabSearchHit(store: window, tab: tab, profile: window.profile))
+                }
+            }
+        }
+        return hits
+    }
+
+    func selectSearchHit(_ hit: TabSearchHit) {
+        isTabSearchVisible = false
+        tabSearchQuery = ""
+        hit.store.select(hit.tab)
+        hit.store.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func showTabSearch() {
+        isTabSearchVisible = true
+        tabSearchQuery = ""
+    }
+
     private func append(_ tab: BrowserTab, at index: Int) {
+        tab.acceptsPasswordSave = profile.offersPasswordSave
         tab.onSessionRelevantChange = { [weak self] in self?.scheduleSave() }
-        tabs.insert(tab, at: min(max(0, index), tabs.count))
+        tab.onZoomChanged = { [weak self, weak tab] zoom in
+            guard let self, let tab, let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
+            self.siteSettings.setZoom(Double(zoom), host: host)
+        }
+        let at = min(max(0, index), tabs.count)
+        if tab.isPinned {
+            tabs.insert(tab, at: min(at, firstUnpinnedIndex))
+        } else {
+            tabs.insert(tab, at: max(at, firstUnpinnedIndex))
+        }
     }
 
     // MARK: Address bar / start page
@@ -250,34 +384,59 @@ final class TabStore: ObservableObject, TabHost {
         Task { await askInPanel(prompt) }
     }
 
-    /// The question the toolbar sends when the user hands Grok the current page.
+    /// The question History → Send Page to Grok sends.
     func sendPageToGrok() {
         Task { await askInPanel("What is on this page?") }
     }
 
-    /// Puts the question in the Grok panel's composer. The page snapshot is included
-    /// unless this is a bare `ask_grok` tool call, which already has its own prompt.
+    /// Puts the question in the assistant column and does not send it.
+    /// The page text and control ids are included unless this is a bare `ask_grok`
+    /// tool call, which already has its own prompt. No screenshot is attached.
+    /// A start page sends the question alone.
     @discardableResult
     func askInPanel(_ question: String, includePage: Bool = true) async -> [String: Any] {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ["ok": false, "error": "Need prompt"] }
         openGrokPanel()
+        let message = await composedPrompt(trimmed, includePage: includePage)
+        grokPanel.placeDraft(message)
+        return ["ok": true, "method": "composer", "sent": false]
+    }
+
+    /// Sends the column composer. A hand-typed question is wrapped in the page brief here.
+    /// A draft from the address bar, the new-tab field, or Send Page to Grok is already that brief.
+    func sendPanelDraft() {
+        guard !grokPanel.busy else { return }
+        guard !grokPanel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let taken = grokPanel.takeDraft()
+        guard !taken.text.isEmpty else { return }
+        let first = settings.assistantSessionID.isEmpty
+        let template = settings.assistantPreamble
+        let context = AssistantPreamble.Context(
+            tabTitle: selectedTab?.displayTitle ?? "New Tab",
+            tabURL: selectedTab?.displayURL?.absoluteString ?? "",
+            startPage: selectedTab?.isStartPage ?? true
+        )
+        Task {
+            let body = taken.verbatim ? taken.text : await composedPrompt(taken.text, includePage: true)
+            let outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
+            grokPanel.beginTurn(display: taken.text, outbound: outbound)
+        }
+    }
+
+    private func composedPrompt(_ question: String, includePage: Bool) async -> String {
         var title: String?
         var pageURL: String?
+        var pageText = ""
         var controls: [GrokPrompt.Control] = []
         if includePage, let tab = selectedTab, !tab.isStartPage {
             let brief = await AgentActions.brief(tab)
             title = brief.title
             pageURL = brief.url
+            pageText = brief.pageText
             controls = brief.controls
         }
-        let message = GrokPrompt.message(question: trimmed, title: title, pageURL: pageURL, controls: controls)
-        if await grokPanel.submitToComposer(message) {
-            return ["ok": true, "method": "composer"]
-        }
-        let clip = String(message.prefix(1800))
-        grokPanel.loadPrompt(clip)
-        return ["ok": true, "method": "url", "url": GrokLink.promptURL(clip).absoluteString]
+        return GrokPrompt.message(question: question, title: title, pageURL: pageURL, pageText: pageText, controls: controls)
     }
 
     /// Asks before a connector action changes a page. Deny is the default if nobody answers.
@@ -432,11 +591,46 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func makeWebViewConfiguration() -> WKWebViewConfiguration {
-        WebViewFactory.makeConfiguration(contentController: passwordBridge.contentController)
+        WebViewFactory.makeConfiguration(contentController: passwordBridge.contentController, dataStore: dataStore)
     }
 
     func pageDidFinishLoading(_ tab: BrowserTab) {
+        if let history, let url = tab.url {
+            history.record(url: url, title: tab.title)
+        }
+        if let host = SiteHost.key(for: tab.url) {
+            let policy = siteSettings.policy(for: host)
+            tab.applySavedZoom(for: host, zoom: policy.zoom)
+            tab.setMuted(policy.audioMuted)
+            tab.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = policy.popups == .allow
+        }
         passwordBridge.presentPendingCandidate(for: tab)
+    }
+
+    func openInNewWindow(_ url: URL) {
+        if let app {
+            app.openWindow(profile: profile, url: url)
+        } else {
+            newTab(url: url, select: true, focusAddressBar: false)
+        }
+    }
+
+    func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
+
+    func rememberSite(_ choice: SiteChoice, kind: SitePermissionKind, host: String) {
+        siteSettings.set(choice, kind: kind, host: host)
+    }
+
+    func setPopups(_ choice: SiteChoice, host: String) {
+        siteSettings.set(choice, kind: .popups, host: host)
+        let key = SiteHost.stripWWW(host)
+        for tab in tabs where SiteHost.key(for: tab.url ?? tab.displayURL) == key {
+            tab.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = choice == .allow
+        }
+    }
+
+    func recordVisit(url: URL, title: String) {
+        history?.record(url: url, title: title)
     }
 
     func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool) {
@@ -457,9 +651,9 @@ final class TabStore: ObservableObject, TabHost {
         var saved: [SessionSnapshot.Tab] = []
         var selected = 0
         for tab in tabs {
-            guard let url = SessionStore.sanitize(tab.displayURL) else { continue }
+            guard let record = tab.sessionRecord() else { continue }
             if tab.id == selectedID { selected = saved.count }
-            saved.append(.init(url: url, title: tab.displayTitle))
+            saved.append(record)
         }
         return SessionSnapshot(tabs: saved, selectedIndex: selected)
     }
@@ -475,6 +669,10 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func saveNow() {
+        if let app {
+            app.saveNow()
+            return
+        }
         guard let session else { return }
         let snap = snapshot()
         if snap.tabs.isEmpty { session.clear() } else { session.save(snap) }
@@ -482,14 +680,10 @@ final class TabStore: ObservableObject, TabHost {
 
     // MARK: Grok panel + local agent
 
-    /// Side-panel Grok page. Created on first use so tests that never open it stay quiet.
-    lazy var grokPanel = GrokPanelSession(host: self)
-
     func toggleGrokPanel() { settings.grokPanelOpen.toggle() }
 
     func openGrokPanel() {
         settings.grokPanelOpen = true
-        if grokPanel.webView.url == nil { grokPanel.webView.load(URLRequest(url: GrokLink.home)) }
     }
 
     /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.
@@ -499,5 +693,6 @@ final class TabStore: ObservableObject, TabHost {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         AgentServer.shared.start(store: self)
         TunnelLauncher.shared.start()
+        grokPanel.startBridge()
     }
 }

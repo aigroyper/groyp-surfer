@@ -24,21 +24,60 @@ final class AgentPermissionTests: XCTestCase {
         XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .tunnel, host: "example.com", allowedHosts: [], tunnelEval: true), .ask)
     }
 
+    func testPanelAsksOnClickAndAllowsReads() {
+        XCTAssertEqual(AgentPermission.decide(tool: "click", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "read_page", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
+        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
+        XCTAssertEqual(AgentPermission.decide(tool: "navigate", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false), .allow)
+    }
+
+    func testPanelScriptStaysOffUntilTheConnectorSettingIsOn() {
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false), .deny)
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: true), .allow)
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: true), .ask)
+    }
+
+    func testLocalCallerStillSkipsWhenTheHeaderIsMissing() {
+        XCTAssertEqual(AgentCaller.fromViaHeader(nil), .local)
+        XCTAssertEqual(AgentCaller.fromViaHeader("local"), .local)
+        XCTAssertEqual(AgentCaller.fromViaHeader("tunnel"), .tunnel)
+        XCTAssertEqual(AgentCaller.fromViaHeader(" panel "), .panel)
+        XCTAssertEqual(AgentPermission.decide(tool: "click", caller: .local, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
+    }
+
     func testHostStripsWWW() {
         XCTAssertEqual(AgentPermission.host(of: URL(string: "https://www.example.com/a")), "example.com")
         XCTAssertEqual(AgentPermission.host(of: nil), "")
     }
 
     func testPromptCarriesThePageAndTheIds() {
+        let page = String(repeating: "word ", count: 2_000)
         let text = GrokPrompt.message(
             question: "buy the blue one",
             title: "Shop",
             pageURL: "https://shop.example/item",
+            pageText: page,
             controls: [GrokPrompt.Control(id: "e1", kind: "button", label: "Add to cart")]
         )
         XCTAssertTrue(text.hasPrefix("buy the blue one"))
         XCTAssertTrue(text.contains("https://shop.example/item"))
+        XCTAssertTrue(text.contains("Page text:"))
         XCTAssertTrue(text.contains("e1 button Add to cart"))
+        XCTAssertTrue(text.contains("Parallax connector"))
+        XCTAssertFalse(text.contains("data:image"))
+        XCTAssertLessThanOrEqual(text.count, page.count)
+        XCTAssertTrue(text.hasSuffix("…") || text.contains("…\n"))
+    }
+
+    func testPromptOmitsEmptyPageText() {
+        let text = GrokPrompt.message(
+            question: "hi",
+            title: "Shop",
+            pageURL: "https://shop.example/item",
+            pageText: "  \n",
+            controls: []
+        )
+        XCTAssertFalse(text.contains("Page text:"))
         XCTAssertTrue(text.contains("Parallax connector"))
     }
 

@@ -61,9 +61,20 @@ enum AgentCredential {
 
 /// Who is calling the browser tools. The local bot is already on this Mac.
 /// The tunnel is Grok's cloud, calling through the connector.
+/// The panel is the assistant column's CLI, calling through the localhost bridge.
 enum AgentCaller: Equatable {
     case local
     case tunnel
+    case panel
+
+    /// `X-Parallax-Via` on a tool call. Anything else, including a missing header, is the local bot.
+    static func fromViaHeader(_ value: String?) -> AgentCaller {
+        switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "tunnel": return .tunnel
+        case "panel": return .panel
+        default: return .local
+        }
+    }
 }
 
 enum AgentChoice: Equatable {
@@ -86,7 +97,7 @@ enum AgentPermission {
     }
 
     static func decide(tool: String, caller: AgentCaller, host: String, allowedHosts: Set<String>, tunnelEval: Bool) -> AgentChoice {
-        guard caller == .tunnel else { return .allow }
+        guard caller == .tunnel || caller == .panel else { return .allow }
         guard mutating.contains(tool) else { return .allow }
         if tool == "eval", !tunnelEval { return .deny }
         let key = host.lowercased()
@@ -96,6 +107,7 @@ enum AgentPermission {
 }
 
 /// The text placed in the signed-in Grok composer. The page rides along with the question.
+/// Text and control ids only. A screenshot is not attached.
 enum GrokPrompt {
     struct Control: Equatable {
         var id: String
@@ -103,12 +115,21 @@ enum GrokPrompt {
         var label: String
     }
 
-    static func message(question: String, title: String?, pageURL: String?, controls: [Control]) -> String {
+    /// How much of the page text is pasted into the draft. The rest stays on the tab.
+    static let pageTextLimit = 4_000
+
+    static func message(question: String, title: String?, pageURL: String?, pageText: String = "", controls: [Control]) -> String {
         let asked = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let pageURL, !pageURL.isEmpty else { return asked }
         var lines = [asked, "", "The user is in Parallax, looking at this tab:"]
         if let title, !title.isEmpty { lines.append("Title: \(title)") }
         lines.append("URL: \(pageURL)")
+        let body = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty {
+            let slice = body.count > pageTextLimit ? String(body.prefix(pageTextLimit)) + "…" : body
+            lines.append("Page text:")
+            lines.append(slice)
+        }
         if !controls.isEmpty {
             lines.append("Visible controls. Use these ids with the Parallax connector:")
             for control in controls.prefix(40) {

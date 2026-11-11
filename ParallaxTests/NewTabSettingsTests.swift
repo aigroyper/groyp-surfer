@@ -26,7 +26,7 @@ final class NewTabSettingsTests: XCTestCase {
         let reloaded = BrowserSettings(defaults: d)
         XCTAssertFalse(reloaded.showGrokPrompt)
         XCTAssertEqual(reloaded.appearance, .light)
-        XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["YouTube", "X", "Wiki"])
+        XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["YouTube", "X", "America First NJF", "Spotify", "Grok", "Wiki"])
         XCTAssertEqual(reloaded.startShortcuts.last?.url.absoluteString, "https://en.wikipedia.org")
     }
 
@@ -48,6 +48,44 @@ final class NewTabSettingsTests: XCTestCase {
         XCTAssertNil(StartShortcut.make(title: "", address: "javascript:alert(1)"))
         XCTAssertNil(StartShortcut.make(title: "", address: "file:///etc/passwd"))
         XCTAssertNil(StartShortcut.make(title: "", address: "foo"))
+    }
+
+    func testDigitSelectsNthShortcut() {
+        XCTAssertEqual(StartShortcutKey.match(charactersIgnoringModifiers: "1", shift: false)?.index, 0)
+        XCTAssertEqual(StartShortcutKey.match(charactersIgnoringModifiers: "1", shift: false)?.newTab, false)
+        XCTAssertEqual(StartShortcutKey.match(charactersIgnoringModifiers: "1", shift: true)?.newTab, true)
+        XCTAssertEqual(StartShortcutKey.match(charactersIgnoringModifiers: "9", shift: false)?.index, 8)
+        XCTAssertNil(StartShortcutKey.match(charactersIgnoringModifiers: "0", shift: false))
+        XCTAssertNil(StartShortcutKey.match(charactersIgnoringModifiers: "!", shift: true))
+        XCTAssertNil(StartShortcutKey.match(charactersIgnoringModifiers: "a", shift: false))
+        XCTAssertNil(StartShortcutKey.match(charactersIgnoringModifiers: "", shift: false))
+    }
+
+    func testLegacyShortcutListAdoptsNewDefaults() {
+        let d = freshDefaults()
+        let legacy = [
+            StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
+            StartShortcut(id: "youtube", title: "YouTube", url: URL(string: "https://www.youtube.com/")!),
+            StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
+            StartShortcut(id: "D4CF8658-586E-4A40-A935-7C4519C1BBE5", title: "America First NJF", url: URL(string: "https://rumble.com/c/nickjfuentes/livestreams?e9s=src_v1_sa")!),
+        ]
+        d.set(try? JSONEncoder().encode(legacy), forKey: BrowserSettings.Keys.shortcuts)
+        let s = BrowserSettings(defaults: d)
+        XCTAssertEqual(s.startShortcuts.map(\.id), ["x", "youtube", "americafirst", "spotify", "grok", "amazon"])
+        s.removeShortcut(id: "spotify")
+        XCTAssertFalse(BrowserSettings(defaults: d).startShortcuts.contains { $0.id == "spotify" })
+    }
+
+    func testCustomizedShortcutListIsKept() {
+        let d = freshDefaults()
+        let wiki = StartShortcut(id: "wiki", title: "Wiki", url: URL(string: "https://en.wikipedia.org/")!)
+        let saved = [
+            StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
+            StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
+            wiki,
+        ]
+        d.set(try? JSONEncoder().encode(saved), forKey: BrowserSettings.Keys.shortcuts)
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, saved)
     }
 
     func testAmericaFirstMark() {

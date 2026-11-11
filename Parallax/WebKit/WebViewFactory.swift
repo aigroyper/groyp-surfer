@@ -31,11 +31,12 @@ enum WebViewFactory {
         return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
     }
 
-    static func makeConfiguration(contentController: WKUserContentController? = nil) -> WKWebViewConfiguration {
+    static func makeConfiguration(contentController: WKUserContentController? = nil,
+                                  dataStore: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         if let contentController { config.userContentController = contentController }
-        // Persistent cookies, local storage and logins, shared by every tab.
-        config.websiteDataStore = .default()
+        // Cookies and site data for this profile. Tabs in one window share the store.
+        config.websiteDataStore = dataStore ?? .default()
         config.applicationNameForUserAgent = applicationNameForUserAgent
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         // Popups only from user gestures (WebKit default, stated explicitly).

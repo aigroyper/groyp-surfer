@@ -11,12 +11,16 @@ protocol TabHost: AnyObject {
     func openPopupTab(configuration: WKWebViewConfiguration, from opener: BrowserTab, initialURL: URL?) -> BrowserTab
     /// Opens a URL in a new background/foreground tab (Cmd-click, middle-click).
     func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool)
+    /// Opens a URL in a new window of the same profile.
+    func openInNewWindow(_ url: URL)
     func closeTab(_ tab: BrowserTab)
     func post(_ notice: Notice)
     /// Configuration for a new (non-popup) tab.
     func makeWebViewConfiguration() -> WKWebViewConfiguration
     /// A main-frame load finished: time to offer saving a just-submitted login.
     func pageDidFinishLoading(_ tab: BrowserTab)
+    func sitePolicy(for host: String) -> SitePolicy
+    func rememberSite(_ choice: SiteChoice, kind: SitePermissionKind, host: String)
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -101,9 +105,14 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tab?.loadError = nil
+        let url = tab?.requestedURL ?? webView.url
+        if let host, let site = SiteHost.key(for: url) {
+            webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = host.sitePolicy(for: site).popups == .allow
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tab?.noteNavigationFinished()
         tab?.refreshFavicon()
         tab?.refreshLoginFormState()
         if let tab { host?.pageDidFinishLoading(tab) }
@@ -141,7 +150,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let url = navigationAction.request.url, NavigationPolicy.decide(for: url) == .block {
             return nil
         }
-        // WebKit only calls this for user-gesture popups (javaScriptCanOpenWindowsAutomatically = false).
+        if let site = SiteHost.key(for: webView.url), host.sitePolicy(for: site).popups == .deny {
+            return nil
+        }
+        // With popups set to Ask, WebKit only calls this for a user gesture.
         return host.openPopupTab(configuration: configuration, from: tab, initialURL: navigationAction.request.url).webView
     }
 
@@ -163,12 +175,38 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         @unknown default: what = "a capture device"
         }
         let site = Self.describe(origin)
-        host.prompter.confirm(
+        let key = SiteHost.stripWWW(origin.host)
+        let policy = host.sitePolicy(for: key)
+        let wantsCamera = type == .camera || type == .cameraAndMicrophone
+        let wantsMicrophone = type == .microphone || type == .cameraAndMicrophone
+        switch SiteAccess.decision(camera: policy.camera, microphone: policy.microphone,
+                                    wantsCamera: wantsCamera, wantsMicrophone: wantsMicrophone) {
+        case .allow:
+            decisionHandler(.grant)
+            return
+        case .deny:
+            decisionHandler(.deny)
+            return
+        case .ask:
+            break
+        }
+        host.prompter.choose(
             title: "Allow “\(site)” to use \(what)?",
-            message: "Only allow this if you trust the site. Parallax asks again on each request and doesn’t remember this choice.",
-            confirmTitle: "Allow", cancelTitle: "Don’t Allow", style: .warning
-        ) { allowed in
-            decisionHandler(allowed ? .grant : .deny)
+            message: "Only allow this if you trust the site. Always allow is remembered for this site.",
+            options: ["Don’t Allow", "Allow once", "Always allow"]
+        ) { index in
+            switch index {
+            case 1:
+                decisionHandler(.grant)
+            case 2:
+                if wantsCamera { host.rememberSite(.allow, kind: .camera, host: key) }
+                if wantsMicrophone { host.rememberSite(.allow, kind: .microphone, host: key) }
+                decisionHandler(.grant)
+            default:
+                if wantsCamera { host.rememberSite(.deny, kind: .camera, host: key) }
+                if wantsMicrophone { host.rememberSite(.deny, kind: .microphone, host: key) }
+                decisionHandler(.deny)
+            }
         }
     }
 

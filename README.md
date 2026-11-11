@@ -81,7 +81,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 Parallax/
   Core/      Pure logic, no UI or WebKit state. Fully unit-tested.
     InputClassifier.swift   address bar text → .navigate(URL) / .prompt / .rejected / .empty
-    GrokLink.swift          prompt → https://grok.com/?q=<percent-encoded prompt>
+    GrokLink.swift          percent-encoding for a grok.com prompt (the app does not load ?q=)
     NavigationPolicy.swift  page-initiated URL → allow / ask-to-open-externally / block
     SessionStore.swift      what survives relaunch (http(s) tab URLs + selection only)
     SavedLogins.swift       password manager rules: site keys, save/update decisions, CSV import
@@ -117,9 +117,11 @@ this with a per-tab load counter. Restored tabs load lazily the first time they'
 ## Address bar rules
 
 Classification is deterministic and lives in `InputClassifier.classify`. Rules are applied in order.
-Input classified as a **prompt** (i.e. not a URL) opens the Grok panel and sends the text, plus a
-snapshot of the current tab, through the signed-in grok.com composer. The start page's Grok field
-does the same. The current tab stays where it is.
+Input classified as a **prompt** (i.e. not a URL) opens the Grok panel and drafts the text into the
+signed-in grok.com composer. It does not press Send. When the current tab is a web page, the draft
+also includes that tab's title, URL, a slice of its text, and control ids. It does not include a
+screenshot. The start page's Grok field does the same. The current tab stays where it is. You send
+the draft from Grok.
 
 | # | Input | Result |
 |---|---|---|
@@ -140,14 +142,14 @@ Examples: `example.com` → `https://example.com/` · `localhost:3000/api` → `
 
 Known ambiguity: a file name whose extension is also a country-code TLD (`readme.md`,
 `setup.sh`, `script.py`) is treated as a website, as in other browsers. To send it to Grok
-instead, use the start page's Grok field, which always sends the text as a prompt.
+instead, use the start page's Grok field, which always drafts the text as a prompt.
 Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
 ## Grok panel and the Cursor agent
 
 ⌥⌘G (or the Grok mark in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. Sign in once there and the session is the same WebKit store as the rest of the browser.
 
-While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and send a prompt with `ask_grok`. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
+While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
 
@@ -155,26 +157,23 @@ The listener is not started under XCTest or `-NGAutomation`. It is local-only. I
 
 ## Grok integration
 
-Prompts open in the **Grok panel**. Parallax types them into the signed-in composer, and falls back to
-`https://grok.com/?q=<prompt>` when the composer isn't on the page. The whole prompt (trimmed of
-outer whitespace) is percent-encoded using the RFC 3986 unreserved set, so `+`, `&`, `#`, `%`, `?`,
-newlines and non-ASCII text all survive exactly; the tests round-trip them. There's no API, API key or private endpoint.
+Prompts open in the **Grok panel**. Parallax types them into the signed-in composer and stops.
+You review the draft and press Send in Grok. A `https://grok.com/?q=<prompt>` load is not used,
+because that URL submits the prompt by itself. `GrokLink.promptURL` still percent-encodes with the
+RFC 3986 unreserved set, so `+`, `&`, `#`, `%`, `?`, newlines and non-ASCII text survive exactly;
+the tests round-trip that encoder. There's no API, API key or private endpoint.
 
-**Verified behavior (Nov 7, 2026, logged out, inside Parallax):** xAI doesn't officially document
-the `?q=` parameter; third-party tools and user reports describe it. Loading
-`https://grok.com/?q=What%20is%20the%20tallest…%20%26%20cite%20C%2B%2B%20fans%20100%25` in
-Parallax **automatically submitted** the prompt: the page showed the exact text
-(`… & cite C++ fans 100%`) as the user's message (see the screenshot above).
+The draft for a web tab includes the question, the title, the URL, up to 4,000 characters of page
+text, and up to 40 control ids. It tells Grok to use the Parallax connector for those ids. Tool
+calls from grok.com still arrive through the Cloudflare connector, and mutating ones still ask
+before they run. A screenshot is not attached.
 
 Limitations:
-- Since the parameter is undocumented, xAI could change or remove it at any time. If that happens, Grok
-  would probably just open its home page without the prompt.
-- **Logged out**, Grok showed the submitted message followed by a "Continue your conversation
-  / Sign up" prompt instead of an answer. Sign in to grok.com once in Parallax; the cookies
-  persist.
-- The prompt ends up in the URL, so it's stored in WebKit's history for that tab and in the
-  restored session if the tab is still open at quit. Grok usually redirects to a conversation URL.
-- Very long prompts are limited by URL length (tested to ~3,600 characters in unit tests; the server's limit is unknown).
+- If the composer is not on the page yet, the draft is not sent and the panel shows an error.
+  Open Grok and try again.
+- **Logged out**, Grok will not answer until you sign in. Sign in to grok.com once in Parallax; the cookies persist.
+- A page with no connector can read the draft and reply in text. It cannot click the tab. The
+  connector is added once under Settings → General → Grok connector.
 
 ## Passwords
 
@@ -345,5 +344,5 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 - No content blocking, no reader mode, no printing UI, no PDF tools beyond WebKit's inline viewer.
 - The user agent names the system WebKit with Safari's version token, then `Parallax/0.1`.
   It is not rewritten to look like Chrome.
-- Grok `?q=` is an undocumented website behavior (see above).
+- Grok `?q=` submits on its own, so Parallax does not load it. Drafts stay in the composer until you send them.
 - Not notarized, not localized, no auto-update, no crash reporting, and accessibility only lightly considered.

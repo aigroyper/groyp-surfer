@@ -40,16 +40,36 @@ final class AgentActionsTests: XCTestCase {
         XCTAssertFalse(store.settings.grokPanelOpen)
     }
 
-    func testAskGrokBuildsPromptURL() async {
+    func testAskGrokDraftsWithoutSending() async {
         let store = store()
         let result = await AgentActions.perform("ask_grok", ["prompt": "hello & world"], store: store)
-        XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertTrue(store.settings.grokPanelOpen)
-        if (result["method"] as? String) == "url" {
-            XCTAssertTrue((result["url"] as? String ?? "").contains("hello%20%26%20world"))
-        } else {
-            XCTAssertEqual(result["method"] as? String, "composer")
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(result["method"] as? String, "composer")
+        XCTAssertEqual(result["sent"] as? Bool, false)
+        XCTAssertEqual(store.grokPanel.draft, "hello & world")
+        XCTAssertTrue(store.grokPanel.transcript.items.isEmpty)
+    }
+
+    func testGrokTargetIsNotAPage() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        for name in ["click", "type_text", "screenshot"] {
+            let result = await AgentActions.perform(name, ["target": "grok", "ref": "e1", "text": "a"], store: store, caller: .panel)
+            XCTAssertEqual(result["ok"] as? Bool, false)
+            XCTAssertEqual(result["error"] as? String, "The assistant column is not a web page.")
         }
+        XCTAssertTrue(prompter.asked.isEmpty)
+    }
+
+    func testReadGrokReturnsTheTranscript() async {
+        let store = store()
+        store.grokPanel.transcript.appendUser("hi", turn: "1")
+        store.grokPanel.transcript.apply(.text(id: "1", delta: "yo"))
+        let result = await AgentActions.perform("read_grok", [:], store: store)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertTrue((result["text"] as? String ?? "").contains("yo"))
+        XCTAssertTrue(store.settings.grokPanelOpen)
     }
 
     func testTunnelClickIsDeniedUntilAllowed() async {

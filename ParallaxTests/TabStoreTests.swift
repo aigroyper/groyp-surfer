@@ -49,7 +49,7 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.hasSuffix("Parallax/0.1"))
         // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource])
+        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource])
     }
 
     func testNewTabSelectsIt() {
@@ -170,6 +170,50 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(snap.selectedIndex, 1)
     }
 
+    func testBackFromAPageOpenedOnTheNewTabReturnsThere() {
+        let store = makeStore()
+        let tab = store.tabs[0]
+        let page = URL(string: "https://example.com/")!
+        store.navigateSelected(to: page)
+        XCTAssertFalse(tab.isStartPage)
+        XCTAssertTrue(tab.canGoBack)
+        XCTAssertFalse(tab.canGoForward)
+
+        tab.goBack()
+        XCTAssertTrue(tab.isStartPage)
+        XCTAssertNil(tab.displayURL)
+        XCTAssertEqual(tab.displayTitle, "New Tab")
+        XCTAssertFalse(tab.canGoBack)
+        XCTAssertTrue(tab.canGoForward)
+
+        tab.goForward()
+        XCTAssertFalse(tab.isStartPage)
+        XCTAssertEqual(tab.displayURL, page)
+        XCTAssertTrue(tab.canGoBack)
+        XCTAssertFalse(tab.canGoForward)
+
+        tab.goBack()
+        tab.goBack()
+        XCTAssertTrue(tab.isStartPage)
+        XCTAssertFalse(tab.canGoBack)
+    }
+
+    func testOpenInNewTabDoesNotInventANewTabBehindIt() {
+        let store = makeStore()
+        let tab = store.newTab(url: URL(string: "https://example.com/")!, focusAddressBar: false)
+        XCTAssertFalse(tab.isStartPage)
+        XCTAssertFalse(tab.canGoBack)
+        tab.goBack()
+        XCTAssertFalse(tab.isStartPage)
+    }
+
+    func testRestoredPageDoesNotGoBackToTheNewTab() {
+        let store = makeStore(restoring: ["https://a.example/"])
+        XCTAssertFalse(store.selectedTab?.canGoBack ?? true)
+        store.selectedTab?.goBack()
+        XCTAssertEqual(store.selectedTab?.displayURL?.absoluteString, "https://a.example/")
+    }
+
     func testSessionSurvivesRelaunch() {
         let first = makeStore(restoring: ["https://a.example/", "https://b.example/"], selected: 1)
         first.saveNow()
@@ -195,23 +239,39 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(tab.displayURL?.absoluteString, "https://example.com/")
     }
 
-    func testAskGrokSendsURLLookingTextAsPrompt() async {
+    func testBlankComposerDoesNotSend() {
+        let store = makeStore()
+        store.grokPanel.draft = "  \n\t"
+        store.sendPanelDraft()
+        XCTAssertEqual(store.grokPanel.draft, "  \n\t")
+        XCTAssertTrue(store.grokPanel.transcript.items.isEmpty)
+    }
+
+    func testStageTypedDropsAPlacedBrief() {
+        let store = makeStore()
+        store.grokPanel.placeDraft("page brief")
+        store.grokPanel.stageTyped("Summarize this tab")
+        XCTAssertEqual(store.grokPanel.draft, "Summarize this tab")
+    }
+
+    func testAskGrokDraftsURLLookingTextWithoutNavigating() async {
         let store = makeStore()
         let result = await store.askInPanel("example.com", includePage: false)
-        XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertTrue(store.settings.grokPanelOpen)
         XCTAssertNotEqual(store.tabs[0].displayURL?.host(), "example.com")
-        let method = result["method"] as? String
-        if method == "url" {
-            XCTAssertTrue((result["url"] as? String ?? "").contains("q=example.com"))
-        } else {
-            XCTAssertEqual(method, "composer")
-        }
+        XCTAssertEqual(result["method"] as? String, "composer")
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(result["sent"] as? Bool, false)
+        XCTAssertEqual(store.grokPanel.draft, "example.com")
+        XCTAssertTrue(store.grokPanel.transcript.items.isEmpty)
+        XCTAssertEqual(store.tabs[0].loadRequestCount, 0)
     }
 
     func testStartPageShortcutsTargetTheRightSites() {
         let hosts = StartShortcut.defaults.map { $0.url.host() ?? "" }
-        XCTAssertEqual(hosts, ["x.com", "www.youtube.com", "www.amazon.com"])
+        XCTAssertEqual(hosts, ["x.com", "www.youtube.com", "rumble.com", "open.spotify.com", "grok.com", "www.amazon.com"])
+        XCTAssertEqual(StartShortcut.defaults.last?.id, "amazon")
+        XCTAssertEqual(StartShortcut.defaults.map(\.title), ["X", "YouTube", "America First NJF", "Spotify", "Grok", "Amazon"])
         XCTAssertTrue(StartShortcut.defaults.allSatisfy { $0.url.scheme == "https" })
     }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// The local new-tab page: an optional Grok prompt and the user's shortcut tiles
 /// (Settings ▸ New Tab). Rendered natively, no web content.
@@ -6,6 +7,7 @@ struct StartPageView: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @State private var prompt = ""
+    @State private var keyMonitor: Any?
     @FocusState private var promptFocused: Bool
 
     var body: some View {
@@ -47,17 +49,15 @@ struct StartPageView: View {
                 }
             }
         }
+        // The aurora is a dark scene. Keep this page on the dark palette so the
+        // wordmark stays readable when the rest of the window is in light appearance.
+        .environment(\.colorScheme, .dark)
+        .onAppear(perform: installShortcutKeys)
+        .onDisappear(perform: removeShortcutKeys)
     }
 
     private var background: some View {
-        ZStack {
-            Theme.window
-            RadialGradient(colors: [Theme.glowViolet.opacity(0.05), .clear], center: .init(x: 0.5, y: 0.28),
-                           startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Theme.glowCyan.opacity(0.03), .clear], center: .init(x: 0.62, y: 0.42),
-                           startRadius: 0, endRadius: 380)
-        }
-        .ignoresSafeArea()
+        AuroraBackground()
     }
 
     private var wordmark: some View {
@@ -86,7 +86,7 @@ struct StartPageView: View {
             }
             .buttonStyle(.plain)
             .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Ask Grok")
+            .help("Draft in Grok")
         }
         .padding(.leading, 20)
         .padding(.trailing, 10)
@@ -102,15 +102,51 @@ struct StartPageView: View {
         .animation(.easeOut(duration: 0.18), value: promptFocused)
     }
 
+    /// Three columns, 16pt gap, same stage width as the Umbra new-tab page (800pt with 24pt padding).
     private var shortcutsGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(112), spacing: 16),
-                                 count: min(settings.startShortcuts.count, 6)),
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16), count: 3),
                   spacing: 16) {
-            ForEach(settings.startShortcuts) { s in
-                ShortcutTile(shortcut: s) { store.navigateSelected(to: s.url) }
+            ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
+                ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil) {
+                    store.navigateSelected(to: s.url)
+                }
             }
         }
+        .frame(maxWidth: 752)
         .padding(.horizontal, 32)
+    }
+
+    /// Digit 1–9 opens that shortcut. Shift opens it in a new tab. Typing in a field is left alone.
+    private func installShortcutKeys() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [store] event in
+            guard store.selectedTab?.isStartPage == true, !store.isSettingsVisible else { return event }
+            if event.window?.attachedSheet != nil { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) || event.isARepeat {
+                return event
+            }
+            if let responder = event.window?.firstResponder,
+               responder is NSTextView || responder is NSTextField {
+                return event
+            }
+            guard let choice = StartShortcutKey.match(
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+                shift: flags.contains(.shift)
+            ), store.settings.startShortcuts.indices.contains(choice.index) else { return event }
+            let url = store.settings.startShortcuts[choice.index].url
+            if choice.newTab {
+                store.newTab(url: url, after: store.selectedTab, focusAddressBar: false)
+            } else {
+                store.navigateSelected(to: url)
+            }
+            return nil
+        }
+    }
+
+    private func removeShortcutKeys() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 
     private func send() {
@@ -129,8 +165,10 @@ private struct ShortcutGlyph: View {
         if shortcut.usesAFMark { return Theme.text }
         switch shortcut.id {
         case "x": return Theme.text
-        case "youtube": return Color(hex: 0xFF4E45)
-        case "amazon": return Color(hex: 0xFFA43A)
+        case "youtube": return Color(hex: 0xFF2D3D)
+        case "spotify": return Color(hex: 0x1DB954)
+        case "grok": return Theme.text
+        case "amazon": return Color(hex: 0xFF9F1A)
         default: return Theme.textSecondary
         }
     }
@@ -138,48 +176,86 @@ private struct ShortcutGlyph: View {
     var body: some View {
         if shortcut.usesAFMark {
             Text("AF")
-                .font(.system(size: 17, weight: .black))
+                .font(.system(size: 20, weight: .black))
                 .tracking(-0.6)
         } else {
             switch shortcut.id {
-            case "x": Text("𝕏").font(.system(size: 22, weight: .bold))
-            case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 22, weight: .semibold))
-            case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 20, weight: .semibold))
+            case "x": Text("𝕏").font(.system(size: 26, weight: .bold))
+            case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 24, weight: .semibold))
+            case "spotify": Image(systemName: "music.note").font(.system(size: 24, weight: .semibold))
+            case "grok": Image(systemName: "sparkle").font(.system(size: 22, weight: .semibold))
+            case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 22, weight: .semibold))
             default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
             }
         }
     }
 }
 
+/// Bare digit on the new-tab page. `1` is the first shortcut. Shift opens a new tab.
+enum StartShortcutKey {
+    static func match(charactersIgnoringModifiers: String, shift: Bool) -> (index: Int, newTab: Bool)? {
+        guard charactersIgnoringModifiers.count == 1,
+              let n = charactersIgnoringModifiers.first?.wholeNumberValue,
+              (1...9).contains(n) else { return nil }
+        return (n - 1, shift)
+    }
+}
+
 private struct ShortcutTile: View {
     let shortcut: StartShortcut
+    var keyLabel: String?
     let action: () -> Void
     @State private var hovering = false
 
+    private var tint: Color { ShortcutGlyph(shortcut: shortcut).tint }
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 10) {
-                ShortcutGlyph(shortcut: shortcut)
-                    .foregroundStyle(ShortcutGlyph(shortcut: shortcut).tint)
-                    .frame(width: 52, height: 52)
-                    .background(Rectangle().fill(Theme.surfaceRaised))
-                    .overlay(Rectangle().strokeBorder(Theme.stroke))
-                    .shadow(color: ShortcutGlyph(shortcut: shortcut).tint.opacity(hovering ? 0.35 : 0), radius: 14)
-                VStack(spacing: 2) {
-                    Text(shortcut.title).font(.display(12.5)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(shortcut.subtitle).font(.dataMono(10.5)).foregroundStyle(Theme.textTertiary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 8) {
+                    ShortcutGlyph(shortcut: shortcut)
+                        .foregroundStyle(tint)
+                        .frame(width: 48, height: 48)
+                        .background(Rectangle().fill(tint.opacity(0.10)))
+                        .overlay(Rectangle().strokeBorder(tint.opacity(0.22)))
+                    Spacer(minLength: 0)
+                    if let keyLabel {
+                        Text(keyLabel)
+                            .font(.dataMono(11, .medium))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .padding(.horizontal, 3)
+                            .background(Rectangle().fill(Theme.card))
+                            .overlay(Rectangle().strokeBorder(Theme.cardStroke))
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(Theme.strokeStrong).frame(height: 1)
+                            }
+                            .opacity(hovering ? 1 : 0.7)
+                    }
+                }
+                Spacer(minLength: 26)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(shortcut.title)
+                        .font(.display(18))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(shortcut.subtitle)
+                        .font(.dataMono(13))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
                 }
             }
-            .frame(width: 112, height: 116)
-            .background(Rectangle().fill(hovering ? Theme.surface : .clear))
-            .overlay(Rectangle().strokeBorder(hovering ? Theme.stroke : .clear))
-            .scaleEffect(hovering ? 1.03 : 1)
+            .padding(20)
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
+            .background(Rectangle().fill(hovering ? Theme.cardHover : Theme.card))
+            .overlay(Rectangle().strokeBorder(hovering ? tint.opacity(0.38) : Theme.cardStroke))
+            .offset(y: hovering ? -3 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Open \(shortcut.subtitle)")
-        .accessibilityLabel("Open \(shortcut.title)")
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
+        .help(keyLabel.map { "Open \(shortcut.subtitle) · \($0)" } ?? "Open \(shortcut.subtitle)")
+        .accessibilityLabel(keyLabel.map { "\(shortcut.title), shortcut \($0)" } ?? shortcut.title)
+        .animation(.easeOut(duration: 0.35), value: hovering)
     }
 }

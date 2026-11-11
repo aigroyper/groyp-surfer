@@ -20,9 +20,6 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab, passwords: store.passwords)
             }
             DownloadsButton(downloads: downloads)
-            ChromeButton(symbol: "arrow.up.message", help: "Send page to Grok", isEnabled: !tab.isStartPage) {
-                store.sendPageToGrok()
-            }
             ChromeButton(grokMark: true,
                          help: store.settings.grokPanelOpen ? "Collapse Grok (⌥⌘G)" : "Grok panel (⌥⌘G)") {
                 store.toggleGrokPanel()
@@ -84,6 +81,8 @@ struct AddressBar: View {
                 .foregroundStyle(Theme.text)
                 .focused($focused)
                 .onSubmit(submit)
+                .onKeyPress(.downArrow) { moveSuggestion(1); return .handled }
+                .onKeyPress(.upArrow) { moveSuggestion(-1); return .handled }
                 .onExitCommand {
                     text = displayText
                     focused = false
@@ -116,14 +115,46 @@ struct AddressBar: View {
         .onAppear { text = displayText }
         .onChange(of: tab.id) { _, _ in text = displayText }
         .onChange(of: tab.displayURL) { _, _ in if !focused { text = displayText } }
-        .onChange(of: focused) { _, isFocused in if !isFocused && text.isEmpty { text = displayText } }
+        .onChange(of: text) { _, value in
+            store.addressDraft = value
+            store.suggestionIndex = -1
+        }
+        .onChange(of: focused) { _, isFocused in
+            store.addressFocused = isFocused
+            if !isFocused {
+                store.suggestionIndex = -1
+                if text.isEmpty { text = displayText }
+            } else {
+                store.addressDraft = text
+            }
+        }
         .onChange(of: store.addressFocusToken) { _, _ in focused = true }
+        .onChange(of: store.addressFocused) { _, isFocused in
+            if !isFocused { focused = false }
+        }
         .animation(.easeOut(duration: 0.15), value: focused)
     }
 
     private var displayText: String { tab.displayURL?.absoluteString ?? "" }
 
+    private func moveSuggestion(_ delta: Int) {
+        let count = store.historySuggestions().count
+        guard count > 0 else { return }
+        if store.suggestionIndex < 0 {
+            store.suggestionIndex = delta > 0 ? 0 : count - 1
+        } else {
+            store.suggestionIndex = min(count - 1, max(0, store.suggestionIndex + delta))
+        }
+    }
+
     private func submit() {
+        let suggestions = store.historySuggestions()
+        if suggestions.indices.contains(store.suggestionIndex) {
+            store.chooseSuggestion(suggestions[store.suggestionIndex])
+            text = suggestions[store.suggestionIndex].url.absoluteString
+            focused = false
+            return
+        }
         let input = store.submitAddress(text)
         if case .rejected = input { return } // keep the text so the user can fix it
         if case .empty = input { return }
@@ -138,7 +169,7 @@ struct AddressBar: View {
         guard text != displayText else { return nil }
         switch classification {
         case .navigate: return "↩ Open"
-        case .prompt: return "↩ Ask Grok"
+        case .prompt: return "↩ Draft in Grok"
         case .rejected: return "Blocked"
         case .empty: return nil
         }

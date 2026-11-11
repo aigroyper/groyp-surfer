@@ -32,8 +32,14 @@ struct StartShortcut: Codable, Identifiable, Equatable {
     static let defaults: [StartShortcut] = [
         StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
         StartShortcut(id: "youtube", title: "YouTube", url: URL(string: "https://www.youtube.com/")!),
+        StartShortcut(id: "americafirst", title: "America First NJF", url: URL(string: "https://rumble.com/c/nickjfuentes/livestreams?e9s=src_v1_sa")!),
+        StartShortcut(id: "spotify", title: "Spotify", url: URL(string: "https://open.spotify.com/")!),
+        StartShortcut(id: "grok", title: "Grok", url: URL(string: "https://grok.com/")!),
         StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
     ]
+
+    /// Bump when `defaults` changes so a stock saved list picks up the new tiles once.
+    static let defaultsRevision = 2
 
     static let maxCount = 12
 
@@ -67,6 +73,18 @@ struct StartShortcut: Codable, Identifiable, Equatable {
         }
         return StartShortcut(id: UUID().uuidString, title: name, url: url)
     }
+
+    /// The original built-in ids, before America First, Spotify, and Grok.
+    private static let legacyIDs: Set<String> = ["x", "youtube", "amazon"]
+
+    /// A saved list that is only the original three tiles, plus an optional America First tile,
+    /// adopts the current defaults. Any other custom tile is left as the user arranged it.
+    static func replacingLegacyDefaults(_ saved: [StartShortcut]) -> [StartShortcut] {
+        let stock = saved.allSatisfy { legacyIDs.contains($0.id) || $0.usesAFMark }
+        let alreadyCurrent = saved.contains { $0.id == "americafirst" || $0.id == "spotify" || $0.id == "grok" }
+        if stock && !saved.isEmpty && !alreadyCurrent { return defaults }
+        return saved
+    }
 }
 
 /// User-facing browser settings, persisted in UserDefaults.
@@ -96,8 +114,14 @@ final class BrowserSettings: ObservableObject {
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
     /// Show the "Ask Grok" prompt on the new-tab page.
     @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
-    /// Collapsible Grok side panel.
+    /// Collapsible assistant column.
     @Published var grokPanelOpen: Bool { didSet { defaults.set(grokPanelOpen, forKey: Keys.grokPanel) } }
+    /// `grok`, `claude`, or empty when the column has not connected a CLI.
+    @Published var assistantBackend: String { didSet { defaults.set(assistantBackend, forKey: Keys.assistantBackend) } }
+    /// CLI session resumed by the next send. Empty starts a new conversation.
+    @Published var assistantSessionID: String { didSet { defaults.set(assistantSessionID, forKey: Keys.assistantSession) } }
+    /// Hidden note prepended to the first message of a chat. Empty sends nothing extra.
+    @Published var assistantPreamble: String { didSet { defaults.set(assistantPreamble, forKey: Keys.assistantPreamble) } }
     /// Link tiles on the new-tab page, in display order.
     @Published var startShortcuts: [StartShortcut] {
         didSet { defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts) }
@@ -114,7 +138,11 @@ final class BrowserSettings: ObservableObject {
         static let appearance = "settings.appearance"
         static let showGrok = "settings.newTab.showGrokPrompt"
         static let grokPanel = "settings.grokPanelOpen"
+        static let assistantBackend = "settings.assistant.backend"
+        static let assistantSession = "settings.assistant.session"
+        static let assistantPreamble = "settings.assistant.preamble"
         static let shortcuts = "settings.newTab.shortcuts"
+        static let shortcutsRevision = "settings.newTab.shortcutsRevision"
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let tunnelEval = "settings.agent.tunnelEval"
@@ -131,12 +159,25 @@ final class BrowserSettings: ObservableObject {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         showGrokPrompt = bool(Keys.showGrok, true)
         grokPanelOpen = bool(Keys.grokPanel, false)
+        assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
+        assistantSessionID = defaults.string(forKey: Keys.assistantSession) ?? ""
+        if defaults.object(forKey: Keys.assistantPreamble) != nil {
+            assistantPreamble = defaults.string(forKey: Keys.assistantPreamble) ?? ""
+        } else {
+            assistantPreamble = AssistantPreamble.defaultText
+        }
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         allowTunnelEval = bool(Keys.tunnelEval, false)
         agentAllowedHosts = defaults.stringArray(forKey: Keys.allowedHosts) ?? []
-        startShortcuts = defaults.data(forKey: Keys.shortcuts)
-            .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) } ?? StartShortcut.defaults
+        let decoded = defaults.data(forKey: Keys.shortcuts)
+            .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) }
+        if defaults.integer(forKey: Keys.shortcutsRevision) < StartShortcut.defaultsRevision {
+            startShortcuts = decoded.map(StartShortcut.replacingLegacyDefaults) ?? StartShortcut.defaults
+            defaults.set(StartShortcut.defaultsRevision, forKey: Keys.shortcutsRevision)
+        } else {
+            startShortcuts = decoded ?? StartShortcut.defaults
+        }
     }
 
     // MARK: New-tab shortcuts

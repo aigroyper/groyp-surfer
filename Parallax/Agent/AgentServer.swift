@@ -10,6 +10,7 @@ final class AgentServer {
 
     private var listener: NWListener?
     private weak var store: TabStore?
+    private weak var app: AppModel?
     private var port: Int?
     private var token: String
 
@@ -27,6 +28,7 @@ final class AgentServer {
 
     func start(store: TabStore) {
         self.store = store
+        self.app = store.app
         guard listener == nil else { return }
         do {
             let params = NWParameters.tcp
@@ -91,11 +93,11 @@ final class AgentServer {
             result = ["ok": false, "error": "Unauthorized"]
         } else if request.path != "/v1/call" {
             result = ["ok": false, "error": "Not found"]
-        } else if let store {
-            if request.viaTunnel { AgentCredential.recordCall(in: directory) }
+        } else if let store = app?.keyStore ?? store {
+            let caller = AgentCaller.fromViaHeader(request.via)
+            if caller == .tunnel { AgentCredential.recordCall(in: directory) }
             let name = request.json["tool"] as? String ?? ""
             let args = request.json["arguments"] as? [String: Any] ?? [:]
-            let caller: AgentCaller = request.viaTunnel ? .tunnel : .local
             result = await AgentActions.perform(name, args, store: store, caller: caller)
         } else {
             result = ["ok": false, "error": "Browser window is gone"]
@@ -111,7 +113,7 @@ final class AgentServer {
 private struct HTTPRequest {
     var path: String
     var token: String?
-    var viaTunnel = false
+    var via: String?
     var json: [String: Any]
 
     init?(_ data: Data) {
@@ -127,7 +129,7 @@ private struct HTTPRequest {
             guard parts.count == 2 else { continue }
             if parts[0].caseInsensitiveCompare("Content-Length") == .orderedSame { length = Int(parts[1]) ?? 0 }
             if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame { token = parts[1].replacingOccurrences(of: "Bearer ", with: "") }
-            if parts[0].caseInsensitiveCompare("X-Parallax-Via") == .orderedSame { viaTunnel = parts[1].lowercased() == "tunnel" }
+            if parts[0].caseInsensitiveCompare("X-Parallax-Via") == .orderedSame { via = parts[1] }
         }
         let bodyStart = headerEnd.upperBound
         guard data.count >= bodyStart + length else { return nil }

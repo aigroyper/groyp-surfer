@@ -35,6 +35,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         self.settings = settings
         super.init()
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: Self.handlerName)
+        contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
         applySettings()
     }
 
@@ -43,6 +44,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         contentController.removeAllUserScripts()
         // Installed first, and always: page scripts read outerWidth during their own startup.
         contentController.addUserScript(ViewportMetrics.pageScript)
+        contentController.addUserScript(LinkContext.pageScript)
         if settings.passwordManagerActive {
             contentController.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentEnd,
                                                          forMainFrameOnly: true, in: .defaultClient))
@@ -64,7 +66,12 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     // MARK: Messages from the page
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let webView = message.webView,
+        if message.name == LinkContext.handlerName {
+            handleLink(message)
+            return
+        }
+        guard message.name == Self.handlerName,
+              message.frameInfo.isMainFrame, let webView = message.webView,
               let tab = tabForWebView?(webView),
               let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         let origin = message.frameInfo.securityOrigin
@@ -90,7 +97,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
                 tab.recentUsername = (site, u, Date())
             }
         case "candidate":
-            guard settings.offerToSavePasswords,
+            guard tab.acceptsPasswordSave, settings.offerToSavePasswords,
                   let password = body["password"] as? String, !password.isEmpty, password.count <= 512 else { return }
             var username = (body["username"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             // Two-step logins (username page, then password page): reuse the recent username.
@@ -106,6 +113,16 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         default:
             break
         }
+    }
+
+    private func handleLink(_ message: WKScriptMessage) {
+        guard let webView = message.webView,
+              let body = message.body as? [String: Any],
+              let href = body["href"] as? String,
+              let url = URL(string: href),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let tab = tabForWebView?(webView) else { return }
+        LinkContext.present(url: url, from: tab, host: tab.controller.host)
     }
 
     private func checkFormGone(tab: BrowserTab, candidate: LoginCandidate, delays: [Double]) {

@@ -11,7 +11,7 @@ import WebKit
 ///   fresh              – close all tabs, start from a single start page
 ///   type:<text>        – submit text through the address bar logic
 ///   grok:<text>        – submit through the start page Grok field
-///   shortcut:<id>      – click a start-page shortcut (x, youtube, amazon)
+///   shortcut:<id>      – click a start-page shortcut (x, youtube, americafirst, spotify, grok, amazon)
 ///   newtab | close | reopen | select:<n> | find:<text>
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
 ///   wait:<seconds>

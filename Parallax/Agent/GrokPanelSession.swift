@@ -1,79 +1,389 @@
-import WebKit
+import Foundation
+import Network
 
-/// The collapsible Grok column. Its web view stays alive while the panel is collapsed,
-/// so the conversation doesn't reload.
+/// One line in the assistant column.
+struct PanelTranscript: Equatable {
+    struct Item: Equatable, Identifiable {
+        enum Role: Equatable { case user, assistant, tool }
+        var id: String
+        var role: Role
+        var text: String
+        var turnID: String
+        var toolName: String = ""
+        var toolDetail: String = ""
+        var toolState: String = ""
+        var open = false
+
+        var line: String { toolDetail.isEmpty ? toolName : "\(toolName) \(toolDetail)" }
+    }
+
+    var items: [Item] = []
+    var sessionID = ""
+    private var assistantCount = 0
+    private var toolCount = 0
+
+    var text: String {
+        items.map { item in
+            switch item.role {
+            case .user, .assistant: return item.text
+            case .tool: return item.toolState == "denied" ? "Denied" : item.line
+            }
+        }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    mutating func appendUser(_ text: String, turn: String) {
+        items.append(Item(id: "\(turn)-user", role: .user, text: text, turnID: turn))
+    }
+
+    mutating func apply(_ event: PanelBridgeEvent) {
+        switch event {
+        case .text(let id, let delta):
+            guard !delta.isEmpty else { return }
+            if let index = items.lastIndex(where: { $0.turnID == id && $0.role == .assistant && $0.open }) {
+                items[index].text += delta
+            } else {
+                assistantCount += 1
+                items.append(Item(id: "\(id)-a-\(assistantCount)", role: .assistant, text: delta, turnID: id, open: true))
+            }
+        case .tool(let id, let name, let detail, let state):
+            closeAssistant(id)
+            if let index = items.lastIndex(where: {
+                $0.turnID == id && $0.role == .tool && $0.toolName == name && $0.toolState == "running"
+                    && ($0.toolDetail == detail || detail.isEmpty || $0.toolDetail.isEmpty)
+            }) {
+                items[index].toolState = state
+                if !detail.isEmpty { items[index].toolDetail = detail }
+            } else {
+                toolCount += 1
+                items.append(Item(id: "\(id)-t-\(toolCount)", role: .tool, text: "", turnID: id,
+                                   toolName: name, toolDetail: detail, toolState: state))
+            }
+        case .done(_, let session):
+            if !session.isEmpty { sessionID = session }
+            for index in items.indices { items[index].open = false }
+        case .error(let id, let text):
+            closeAssistant(id)
+            assistantCount += 1
+            items.append(Item(id: "\(id)-e-\(assistantCount)", role: .assistant, text: text, turnID: id))
+        }
+    }
+
+    private mutating func closeAssistant(_ id: String) {
+        if let index = items.lastIndex(where: { $0.turnID == id && $0.role == .assistant && $0.open }) {
+            items[index].open = false
+        }
+    }
+}
+
+enum PanelBridgeEvent: Equatable {
+    case text(id: String, delta: String)
+    case tool(id: String, name: String, detail: String, state: String)
+    case done(id: String, sessionID: String)
+    case error(id: String, text: String)
+
+    var id: String {
+        switch self {
+        case .text(let id, _), .tool(let id, _, _, _), .done(let id, _), .error(let id, _):
+            return id
+        }
+    }
+
+    static func parse(_ object: [String: Any]) -> PanelBridgeEvent? {
+        let id = object["id"] as? String ?? ""
+        switch object["type"] as? String {
+        case "text":
+            return .text(id: id, delta: object["delta"] as? String ?? "")
+        case "tool":
+            return .tool(id: id, name: object["name"] as? String ?? "", detail: object["detail"] as? String ?? "",
+                          state: object["state"] as? String ?? "running")
+        case "done":
+            return .done(id: id, sessionID: object["session"] as? String ?? "")
+        case "error":
+            return .error(id: id, text: object["text"] as? String ?? "")
+        default:
+            return nil
+        }
+    }
+}
+
+struct PanelLinkStatus: Equatable {
+    var hookMissing = false
+    var grokPath = ""
+    var claudePath = ""
+    var detail = ""
+}
+
+/// Transcript and the localhost client for the assistant column.
 @MainActor
-final class GrokPanelSession {
-    let webView: WKWebView
-    let controller: TabWebController
+final class GrokPanelSession: ObservableObject {
+    @Published var draft = ""
+    @Published var transcript = PanelTranscript()
+    @Published private(set) var busy = false
+    @Published private(set) var status = PanelLinkStatus()
+    @Published private(set) var composerFocusToken = 0
 
-    init(host: TabHost) {
-        controller = TabWebController(host: host)
-        webView = WebViewFactory.makeWebView(configuration: host.makeWebViewConfiguration())
-        webView.navigationDelegate = controller
-        webView.uiDelegate = controller
+    private let settings: BrowserSettings
+    /// A draft placed by the address bar is already the message. A typed draft is wrapped on Send.
+    private var verbatimDraft = false
+    private var activeTurn: String?
+    private var linkPort: Int?
+    private var linkToken = ""
+    private var poll: Timer?
+    private let socket = PanelSocket()
+
+    init(settings: BrowserSettings) {
+        self.settings = settings
+        socket.onEvent = { [weak self] event in self?.receive(event) }
+        socket.onClosed = { [weak self] in self?.bridgeClosed() }
     }
 
-    func loadPrompt(_ prompt: String) {
-        webView.load(URLRequest(url: GrokLink.promptURL(prompt)))
-    }
-
-    func showConnectors() {
-        webView.load(URLRequest(url: GrokLink.connectors))
-    }
-
-    /// Types into the signed-in composer. Returns false when the page has no composer yet,
-    /// so the caller can fall back to a `?q=` link.
-    func submitToComposer(_ text: String) async -> Bool {
-        if webView.url == nil {
-            webView.load(URLRequest(url: GrokLink.home))
+    var connectedName: String {
+        switch settings.assistantBackend {
+        case "grok": "Grok"
+        case "claude": "Claude"
+        default: ""
         }
-        let start = Date()
-        while webView.isLoading, Date().timeIntervalSince(start) < 12 {
-            try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    func placeDraft(_ text: String) {
+        verbatimDraft = true
+        draft = text
+        composerFocusToken += 1
+    }
+
+    /// Replaces the composer with a hand-typed question. Drops a placed page brief so Send wraps this once.
+    func stageTyped(_ text: String) {
+        verbatimDraft = false
+        draft = text
+    }
+
+    func takeDraft() -> (text: String, verbatim: Bool) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let verbatim = verbatimDraft
+        draft = ""
+        verbatimDraft = false
+        return (text, verbatim)
+    }
+
+    func connect(_ backend: String) {
+        guard backend == "grok" || backend == "claude" else { return }
+        guard (backend == "grok" ? status.grokPath : status.claudePath).isEmpty == false else { return }
+        if settings.assistantBackend != backend {
+            settings.assistantSessionID = ""
+            transcript = PanelTranscript()
+            activeTurn = nil
+            busy = false
         }
-        let js = """
-        (() => {
-          const text = \(Self.json(text));
-          const visible = (el) => {
-            const r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-          };
-          const fields = [...document.querySelectorAll("textarea, [contenteditable='true'], [role='textbox']")].filter(visible);
-          const el = fields.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
-          if (!el) return JSON.stringify({ok:false});
-          el.focus();
-          if (el.isContentEditable) {
-            el.focus();
-            document.execCommand("selectAll", false, null);
-            const inserted = document.execCommand("insertText", false, text);
-            if (!inserted) el.textContent = text;
-            el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text}));
-          } else {
-            const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-            if (setter) setter.call(el, text);
-            else el.value = text;
-            el.dispatchEvent(new Event("input", {bubbles:true}));
-          }
-          const buttons = [...document.querySelectorAll("button")].filter(visible);
-          const send = buttons.find((b) => /send|submit/i.test((b.getAttribute("aria-label") || "") + " " + (b.innerText || "")));
-          if (send) send.click();
-          else el.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", code:"Enter", keyCode:13, which:13, bubbles:true, cancelable:true}));
-          return JSON.stringify({ok:true});
-        })()
-        """
-        let raw: String? = await withCheckedContinuation { cont in
-            webView.evaluateJavaScript(js) { value, _ in
-                cont.resume(returning: value as? String)
+        settings.assistantBackend = backend
+    }
+
+    func newChat() {
+        if let id = activeTurn {
+            socket.send(stopMessage(id))
+        }
+        activeTurn = nil
+        busy = false
+        transcript = PanelTranscript()
+        settings.assistantSessionID = ""
+        draft = ""
+        verbatimDraft = false
+    }
+
+    func stop() {
+        guard let id = activeTurn else { return }
+        socket.send(stopMessage(id))
+    }
+
+    func beginTurn(display: String, outbound: String) {
+        let backend = settings.assistantBackend
+        guard backend == "grok" || backend == "claude" else { return }
+        let id = UUID().uuidString
+        transcript.appendUser(display, turn: id)
+        busy = true
+        activeTurn = id
+        refreshStatus()
+        guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else {
+            fail(id, status.hookMissing
+                 ? "Run scripts/install.sh once, then update from source"
+                 : "The assistant bridge isn't running.")
+            return
+        }
+        let message: [String: Any] = [
+            "type": "turn", "id": id, "backend": backend,
+            "session": settings.assistantSessionID, "text": outbound, "token": linkToken,
+        ]
+        socket.ensure(port: UInt16(port))
+        socket.send(message)
+    }
+
+    /// Starts the application-scripts hook and reads panel.json. Quiet under tests.
+    func startBridge() {
+        let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.arguments.contains("-NGAutomation")
+        if testing {
+            refreshStatus()
+            return
+        }
+        launchHook()
+        refreshStatus()
+        guard poll == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshStatus() }
+        }
+        poll = timer
+    }
+
+    private func launchHook() {
+        guard let hook = try? FileManager.default
+            .url(for: .applicationScriptsDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            .appendingPathComponent("start-panel-bridge"),
+              FileManager.default.isExecutableFile(atPath: hook.path),
+              let task = try? NSUserUnixTask(url: hook) else {
+            status.hookMissing = true
+            status.detail = "Run scripts/install.sh once, then update from source"
+            return
+        }
+        status.hookMissing = false
+        if status.detail.isEmpty { status.detail = "Starting the assistant…" }
+        task.execute(withArguments: []) { _ in }
+    }
+
+    private func refreshStatus() {
+        let file = AgentServer.statusFile.deletingLastPathComponent().appendingPathComponent("panel.json")
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            if status.hookMissing || !FileManager.default.isExecutableFile(atPath: hookPath) {
+                status.hookMissing = true
+                status.detail = "Run scripts/install.sh once, then update from source"
+            }
+            return
+        }
+        status.hookMissing = false
+        status.grokPath = json["grok"] as? String ?? ""
+        status.claudePath = json["claude"] as? String ?? ""
+        status.detail = ""
+        linkPort = json["port"] as? Int
+        linkToken = json["token"] as? String ?? ""
+    }
+
+    private var hookPath: String {
+        (try? FileManager.default
+            .url(for: .applicationScriptsDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            .appendingPathComponent("start-panel-bridge").path) ?? ""
+    }
+
+    private func receive(_ event: PanelBridgeEvent) {
+        guard event.id == activeTurn else { return }
+        transcript.apply(event)
+        switch event {
+        case .done(_, let session):
+            if !session.isEmpty {
+                settings.assistantSessionID = session
+                transcript.sessionID = session
+            }
+            busy = false
+            activeTurn = nil
+        case .error:
+            busy = false
+            activeTurn = nil
+        default:
+            break
+        }
+    }
+
+    private func bridgeClosed() {
+        guard let id = activeTurn else { return }
+        fail(id, "The assistant bridge isn't running.")
+    }
+
+    private func fail(_ id: String, _ text: String) {
+        transcript.apply(.error(id: id, text: text))
+        busy = false
+        activeTurn = nil
+    }
+
+    private func stopMessage(_ id: String) -> [String: Any] {
+        ["type": "stop", "id": id, "token": linkToken]
+    }
+}
+
+/// One TCP connection to the panel bridge. Newline-delimited JSON.
+@MainActor
+private final class PanelSocket {
+    var onEvent: ((PanelBridgeEvent) -> Void)?
+    var onClosed: (() -> Void)?
+
+    private var connection: NWConnection?
+    private var port: UInt16?
+    private var buffer = Data()
+    private var ready = false
+    private var queued: [Data] = []
+    private var generation = 0
+
+    func ensure(port: UInt16) {
+        if self.port == port, connection != nil { return }
+        generation += 1
+        let generation = generation
+        connection?.cancel()
+        ready = false
+        buffer.removeAll()
+        self.port = port
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
+        self.connection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation else { return }
+                switch state {
+                case .ready:
+                    self.ready = true
+                    let waiting = self.queued
+                    self.queued = []
+                    for data in waiting {
+                        connection.send(content: data, completion: .contentProcessed { _ in })
+                    }
+                case .failed:
+                    self.ready = false
+                    self.onClosed?()
+                default:
+                    break
+                }
             }
         }
-        guard let raw, let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return obj["ok"] as? Bool == true
+        connection.start(queue: .main)
+        receive(connection, generation: generation)
     }
 
-    private static func json(_ string: String) -> String {
-        (try? String(data: JSONSerialization.data(withJSONObject: [string]), encoding: .utf8)).map { "\($0.dropFirst().dropLast())" } ?? "\"\""
+    func send(_ object: [String: Any]) {
+        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        data.append(0x0A)
+        if ready, let connection {
+            connection.send(content: data, completion: .contentProcessed { _ in })
+        } else {
+            queued.append(data)
+        }
+    }
+
+    private func receive(_ connection: NWConnection, generation: Int) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, complete, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation else { return }
+                if let data { self.buffer.append(data) }
+                while let range = self.buffer.range(of: Data([0x0A])) {
+                    let line = self.buffer.subdata(in: self.buffer.startIndex..<range.lowerBound)
+                    self.buffer.removeSubrange(self.buffer.startIndex..<range.upperBound)
+                    guard !line.isEmpty,
+                          let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                          let event = PanelBridgeEvent.parse(object) else { continue }
+                    self.onEvent?(event)
+                }
+                if complete {
+                    self.ready = false
+                    self.onClosed?()
+                } else {
+                    self.receive(connection, generation: generation)
+                }
+            }
+        }
     }
 }

@@ -16,6 +16,12 @@ enum Theme {
     static let stroke = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.10, lightAlpha: 0.10)
     static let strokeStrong = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.20, lightAlpha: 0.22)
 
+    /// New-tab shortcut cards, matched to the Umbra extension's surface fills.
+    /// Corners stay square; the extension's radius is not used.
+    static let card = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.035, lightAlpha: 0.72)
+    static let cardHover = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.06, lightAlpha: 0.92)
+    static let cardStroke = adaptive(dark: 0xFFFFFF, light: 0x14141E, darkAlpha: 0.075, lightAlpha: 0.08)
+
     static let text = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
     static let textSecondary = adaptive(dark: 0xA1A1A1, light: 0x4F4F4F)
     static let textTertiary = adaptive(dark: 0x737373, light: 0x858585)
@@ -32,6 +38,8 @@ enum Theme {
 
     /// AppKit version of `window`, for the NSWindow background behind the SwiftUI content.
     static let windowNS = adaptiveNS(dark: 0x050505, light: 0xF6F6F6)
+    /// AppKit version of `text`, for the assistant field's insertion point and glyphs.
+    static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
 
     private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
         Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))

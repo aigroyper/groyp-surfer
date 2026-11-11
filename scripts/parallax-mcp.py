@@ -29,20 +29,22 @@ TOOLS = [
     ("forward", "Go forward in a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
     ("reload", "Reload a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
     ("stop", "Stop loading a tab.", {"index": {"type": "integer"}, "tab": {"type": "string"}}),
-    ("read_page", "Title, URL, visible text, and numbered controls (e1, e2, …). Use those ids with click, type_text, and press_key. target grok reads the panel.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("click", "Click a control. Pass ref from read_page. selector or visible text are fallbacks.", {"ref": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("type_text", "Type into a control. Pass ref from read_page, or selector. submit presses Enter / submits the form.", {"text": {"type": "string"}, "ref": {"type": "string"}, "selector": {"type": "string"}, "submit": {"type": "boolean"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("press_key", "Dispatch a key (Enter, Escape, Tab, ArrowDown, …). Pass ref to focus that control first.", {"key": {"type": "string"}, "ref": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("eval", "Run a JavaScript expression in the page and return its value.", {"script": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("screenshot", "PNG screenshot of a tab, or the Grok panel when target is grok.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
-    ("grok_panel", "Open, collapse, or toggle the Grok side panel.", {"state": {"type": "string", "enum": ["open", "collapse", "toggle"]}}),
-    ("ask_grok", "Open the Grok panel and submit a prompt on grok.com.", {"prompt": {"type": "string"}}),
-    ("read_grok", "Open the Grok panel and return its visible text.", {}),
+    ("read_page", "Title, URL, visible text, and numbered controls (e1, e2, …). Use those ids with click, type_text, and press_key. The assistant column is not a page; target grok returns an error.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("click", "Click a control. Pass ref from read_page. selector or visible text are fallbacks. target grok returns an error: the assistant column is not a web page.", {"ref": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("type_text", "Type into a control. Pass ref from read_page, or selector. submit presses Enter / submits the form. target grok returns an error: the assistant column is not a web page.", {"text": {"type": "string"}, "ref": {"type": "string"}, "selector": {"type": "string"}, "submit": {"type": "boolean"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("press_key", "Dispatch a key (Enter, Escape, Tab, ArrowDown, …). Pass ref to focus that control first. target grok returns an error: the assistant column is not a web page.", {"key": {"type": "string"}, "ref": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("eval", "Run a JavaScript expression in the page and return its value. target grok returns an error: the assistant column is not a web page.", {"script": {"type": "string"}, "index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("screenshot", "PNG screenshot of a tab. target grok returns an error: the assistant column is not a web page.", {"index": {"type": "integer"}, "tab": {"type": "string"}, "target": {"type": "string", "enum": ["page", "grok"]}}),
+    ("grok_panel", "Open, collapse, or toggle the assistant column.", {"state": {"type": "string", "enum": ["open", "collapse", "toggle"]}}),
+    ("ask_grok", "Open the Parallax assistant column and draft a prompt there. Does not press Send.", {"prompt": {"type": "string"}}),
+    ("read_grok", "Open the Parallax assistant column and return its transcript.", {}),
 ]
 
 
 def status():
-    for path in STATUS_FILES:
+    override = os.environ.get("PARALLAX_AGENT_FILE")
+    paths = ([Path(override)] if override else []) + STATUS_FILES
+    for path in paths:
         try:
             return json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
@@ -56,8 +58,9 @@ def call(name, arguments):
         return {"ok": False, "error": "Parallax isn't running. Launch the app, then try again."}
     body = json.dumps({"tool": name, "arguments": arguments or {}}).encode()
     headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
-    if os.environ.get("PARALLAX_VIA") == "tunnel":
-        headers["X-Parallax-Via"] = "tunnel"
+    via = os.environ.get("PARALLAX_VIA")
+    if via in ("tunnel", "panel"):
+        headers["X-Parallax-Via"] = via
     req = urllib.request.Request(
         f"http://127.0.0.1:{info['port']}/v1/call",
         data=body,

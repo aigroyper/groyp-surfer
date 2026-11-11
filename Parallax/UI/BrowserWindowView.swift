@@ -9,16 +9,27 @@ struct BrowserWindowView: View {
             TabBarView(store: store)
             if let tab = store.selectedTab {
                 ToolbarView(store: store, tab: tab, downloads: store.downloads)
+                    .zIndex(2)
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                 HStack(spacing: 0) {
                     ContentArea(store: store, tab: tab)
-                    GrokPanel(store: store)
+                        .clipShape(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 0,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: store.settings.grokPanelOpen ? 16 : 0,
+                                topTrailingRadius: store.settings.grokPanelOpen ? 16 : 0,
+                                style: .continuous
+                            )
+                        )
+                    GrokPanel(store: store, tab: tab)
                 }
+                .animation(.easeOut(duration: 0.18), value: store.settings.grokPanelOpen)
             }
         }
         .background(Theme.window)
         .ignoresSafeArea(.container, edges: .top)
-        .background(WindowConfigurator())
+        .background(WindowConfigurator(store: store))
         .overlay(alignment: .bottom) {
             NoticeView(store: store)
                 .padding(.bottom, 18)
@@ -66,6 +77,17 @@ private struct ContentArea: View {
                 SettingsPage(store: store)
                     .transition(.opacity)
             }
+
+            if store.addressFocused && !store.historySuggestions().isEmpty && !store.isSettingsVisible {
+                HistorySuggestions(store: store)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+
+            if store.isTabSearchVisible {
+                TabSearchOverlay(store: store)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)
@@ -77,19 +99,61 @@ private struct ContentArea: View {
 /// Tunes the hosting NSWindow: themed chrome behind a transparent title bar,
 /// no system tabbing (Parallax has its own tabs).
 private struct WindowConfigurator: NSViewRepresentable {
+    let store: TabStore
+
     func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async {
-            guard let w = v.window else { return }
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.styleMask.insert(.fullSizeContentView)
-            w.backgroundColor = Theme.windowNS
-            w.tabbingMode = .disallowed
-            w.isMovableByWindowBackground = false
-            w.setFrameAutosaveName("ParallaxMainWindow")
-        }
-        return v
+        let view = NSView()
+        context.coordinator.attach(view, store: store)
+        return view
     }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.attach(nsView, store: store)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        private var attached = false
+        private var observers: [NSObjectProtocol] = []
+
+        func attach(_ view: NSView, store: TabStore) {
+            DispatchQueue.main.async {
+                guard let window = view.window else { return }
+                store.window = window
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.styleMask.insert(.fullSizeContentView)
+                window.backgroundColor = Theme.windowNS
+                window.tabbingMode = .disallowed
+                window.isMovableByWindowBackground = false
+                WindowDragSwizzle.install(on: window)
+                let name = "ParallaxWindow-\(store.profile.rawValue)"
+                if window.frameAutosaveName != name { window.setFrameAutosaveName(name) }
+                self.applyTitle(window, store: store)
+                guard !self.attached else { return }
+                self.attached = true
+                let key = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+                ) { _ in
+                    MainActor.assumeIsolated { store.app?.windowDidBecomeKey(store) }
+                }
+                let close = NotificationCenter.default.addObserver(
+                    forName: NSWindow.willCloseNotification, object: window, queue: .main
+                ) { _ in
+                    MainActor.assumeIsolated { store.app?.windowWillClose(store) }
+                }
+                self.observers = [key, close]
+                store.app?.windowDidBecomeKey(store)
+            }
+        }
+
+        private func applyTitle(_ window: NSWindow, store: TabStore) {
+            switch store.profile {
+            case .personal: window.title = "Parallax"
+            case .work: window.title = "Parallax — Work"
+            case .private: window.title = "Parallax — Private"
+            }
+        }
+    }
 }

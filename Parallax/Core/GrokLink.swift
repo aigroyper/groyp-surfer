@@ -2,9 +2,8 @@ import Foundation
 
 /// Builds links into Grok's normal public website. No API, no key, no private endpoints.
 ///
-/// `https://grok.com/?q=<prompt>` is the form Grok's own site accepts for opening a new
-/// conversation with a prompt. xAI doesn't document it officially, so the behavior was checked in the
-/// running app (see README "Grok integration") rather than assumed.
+/// `https://grok.com/?q=<prompt>` submits the prompt by itself, so the app does not load it.
+/// `promptURL` remains for the encoder tests. xAI doesn't document `?q=`.
 enum GrokLink {
     static let home = URL(string: "https://grok.com/")!
     static let connectors = URL(string: "https://grok.com/connectors")!
