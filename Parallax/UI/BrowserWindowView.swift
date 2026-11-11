@@ -13,6 +13,15 @@ struct BrowserWindowView: View {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                 HStack(spacing: 0) {
                     ContentArea(store: store, tab: tab)
+                        .overlay {
+                            ZStack {
+                                if store.agentAttention {
+                                    AgentWindowGlow()
+                                }
+                            }
+                            .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
+                            .allowsHitTesting(false)
+                        }
                         .clipShape(
                             UnevenRoundedRectangle(
                                 topLeadingRadius: 0,
@@ -37,6 +46,36 @@ struct BrowserWindowView: View {
     }
 }
 
+/// Soft white rim around the page. It stays inside the content area, so the address field and the assistant column stay clear.
+private struct AgentWindowGlow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bright = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .strokeBorder(Color.white, lineWidth: 28)
+                .blur(radius: 18)
+                .opacity(0.55)
+            Rectangle()
+                .strokeBorder(Color.white, lineWidth: 12)
+                .blur(radius: 7)
+                .opacity(0.8)
+            Rectangle()
+                .strokeBorder(Color.white.opacity(0.95), lineWidth: 1.5)
+        }
+        .opacity(reduceMotion ? 0.85 : (bright ? 1 : 0.6))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) {
+                bright = true
+            }
+        }
+    }
+}
+
 /// The page itself plus whatever overlays the tab currently needs.
 private struct ContentArea: View {
     @ObservedObject var store: TabStore
@@ -57,17 +96,9 @@ private struct ContentArea: View {
                 }
             }
 
-            if !tab.isStartPage && !store.isSettingsVisible {
-                AutofillLayer(store: store, tab: tab)
-            }
-
             VStack(alignment: .trailing, spacing: 10) {
                 if store.isFindBarVisible && !tab.isStartPage {
                     FindBarView(store: store, tab: tab)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-                if let prompt = tab.savePrompt {
-                    SavePromptView(store: store, tab: tab, prompt: prompt)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -94,7 +125,6 @@ private struct ContentArea: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)
         .animation(.easeOut(duration: 0.15), value: tab.isStartPage)
         .animation(.easeOut(duration: 0.15), value: store.isFindBarVisible)
     }

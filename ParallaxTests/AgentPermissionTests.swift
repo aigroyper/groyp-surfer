@@ -3,31 +3,28 @@ import XCTest
 
 final class AgentPermissionTests: XCTestCase {
     func testEveryCallerAsksBeforeAClick() {
-        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: [], paused: false), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "read_page", host: "example.com", allowedHosts: [], paused: false), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", host: "example.com", allowedHosts: [], paused: false), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: []), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "read_page", host: "example.com", allowedHosts: []), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "scroll", host: "example.com", allowedHosts: []), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "wait", host: "example.com", allowedHosts: []), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", host: "example.com", allowedHosts: []), .ask)
     }
 
     func testAllowedHostSkipsTheAsk() {
-        let choice = AgentPermission.decide(tool: "navigate", host: "example.com", allowedHosts: ["example.com"], paused: false)
+        let choice = AgentPermission.decide(tool: "navigate", host: "example.com", allowedHosts: ["example.com"])
         XCTAssertEqual(choice, .allow)
     }
 
     func testScriptsStayOff() {
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: ["example.com"], paused: false), .deny)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: [], paused: false), .deny)
-    }
-
-    func testPauseDeniesEveryTool() {
-        XCTAssertEqual(AgentPermission.decide(tool: "list_tabs", host: "example.com", allowedHosts: ["example.com"], paused: true), .deny)
-        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: ["example.com"], paused: true), .deny)
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: ["example.com"]), .deny)
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: []), .deny)
     }
 
     func testAViaHeaderDoesNotChooseTheCaller() {
         XCTAssertEqual(AgentCaller.fromHTTP(via: nil), .local)
         XCTAssertEqual(AgentCaller.fromHTTP(via: "tunnel"), .local)
         XCTAssertEqual(AgentCaller.fromHTTP(via: "panel"), .local)
-        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: [], paused: false), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: []), .ask)
     }
 
     func testHostStripsWWW() {
@@ -50,6 +47,7 @@ final class AgentPermissionTests: XCTestCase {
         XCTAssertTrue(text.contains("e1 button Add to cart"))
         XCTAssertTrue(text.contains("Parallax panel"))
         XCTAssertFalse(text.contains("data:image"))
+        XCTAssertFalse(text.contains("Selected text:"))
         XCTAssertLessThanOrEqual(text.count, page.count)
         XCTAssertTrue(text.hasSuffix("…") || text.contains("…\n"))
     }
@@ -64,6 +62,20 @@ final class AgentPermissionTests: XCTestCase {
         )
         XCTAssertFalse(text.contains("Page text:"))
         XCTAssertTrue(text.contains("Parallax panel"))
+    }
+
+    func testPromptCarriesTheSelection() {
+        let text = GrokPrompt.message(
+            question: "explain this",
+            title: "Shop",
+            pageURL: "https://shop.example/item",
+            pageText: "A long page",
+            selection: "the blue one",
+            controls: []
+        )
+        XCTAssertTrue(text.contains("Selected text:\nthe blue one"))
+        XCTAssertTrue(text.contains("The question is about that selection."))
+        XCTAssertTrue(text.contains("Page text:"))
     }
 
     func testPromptWithoutAPageIsJustTheQuestion() {

@@ -4,7 +4,7 @@ import Network
 /// One line in the assistant column.
 struct PanelTranscript: Equatable {
     struct Item: Equatable, Identifiable {
-        enum Role: Equatable { case user, assistant, tool }
+        enum Role: Equatable { case user, assistant, tool, thought }
         var id: String
         var role: Role
         var text: String
@@ -13,26 +13,94 @@ struct PanelTranscript: Equatable {
         var toolDetail: String = ""
         var toolState: String = ""
         var open = false
+        /// Grok model and effort used for this question. Empty on tool and reply lines.
+        var model: String = ""
+        var effort: String = ""
+        /// The question was already the page brief, so running it again must not wrap it a second time.
+        var verbatim: Bool = false
 
         var line: String { toolDetail.isEmpty ? toolName : "\(toolName) \(toolDetail)" }
     }
 
+    /// One exchange: the person's bubble, the browser actions it caused, and the reply.
+    struct Turn: Equatable, Identifiable {
+        var id: String
+        var user: Item?
+        var tools: [Item] = []
+        var messages: [Item] = []
+        var thoughts: [Item] = []
+        var started: Date?
+        var ended: Date?
+
+        /// Assistant prose for this exchange, in the order it arrived. Reasoning is not part of the reply.
+        var responseText: String {
+            messages.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+
+        /// Reasoning the model streamed before or between the reply.
+        var thoughtText: String {
+            thoughts.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+
+        var hasActions: Bool { !tools.isEmpty }
+        var hasThoughts: Bool { !thoughtText.isEmpty }
+
+        /// "4.7 · Low" when this question recorded a Grok model.
+        var launchLabel: String? {
+            guard let model = user?.model, !model.isEmpty else { return nil }
+            return "\(GrokLaunch.modelLabel(model)) · \(GrokLaunch.effortLabel(user?.effort ?? ""))"
+        }
+    }
+
+    struct Span: Equatable {
+        var started: Date
+        var ended: Date?
+    }
+
     var items: [Item] = []
     var sessionID = ""
+    /// Stable id for a chat that has not received a CLI session yet.
+    var archiveID = ""
+    /// When each turn started and, once the bridge finishes it, when it ended.
+    var spans: [String: Span] = [:]
     private var assistantCount = 0
     private var toolCount = 0
+    private var thoughtCount = 0
 
     var text: String {
         items.map { item in
             switch item.role {
-            case .user, .assistant: return item.text
+            case .user, .assistant, .thought: return item.text
             case .tool: return item.toolState == "denied" ? "Denied" : item.line
             }
         }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    mutating func appendUser(_ text: String, turn: String) {
-        items.append(Item(id: "\(turn)-user", role: .user, text: text, turnID: turn))
+    mutating func appendUser(_ text: String, turn: String, model: String = "", effort: String = "", verbatim: Bool = false) {
+        if spans[turn] == nil { spans[turn] = Span(started: Date()) }
+        items.append(Item(
+            id: "\(turn)-user", role: .user, text: text, turnID: turn,
+            model: model, effort: effort, verbatim: verbatim
+        ))
+    }
+
+    /// Exchanges in arrival order. Actions stay on the turn so the column can fold them.
+    func turns() -> [Turn] {
+        var order: [String] = []
+        var byID: [String: Turn] = [:]
+        for item in items {
+            var turn = byID[item.turnID] ?? Turn(id: item.turnID, started: spans[item.turnID]?.started,
+                                                  ended: spans[item.turnID]?.ended)
+            if byID[item.turnID] == nil { order.append(item.turnID) }
+            switch item.role {
+            case .user: turn.user = item
+            case .tool: turn.tools.append(item)
+            case .assistant: turn.messages.append(item)
+            case .thought: turn.thoughts.append(item)
+            }
+            byID[item.turnID] = turn
+        }
+        return order.compactMap { byID[$0] }
     }
 
     mutating func apply(_ event: PanelBridgeEvent) {
@@ -44,6 +112,15 @@ struct PanelTranscript: Equatable {
             } else {
                 assistantCount += 1
                 items.append(Item(id: "\(id)-a-\(assistantCount)", role: .assistant, text: delta, turnID: id, open: true))
+            }
+        case .thought(let id, let delta):
+            guard !delta.isEmpty else { return }
+            if spans[id] == nil { spans[id] = Span(started: Date()) }
+            if let index = items.lastIndex(where: { $0.turnID == id && $0.role == .thought }) {
+                items[index].text += delta
+            } else {
+                thoughtCount += 1
+                items.append(Item(id: "\(id)-r-\(thoughtCount)", role: .thought, text: delta, turnID: id, open: true))
             }
         case .tool(let id, let name, let detail, let state):
             closeAssistant(id)
@@ -58,13 +135,25 @@ struct PanelTranscript: Equatable {
                 items.append(Item(id: "\(id)-t-\(toolCount)", role: .tool, text: "", turnID: id,
                                    toolName: name, toolDetail: detail, toolState: state))
             }
-        case .done(_, let session):
+        case .done(let id, let session):
             if !session.isEmpty { sessionID = session }
             for index in items.indices { items[index].open = false }
+            finish(id)
         case .error(let id, let text):
             closeAssistant(id)
             assistantCount += 1
             items.append(Item(id: "\(id)-e-\(assistantCount)", role: .assistant, text: text, turnID: id))
+            finish(id)
+        }
+    }
+
+    private mutating func finish(_ id: String) {
+        let now = Date()
+        if var span = spans[id] {
+            if span.ended == nil { span.ended = now }
+            spans[id] = span
+        } else {
+            spans[id] = Span(started: now, ended: now)
         }
     }
 
@@ -73,9 +162,43 @@ struct PanelTranscript: Equatable {
             items[index].open = false
         }
     }
+
+    static func restored(from chat: AssistantChat) -> PanelTranscript {
+        var transcript = PanelTranscript()
+        transcript.sessionID = chat.sessionID
+        transcript.archiveID = chat.id
+        for (index, turn) in chat.turns.enumerated() {
+            let id = "restored-\(index)"
+            transcript.appendUser(turn.question, turn: id, model: turn.model, effort: turn.effort, verbatim: turn.verbatim)
+            transcript.apply(.text(id: id, delta: turn.answer))
+            transcript.apply(.done(id: id, sessionID: chat.sessionID))
+        }
+        return transcript
+    }
 }
 
 /// Messages the panel bridge uses for a tool that must run inside the app.
+/// “Worked for 11s” / “Working for 3s” on a folded action row.
+enum PanelWorkLabel {
+    static func phrase(started: Date?, ended: Date?, now: Date, working: Bool) -> String {
+        guard let started else { return working ? "Working…" : "Worked" }
+        let end = working ? now : (ended ?? now)
+        let seconds = max(0, Int(end.timeIntervalSince(started).rounded()))
+        if working && seconds < 1 { return "Working…" }
+        let shown = (!working && seconds < 1) ? 1 : seconds
+        return working ? "Working for \(clock(shown))" : "Worked for \(clock(shown))"
+    }
+
+    static func clock(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        if seconds < 60 { return "\(seconds)s" }
+        let minutes = seconds / 60
+        let rest = seconds % 60
+        if rest == 0 { return "\(minutes)m" }
+        return "\(minutes)m \(rest)s"
+    }
+}
+
 enum PanelBridge {
     static func toolCall(in object: [String: Any]) -> (id: String, name: String, arguments: [String: Any])? {
         guard (object["type"] as? String) == "tool_call" else { return nil }
@@ -93,13 +216,14 @@ enum PanelBridge {
 
 enum PanelBridgeEvent: Equatable {
     case text(id: String, delta: String)
+    case thought(id: String, delta: String)
     case tool(id: String, name: String, detail: String, state: String)
     case done(id: String, sessionID: String)
     case error(id: String, text: String)
 
     var id: String {
         switch self {
-        case .text(let id, _), .tool(let id, _, _, _), .done(let id, _), .error(let id, _):
+        case .text(let id, _), .thought(let id, _), .tool(let id, _, _, _), .done(let id, _), .error(let id, _):
             return id
         }
     }
@@ -109,6 +233,8 @@ enum PanelBridgeEvent: Equatable {
         switch object["type"] as? String {
         case "text":
             return .text(id: id, delta: object["delta"] as? String ?? "")
+        case "thought":
+            return .thought(id: id, delta: object["delta"] as? String ?? "")
         case "tool":
             return .tool(id: id, name: object["name"] as? String ?? "", detail: object["detail"] as? String ?? "",
                           state: object["state"] as? String ?? "running")
@@ -122,11 +248,118 @@ enum PanelBridgeEvent: Equatable {
     }
 }
 
+/// One saved assistant chat. The column shows these under New chat and does not resume one on launch.
+struct AssistantChat: Codable, Identifiable, Equatable {
+    struct Turn: Codable, Equatable {
+        var question: String
+        var answer: String
+        var model: String
+        var effort: String
+        var verbatim: Bool
+    }
+
+    var id: String
+    var backend: String
+    var title: String
+    var sessionID: String
+    var model: String
+    var effort: String
+    var updated: Date
+    var turns: [Turn]
+
+    static func capture(
+        backend: String,
+        sessionID: String,
+        model: String,
+        effort: String,
+        transcript: PanelTranscript
+    ) -> AssistantChat? {
+        guard backend == "grok" || backend == "claude" || backend == "local" else { return nil }
+        let turns = transcript.turns().compactMap { turn -> Turn? in
+            guard let question = turn.user?.text.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
+                return nil
+            }
+            let answer = String(turn.responseText.prefix(20_000))
+            guard !answer.isEmpty else { return nil }
+            return Turn(
+                question: String(question.prefix(20_000)),
+                answer: answer,
+                model: turn.user?.model ?? "",
+                effort: turn.user?.effort ?? "",
+                verbatim: turn.user?.verbatim ?? false
+            )
+        }
+        guard let first = turns.first else { return nil }
+        let id = sessionID.isEmpty ? transcript.archiveID : sessionID
+        guard !id.isEmpty else { return nil }
+        return AssistantChat(
+            id: id, backend: backend, title: title(from: first.question), sessionID: sessionID,
+            model: model, effort: effort, updated: Date(), turns: turns
+        )
+    }
+
+    static func title(from question: String) -> String {
+        let line = question.split(whereSeparator: \.isNewline).first.map(String.init) ?? question
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Chat" }
+        if trimmed.count <= 64 { return trimmed }
+        return String(trimmed.prefix(64)) + "…"
+    }
+}
+
+/// Models and efforts the column may pass to `grok --model` and `--reasoning-effort`.
+enum GrokLaunch {
+    struct Choice: Equatable, Identifiable {
+        var id: String
+        var label: String
+    }
+
+    static let defaultModel = "grok-4.7"
+    /// Ids from `grok models` on Grok Build 1.0.77.
+    static let models: [Choice] = [
+        Choice(id: "grok-4.7", label: "4.7"),
+        Choice(id: "grok-4.7-build-fast", label: "4.7 Fast"),
+        Choice(id: "grok-4.6", label: "4.6"),
+        Choice(id: "grok-4.5", label: "4.5"),
+    ]
+    /// Empty id omits the flag and keeps the model's own effort.
+    static let efforts: [Choice] = [
+        Choice(id: "", label: "Default"),
+        Choice(id: "minimal", label: "Minimal"),
+        Choice(id: "low", label: "Low"),
+        Choice(id: "medium", label: "Medium"),
+        Choice(id: "xhigh", label: "Extra high"),
+        Choice(id: "max", label: "Max"),
+    ]
+
+    static func model(_ id: String) -> String? {
+        models.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    static func effort(_ id: String) -> String? {
+        efforts.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    static func modelLabel(_ id: String) -> String {
+        models.first { $0.id == id }?.label ?? "4.7"
+    }
+
+    static func effortLabel(_ id: String) -> String {
+        efforts.first { $0.id == id }?.label ?? "Default"
+    }
+}
+
 struct PanelLinkStatus: Equatable {
     var hookMissing = false
     var grokPath = ""
     var claudePath = ""
     var detail = ""
+    var localOK = false
+    var localDidCheck = false
+    var localModels: [String] = []
+    var localError = ""
+    var localCheckedURL = ""
+    var localCheckedKey = ""
 }
 
 /// Transcript and the localhost client for the assistant column.
@@ -142,6 +375,7 @@ final class GrokPanelSession: ObservableObject {
     /// A draft placed by the address bar is already the message. A typed draft is wrapped on Send.
     private var verbatimDraft = false
     private var activeTurn: String?
+    private var probeID = ""
     private var linkPort: Int?
     private var linkToken = ""
     private var panelWantsBridge = false
@@ -162,8 +396,41 @@ final class GrokPanelSession: ObservableObject {
         switch settings.assistantBackend {
         case "grok": "Grok"
         case "claude": "Claude"
+        case "local": "Local"
         default: ""
         }
+    }
+
+    /// Check reached this address and key, and a model name is set.
+    var localReady: Bool {
+        localFound && !settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var localFound: Bool {
+        localChecked && status.localOK
+    }
+
+    var localChecked: Bool {
+        status.localDidCheck
+            && status.localCheckedURL == settings.assistantLocalURL
+            && status.localCheckedKey == settings.assistantLocalKey
+    }
+
+    var localBadge: String {
+        if !localChecked { return "Not checked" }
+        return localFound ? "Found" : "Not found"
+    }
+
+    /// Model names after a successful check, or the reason a check failed.
+    var localStatusText: String {
+        if localFound {
+            if status.localModels.isEmpty { return "This Mac" }
+            return status.localModels.prefix(3).joined(separator: ", ")
+        }
+        if localChecked {
+            return status.localError.isEmpty ? "Not found" : status.localError
+        }
+        return "An OpenAI-compatible server on this Mac"
     }
 
     func placeDraft(_ text: String) {
@@ -187,8 +454,16 @@ final class GrokPanelSession: ObservableObject {
     }
 
     func connect(_ backend: String) {
-        guard backend == "grok" || backend == "claude" else { return }
-        guard (backend == "grok" ? status.grokPath : status.claudePath).isEmpty == false else { return }
+        switch backend {
+        case "grok":
+            guard !status.grokPath.isEmpty else { return }
+        case "claude":
+            guard !status.claudePath.isEmpty else { return }
+        case "local":
+            guard localReady else { return }
+        default:
+            return
+        }
         if settings.assistantBackend != backend {
             settings.assistantSessionID = ""
             transcript = PanelTranscript()
@@ -199,6 +474,87 @@ final class GrokPanelSession: ObservableObject {
     }
 
     func newChat() {
+        endConversation(keepDraft: false)
+    }
+
+    /// Picks a Grok Build model. A different model ends the current chat. The composer draft stays.
+    func setGrokModel(_ id: String) {
+        guard let model = GrokLaunch.model(id), model != settings.assistantGrokModel else { return }
+        settings.assistantGrokModel = model
+        if !settings.assistantSessionID.isEmpty || !transcript.items.isEmpty || activeTurn != nil {
+            endConversation(keepDraft: true)
+        }
+    }
+
+    /// Picks the reasoning effort for the next Grok turn. The current chat stays.
+    func setGrokEffort(_ id: String) {
+        guard let effort = GrokLaunch.effort(id) else { return }
+        settings.assistantGrokEffort = effort
+    }
+
+    /// The question to send again, after the model and effort are applied.
+    /// A Grok model other than the one that owns the CLI session drops that session. The transcript stays.
+    func prepareRerun(turnID: String, model: String, effort: String) -> (text: String, verbatim: Bool)? {
+        guard !busy else { return nil }
+        guard let user = transcript.turns().first(where: { $0.id == turnID })?.user else { return nil }
+        let nextModel = GrokLaunch.model(model) ?? settings.assistantGrokModel
+        let nextEffort = GrokLaunch.effort(effort) ?? settings.assistantGrokEffort
+        if settings.assistantBackend == "grok" && nextModel != sessionModel {
+            settings.assistantSessionID = ""
+        }
+        settings.assistantGrokModel = nextModel
+        settings.assistantGrokEffort = nextEffort
+        return (user.text, user.verbatim)
+    }
+
+    /// Replaces the open transcript with a saved chat and resumes its CLI session on the next send.
+    func openChat(_ id: String) {
+        guard let chat = settings.assistantChats.first(where: { $0.id == id }) else { return }
+        if chat.id == openArchiveID && !transcript.items.isEmpty { return }
+        archiveTranscript()
+        if let turn = activeTurn {
+            socket.send(stopMessage(turn))
+        }
+        activeTurn = nil
+        busy = false
+        settings.assistantBackend = chat.backend
+        if chat.backend == "grok" {
+            if let model = GrokLaunch.model(chat.model) { settings.assistantGrokModel = model }
+            if let effort = GrokLaunch.effort(chat.effort) { settings.assistantGrokEffort = effort }
+        }
+        settings.assistantSessionID = chat.sessionID
+        transcript = PanelTranscript.restored(from: chat)
+        draft = ""
+        verbatimDraft = false
+    }
+
+    private var sessionModel: String {
+        transcript.turns().last(where: { !($0.user?.model ?? "").isEmpty })?.user?.model ?? ""
+    }
+
+    private var openArchiveID: String {
+        let session = settings.assistantSessionID.isEmpty ? transcript.sessionID : settings.assistantSessionID
+        return session.isEmpty ? transcript.archiveID : session
+    }
+
+    private func archiveTranscript() {
+        if settings.assistantSessionID.isEmpty && transcript.sessionID.isEmpty && transcript.archiveID.isEmpty
+            && transcript.turns().contains(where: { !$0.responseText.isEmpty }) {
+            transcript.archiveID = UUID().uuidString
+        }
+        let session = settings.assistantSessionID.isEmpty ? transcript.sessionID : settings.assistantSessionID
+        guard let chat = AssistantChat.capture(
+            backend: settings.assistantBackend,
+            sessionID: session,
+            model: settings.assistantGrokModel,
+            effort: settings.assistantGrokEffort,
+            transcript: transcript
+        ) else { return }
+        settings.rememberChat(chat)
+    }
+
+    private func endConversation(keepDraft: Bool) {
+        archiveTranscript()
         if let id = activeTurn {
             socket.send(stopMessage(id))
         }
@@ -206,8 +562,10 @@ final class GrokPanelSession: ObservableObject {
         busy = false
         transcript = PanelTranscript()
         settings.assistantSessionID = ""
-        draft = ""
-        verbatimDraft = false
+        if !keepDraft {
+            draft = ""
+            verbatimDraft = false
+        }
     }
 
     func stop() {
@@ -215,11 +573,16 @@ final class GrokPanelSession: ObservableObject {
         socket.send(stopMessage(id))
     }
 
-    func beginTurn(display: String, outbound: String) {
+    func beginTurn(display: String, outbound: String, verbatim: Bool = false, image: String = "") {
         let backend = settings.assistantBackend
-        guard backend == "grok" || backend == "claude" else { return }
+        guard backend == "grok" || backend == "claude" || backend == "local" else { return }
         let id = UUID().uuidString
-        transcript.appendUser(display, turn: id)
+        let model = backend == "grok" ? settings.assistantGrokModel : ""
+        let effort = backend == "grok" ? settings.assistantGrokEffort : ""
+        if backend == "grok", !sessionModel.isEmpty, sessionModel != model {
+            settings.assistantSessionID = ""
+        }
+        transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim)
         busy = true
         activeTurn = id
         refreshStatus()
@@ -229,10 +592,22 @@ final class GrokPanelSession: ObservableObject {
                  : "The assistant bridge isn't running.")
             return
         }
-        let message: [String: Any] = [
+        var message: [String: Any] = [
             "type": "turn", "id": id, "backend": backend,
             "session": settings.assistantSessionID, "text": outbound, "token": linkToken,
         ]
+        if backend == "grok" {
+            message["model"] = settings.assistantGrokModel
+            message["effort"] = settings.assistantGrokEffort
+        } else if backend == "local" {
+            message["endpoint"] = settings.assistantLocalURL
+            message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            message["key"] = settings.assistantLocalKey
+        }
+        if !image.isEmpty && (backend == "grok" || backend == "local") {
+            message["image"] = image
+            message["image_type"] = "image/jpeg"
+        }
         socket.ensure(port: UInt16(port))
         socket.send(["type": "attach", "id": id, "token": linkToken])
         socket.send(message)
@@ -252,6 +627,32 @@ final class GrokPanelSession: ObservableObject {
 
     /// Starts the application-scripts hook and reads panel.json. Quiet under tests.
     func startBridge() { setPanelWatch(true) }
+
+    /// Asks the bridge whether the saved local address lists models.
+    func checkLocal() {
+        refreshStatus()
+        let endpoint = settings.assistantLocalURL
+        let key = settings.assistantLocalKey
+        guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else {
+            status.localDidCheck = true
+            status.localOK = false
+            status.localModels = []
+            status.localCheckedURL = endpoint
+            status.localCheckedKey = key
+            status.localError = status.hookMissing
+                ? "Run scripts/install.sh once, then update from source"
+                : "The assistant bridge isn't running."
+            return
+        }
+        let id = UUID().uuidString
+        probeID = id
+        status.localError = ""
+        socket.ensure(port: UInt16(port))
+        socket.send([
+            "type": "probe", "id": id, "token": linkToken,
+            "endpoint": endpoint, "key": key,
+        ])
+    }
 
     private func updateBridgeWatch() {
         let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -313,6 +714,17 @@ final class GrokPanelSession: ObservableObject {
     }
 
     private func receiveObject(_ object: [String: Any]) {
+        if (object["type"] as? String) == "probe" {
+            guard (object["id"] as? String) == probeID else { return }
+            guard (object["endpoint"] as? String) == settings.assistantLocalURL else { return }
+            status.localDidCheck = true
+            status.localOK = object["ok"] as? Bool ?? false
+            status.localModels = object["models"] as? [String] ?? []
+            status.localError = object["error"] as? String ?? ""
+            status.localCheckedURL = settings.assistantLocalURL
+            status.localCheckedKey = settings.assistantLocalKey
+            return
+        }
         if let call = PanelBridge.toolCall(in: object) {
             let token = linkToken
             Task {
@@ -336,9 +748,11 @@ final class GrokPanelSession: ObservableObject {
             }
             busy = false
             activeTurn = nil
+            archiveTranscript()
         case .error:
             busy = false
             activeTurn = nil
+            archiveTranscript()
         default:
             break
         }

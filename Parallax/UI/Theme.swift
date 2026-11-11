@@ -40,6 +40,8 @@ enum Theme {
     static let windowNS = adaptiveNS(dark: 0x050505, light: 0xF6F6F6)
     /// AppKit version of `text`, for the assistant field's insertion point and glyphs.
     static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
+    static let textSecondaryNS = adaptiveNS(dark: 0xA1A1A1, light: 0x4F4F4F)
+    static let textTertiaryNS = adaptiveNS(dark: 0x737373, light: 0x858585)
 
     private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
         Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))
@@ -69,6 +71,26 @@ enum Typeface {
     static func registerBundledFonts() {
         let urls = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? []
         CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
+    }
+
+    /// Open Sans at a variable weight (`wght` 400 regular, 600 semibold). Falls back to the system font.
+    static func uiFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
+        variableFont(named: body, size: size, weight: weight) ?? .systemFont(ofSize: size)
+    }
+
+    static func monoFont(size: CGFloat) -> NSFont {
+        variableFont(named: mono, size: size, weight: 400) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    private static func variableFont(named name: String, size: CGFloat, weight: CGFloat) -> NSFont? {
+        guard let base = NSFont(name: name, size: size) else { return nil }
+        guard abs(weight - 400) > 0.5 else { return base }
+        let descriptor = CTFontDescriptorCreateCopyWithVariation(
+            base.fontDescriptor as CTFontDescriptor,
+            NSNumber(value: 0x77676874),
+            weight
+        )
+        return NSFont(descriptor: descriptor as NSFontDescriptor, size: size)
     }
 }
 

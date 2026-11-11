@@ -93,20 +93,12 @@ final class BrowserSettings: ObservableObject {
     private let defaults: UserDefaults
 
     @Published var restoreTabsOnLaunch: Bool { didSet { defaults.set(restoreTabsOnLaunch, forKey: Keys.restore) } }
-    /// Offer to save a login after you sign in somewhere.
-    @Published var offerToSavePasswords: Bool { didSet { defaults.set(offerToSavePasswords, forKey: Keys.offerSave) } }
-    /// Show saved logins when you click a username or password field.
-    @Published var suggestSavedLogins: Bool { didSet { defaults.set(suggestSavedLogins, forKey: Keys.suggest) } }
-    /// Ask for Touch ID or the Mac password before filling a saved login.
-    @Published var requireAuthToFill: Bool { didSet { defaults.set(requireAuthToFill, forKey: Keys.requireAuth) } }
     /// Strip and block ads on YouTube. Other sites are unchanged.
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
     /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
     /// Block a built-in list of third-party tracker hosts. The list is in the app.
     @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
-    /// When set, every assistant tool fails until the person resumes.
-    @Published var assistantPaused: Bool { didSet { defaults.set(assistantPaused, forKey: Keys.assistantPaused) } }
     /// Sites an assistant may read or change without asking again.
     @Published var agentAllowedHosts: [String] {
         didSet { defaults.set(agentAllowedHosts, forKey: Keys.allowedHosts) }
@@ -118,37 +110,51 @@ final class BrowserSettings: ObservableObject {
     @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
     /// Collapsible assistant column.
     @Published var grokPanelOpen: Bool { didSet { defaults.set(grokPanelOpen, forKey: Keys.grokPanel) } }
-    /// `grok`, `claude`, or empty when the column has not connected a CLI.
+    /// `grok`, `claude`, `local`, or empty when the column has not connected.
     @Published var assistantBackend: String { didSet { defaults.set(assistantBackend, forKey: Keys.assistantBackend) } }
-    /// CLI session resumed by the next send. Empty starts a new conversation.
-    @Published var assistantSessionID: String { didSet { defaults.set(assistantSessionID, forKey: Keys.assistantSession) } }
+    /// Grok Build model id. One of `GrokLaunch.models`.
+    @Published var assistantGrokModel: String { didSet { defaults.set(assistantGrokModel, forKey: Keys.assistantGrokModel) } }
+    /// Grok Build reasoning effort. Empty leaves the model's own default. One of `GrokLaunch.efforts`.
+    @Published var assistantGrokEffort: String { didSet { defaults.set(assistantGrokEffort, forKey: Keys.assistantGrokEffort) } }
+    /// OpenAI-compatible base URL on this Mac. The bridge refuses any other host.
+    @Published var assistantLocalURL: String { didSet { defaults.set(assistantLocalURL, forKey: Keys.assistantLocalURL) } }
+    /// Model id sent to the local server.
+    @Published var assistantLocalModel: String { didSet { defaults.set(assistantLocalModel, forKey: Keys.assistantLocalModel) } }
+    /// Optional bearer token for the local server. Sent only to that loopback address.
+    @Published var assistantLocalKey: String { didSet { defaults.set(assistantLocalKey, forKey: Keys.assistantLocalKey) } }
+    /// CLI session for the panel that is open now. Empty starts a new conversation.
+    /// Kept in memory only, so quitting the app does not resume the last chat.
+    @Published var assistantSessionID = ""
+    static let defaultLocalEndpoint = "http://127.0.0.1:11434/v1"
     /// Hidden note prepended to the first message of a chat. Empty sends nothing extra.
     @Published var assistantPreamble: String { didSet { defaults.set(assistantPreamble, forKey: Keys.assistantPreamble) } }
     /// Link tiles on the new-tab page, in display order.
     @Published var startShortcuts: [StartShortcut] {
         didSet { defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts) }
     }
-
-    /// Whether the save/fill page script is needed at all.
-    var passwordManagerActive: Bool { offerToSavePasswords || suggestSavedLogins }
+    /// Recent assistant chats, newest first. Opening one is explicit. Launching the app does not resume.
+    @Published var assistantChats: [AssistantChat] {
+        didSet { defaults.set(try? JSONEncoder().encode(assistantChats), forKey: Keys.assistantChats) }
+    }
 
     enum Keys {
         static let restore = "settings.restoreTabsOnLaunch"
-        static let offerSave = "settings.passwords.offerToSave"
-        static let suggest = "settings.passwords.suggest"
-        static let requireAuth = "settings.passwords.requireAuthToFill"
         static let appearance = "settings.appearance"
         static let showGrok = "settings.newTab.showGrokPrompt"
         static let grokPanel = "settings.grokPanelOpen"
         static let assistantBackend = "settings.assistant.backend"
-        static let assistantSession = "settings.assistant.session"
+        static let assistantGrokModel = "settings.assistant.grokModel"
+        static let assistantGrokEffort = "settings.assistant.grokEffort"
+        static let assistantLocalURL = "settings.assistant.localURL"
+        static let assistantLocalModel = "settings.assistant.localModel"
+        static let assistantLocalKey = "settings.assistant.localKey"
         static let assistantPreamble = "settings.assistant.preamble"
+        static let assistantChats = "settings.assistant.chats"
         static let shortcuts = "settings.newTab.shortcuts"
         static let shortcutsRevision = "settings.newTab.shortcutsRevision"
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let blockTrackers = "settings.trackers.block"
-        static let assistantPaused = "settings.agent.paused"
         static let allowedHosts = "settings.agent.allowedHosts"
     }
 
@@ -156,14 +162,17 @@ final class BrowserSettings: ObservableObject {
         self.defaults = defaults
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         restoreTabsOnLaunch = bool(Keys.restore, true)
-        offerToSavePasswords = bool(Keys.offerSave, true)
-        suggestSavedLogins = bool(Keys.suggest, true)
-        requireAuthToFill = bool(Keys.requireAuth, false)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         showGrokPrompt = bool(Keys.showGrok, true)
         grokPanelOpen = bool(Keys.grokPanel, false)
         assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
-        assistantSessionID = defaults.string(forKey: Keys.assistantSession) ?? ""
+        assistantGrokModel = GrokLaunch.model(defaults.string(forKey: Keys.assistantGrokModel) ?? "") ?? GrokLaunch.defaultModel
+        assistantGrokEffort = GrokLaunch.effort(defaults.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""
+        assistantLocalURL = defaults.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
+        assistantLocalModel = defaults.string(forKey: Keys.assistantLocalModel) ?? ""
+        assistantLocalKey = defaults.string(forKey: Keys.assistantLocalKey) ?? ""
+        // Older builds saved the CLI session here. Drop it so a relaunch starts a new chat.
+        defaults.removeObject(forKey: "settings.assistant.session")
         if defaults.object(forKey: Keys.assistantPreamble) != nil {
             assistantPreamble = defaults.string(forKey: Keys.assistantPreamble) ?? ""
         } else {
@@ -172,8 +181,10 @@ final class BrowserSettings: ObservableObject {
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
-        assistantPaused = bool(Keys.assistantPaused, false)
+        defaults.removeObject(forKey: "settings.agent.paused")
         agentAllowedHosts = defaults.stringArray(forKey: Keys.allowedHosts) ?? []
+        assistantChats = defaults.data(forKey: Keys.assistantChats)
+            .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) }
         if defaults.integer(forKey: Keys.shortcutsRevision) < StartShortcut.defaultsRevision {
@@ -182,6 +193,13 @@ final class BrowserSettings: ObservableObject {
         } else {
             startShortcuts = decoded ?? StartShortcut.defaults
         }
+    }
+
+    /// Inserts a chat at the front and keeps the eight newest.
+    func rememberChat(_ chat: AssistantChat) {
+        var chats = assistantChats.filter { $0.id != chat.id }
+        chats.insert(chat, at: 0)
+        assistantChats = Array(chats.prefix(8))
     }
 
     // MARK: New-tab shortcuts

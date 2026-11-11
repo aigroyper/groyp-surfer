@@ -18,9 +18,7 @@ final class ViewportMetricsTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = false
         settings.blockPrimeVideoAds = false
-        settings.offerToSavePasswords = false
-        settings.suggestSavedLogins = false
-        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
+        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
         let webView = store.tabs[0].webView
         webView.frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
         let html = """

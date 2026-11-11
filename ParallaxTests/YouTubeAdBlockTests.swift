@@ -73,9 +73,7 @@ final class YouTubeAdBlockTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = true
         settings.blockPrimeVideoAds = true
-        settings.offerToSavePasswords = false
-        settings.suggestSavedLogins = false
-        let bridge = PasswordBridge(store: .inMemory(), settings: settings)
+        let bridge = PasswordBridge(settings: settings)
         settings.grokPanelOpen = true
         bridge.applySettings()
         settings.blockYouTubeAds = false
@@ -91,8 +89,6 @@ final class YouTubeAdBlockTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "parallax.tests.yt.store.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = blockAds
-        settings.offerToSavePasswords = false
-        settings.suggestSavedLogins = false
-        return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
+        return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
     }
 }

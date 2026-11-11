@@ -2,43 +2,6 @@ import XCTest
 @testable import Parallax
 
 final class SecurityHardeningTests: XCTestCase {
-    func testProfilesDoNotShareLogins() {
-        var vault = VaultContents()
-        vault.upsert(site: "example.com", username: "a", password: "personal")
-        vault.upsert(site: "example.com", username: "a", password: "work", profile: "work")
-        XCTAssertEqual(vault.logins.count, 2)
-        XCTAssertEqual(vault.logins(forSite: "example.com", window: .personal).map(\.password), ["personal"])
-        XCTAssertEqual(vault.logins(forSite: "example.com", window: .work).map(\.password), ["work"])
-        XCTAssertTrue(vault.logins(forSite: "example.com", window: .private).isEmpty)
-        if case .offerUpdate(let existing) = vault.decide(
-            LoginCandidate(site: "example.com", username: "a", password: "new"), window: .work) {
-            XCTAssertEqual(existing.password, "work")
-        } else {
-            XCTFail("work window should offer an update of the work login")
-        }
-    }
-
-    func testOldLoginDecodesAsPersonal() throws {
-        let data = Data(#"{"site":"example.com","username":"a","password":"b"}"#.utf8)
-        let login = try JSONDecoder().decode(SavedLogin.self, from: data)
-        XCTAssertNil(login.profile)
-        XCTAssertTrue(login.offered(in: .personal))
-        XCTAssertFalse(login.offered(in: .work))
-    }
-
-    func testImportDoesNotOverwriteTheOtherProfile() {
-        var vault = VaultContents()
-        vault.upsert(site: "example.com", username: "a", password: "personal")
-        let result = vault.importEntries(
-            [LoginCSV.Entry(site: "example.com", username: "a", password: "from-work")],
-            skipped: 0,
-            profile: "work")
-        XCTAssertEqual(result.added, 1)
-        XCTAssertEqual(result.updated, 0)
-        XCTAssertEqual(vault.logins(forSite: "example.com", window: .personal).map(\.password), ["personal"])
-        XCTAssertEqual(vault.logins(forSite: "example.com", window: .work).map(\.password), ["from-work"])
-    }
-
     func testDangerousDownloadNames() {
         XCTAssertTrue(DownloadSafety.isDangerous(filename: "Setup.DMG"))
         XCTAssertTrue(DownloadSafety.isDangerous(filename: "page.html"))

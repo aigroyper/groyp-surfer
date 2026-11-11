@@ -9,6 +9,9 @@ enum AgentActions {
     static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
         if let rejected = rejectColumnTarget(name, args) { return rejected }
         if let denied = await gate(name, args, store: store, caller: caller) { return denied }
+        let watching = watchesWindow(name)
+        if watching { store.beginAgentAttention() }
+        defer { if watching { store.endAgentAttention() } }
         switch name {
         case "status":
             return [
@@ -60,12 +63,16 @@ enum AgentActions {
             return ["ok": true]
         case "read_page":
             return await read(surface(args, store: store))
+        case "scroll":
+            return await scroll(args, on: surface(args, store: store))
         case "click":
             return await click(args, on: surface(args, store: store))
         case "type_text":
             return await type(args, on: surface(args, store: store))
         case "press_key":
             return await press(args, on: surface(args, store: store))
+        case "wait":
+            return await wait(args, on: surface(args, store: store))
         case "eval":
             guard let script = args["script"] as? String, !script.isEmpty else { return error("Need script") }
             return await eval(script, on: surface(args, store: store))
@@ -74,7 +81,7 @@ enum AgentActions {
         case "grok_panel":
             switch (args["state"] as? String)?.lowercased() {
             case "open": store.openGrokPanel()
-            case "collapse", "close": store.settings.grokPanelOpen = false
+            case "collapse", "close": store.setGrokPanelOpen(false)
             default: store.toggleGrokPanel(); if store.settings.grokPanelOpen { store.openGrokPanel() }
             }
             return ["ok": true, "open": store.settings.grokPanelOpen]
@@ -104,11 +111,53 @@ enum AgentActions {
         return (title, url, pageText, controls)
     }
 
+    /// Highlighted text in the page, capped for the assistant brief.
+    static func selectedText(_ tab: BrowserTab) async -> String {
+        guard !tab.isStartPage else { return "" }
+        let js = "(function(){ try { return String(window.getSelection ? window.getSelection().toString() : '').replace(/\\s+/g, ' ').trim().slice(0, 2000); } catch (e) { return ''; } })()"
+        let raw = await evalRaw(js, webView: tab.webView, isolated: false) ?? ""
+        return String(raw.prefix(GrokPrompt.selectionLimit))
+    }
+
+    /// A JPEG of the tab small enough to ride along on a Grok launch. Nil when the page cannot be snapshotted.
+    static func pageJPEG(_ tab: BrowserTab) async -> String? {
+        guard !tab.isStartPage else { return nil }
+        let config = WKSnapshotConfiguration()
+        config.afterScreenUpdates = true
+        let image: NSImage? = await withCheckedContinuation { cont in
+            tab.webView.takeSnapshot(with: config) { image, _ in cont.resume(returning: image) }
+        }
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        var width: CGFloat = 960
+        var quality: CGFloat = 0.5
+        var encoded = jpeg(resized(rep, maxWidth: width), quality: quality)
+        if (encoded?.count ?? .max) > 280_000 {
+            width = 720
+            quality = 0.35
+            encoded = jpeg(resized(rep, maxWidth: width), quality: quality)
+        }
+        guard let encoded, encoded.count <= 300_000 else { return nil }
+        return encoded.base64EncodedString()
+    }
+
+    private static func jpeg(_ rep: NSBitmapImageRep, quality: CGFloat) -> Data? {
+        rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+
     // MARK: Permission gate
+
+    /// Page tools that read or change the window. Listing tabs and the assistant column do not.
+    private static func watchesWindow(_ name: String) -> Bool {
+        [
+            "new_tab", "select_tab", "close_tab",
+            "navigate", "back", "forward", "reload", "stop",
+            "read_page", "scroll", "click", "type_text", "press_key", "wait", "eval", "screenshot",
+        ].contains(name)
+    }
 
     /// The assistant column is not a web page. Click, type, and screenshot cannot target it.
     private static func rejectColumnTarget(_ name: String, _ args: [String: Any]) -> [String: Any]? {
-        let pageTools: Set<String> = ["read_page", "click", "type_text", "press_key", "eval", "screenshot"]
+        let pageTools: Set<String> = ["read_page", "scroll", "click", "type_text", "press_key", "wait", "eval", "screenshot"]
         guard pageTools.contains(name), (args["target"] as? String)?.lowercased() == "grok" else { return nil }
         return error("The assistant column is not a web page.")
     }
@@ -116,11 +165,7 @@ enum AgentActions {
     /// Nil when the action may proceed. An error dictionary when it must not.
     private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
         let host = actionHost(name, args, store: store)
-        if store.settings.assistantPaused {
-            AgentAudit.record(tool: name, host: host, caller: caller, decision: "paused")
-            return error("The assistant is paused")
-        }
-        switch AgentPermission.decide(tool: name, host: host, allowedHosts: Set(store.settings.agentAllowedHosts), paused: false) {
+        switch AgentPermission.decide(tool: name, host: host, allowedHosts: Set(store.settings.agentAllowedHosts)) {
         case .allow:
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow")
             return nil
@@ -164,9 +209,14 @@ enum AgentActions {
         case "reload": return "Reload \(site)"
         case "click":
             let which = (args["ref"] as? String) ?? (args["text"] as? String) ?? (args["selector"] as? String) ?? "a control"
+            let mode = (args["mode"] as? String) ?? "activate"
+            if mode == "scroll_into_view" { return "Scroll \(which) into view on \(site)" }
+            if mode == "focus" { return "Focus \(which) on \(site)" }
             return "Click \(which) on \(site)"
         case "type_text": return "Type into \(site)"
         case "press_key": return "Press \(args["key"] as? String ?? "a key") on \(site)"
+        case "scroll": return "Scroll \(site)"
+        case "wait": return "Wait on \(site)"
         case "eval": return "Run a script on \(site)"
         default: return "Change \(site)"
         }
@@ -230,6 +280,14 @@ enum AgentActions {
         return nil
     }
 
+    private static func double(_ value: Any?) -> Double? {
+        if let n = value as? Double { return n }
+        if let n = value as? Int { return Double(n) }
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+
     /// Waits until the main frame has painted. `ready` is false when that does not happen in time.
     /// A document that is only waiting on subframes counts as ready.
     private static func settle(_ tab: BrowserTab) async -> Bool {
@@ -254,106 +312,11 @@ enum AgentActions {
 
     // MARK: Page scripting
 
-    static var pageSnapshotSource: String { snapshotJS }
-
-    private static let snapshotJS = """
-    (() => {
-      const visible = (el) => {
-        const r = el.getBoundingClientRect();
-        if (r.width < 2 || r.height < 2) return false;
-        const s = getComputedStyle(el);
-        return s.visibility !== "hidden" && s.display !== "none";
-      };
-      const interesting = (el) => {
-        const tag = el.tagName;
-        if (tag === "A" || tag === "BUTTON" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "SUMMARY") return true;
-        const role = (el.getAttribute("role") || "").toLowerCase();
-        if (["button","link","textbox","searchbox","combobox","checkbox","radio","menuitem","tab","switch"].includes(role)) return true;
-        return el.isContentEditable === true;
-      };
-      const isSecret = (el) => {
-        const type = (el.getAttribute("type") || "").toLowerCase();
-        if (type === "password") return true;
-        const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-        return ac.indexOf("password") !== -1;
-      };
-      const labelOf = (el) => {
-        const bits = [el.getAttribute("aria-label"), el.getAttribute("name"), el.getAttribute("placeholder"), el.innerText];
-        if (!isSecret(el)) bits.push(el.value);
-        bits.push(el.getAttribute("title"), el.getAttribute("alt"));
-        const text = (bits.find((v) => v && String(v).trim()) || el.tagName).replace(/\\s+/g, " ").trim();
-        return text.slice(0, 80);
-      };
-      const roleOf = (el) => {
-        const role = (el.getAttribute("role") || "").toLowerCase();
-        if (role) return role;
-        const tag = el.tagName;
-        if (tag === "A") return "link";
-        if (tag === "BUTTON") return "button";
-        if (tag === "TEXTAREA") return "textbox";
-        if (tag === "SELECT") return "combobox";
-        if (tag === "INPUT") {
-          const type = (el.getAttribute("type") || "text").toLowerCase();
-          if (type === "checkbox") return "checkbox";
-          if (type === "radio") return "radio";
-          if (type === "button" || type === "submit") return "button";
-          return "textbox";
-        }
-        if (el.isContentEditable) return "textbox";
-        return tag.toLowerCase();
-      };
-      const frames = [];
-      const docs = [];
-      const pushFrame = (id, url, sameOrigin, doc) => {
-        frames.push({id, url: url || "", sameOrigin});
-        if (sameOrigin && doc) docs.push({id, doc});
-      };
-      pushFrame("f0", location.href, true, document);
-      const nodes = document.querySelectorAll("iframe, frame");
-      for (const frame of nodes) {
-        let same = false;
-        let url = frame.src || "";
-        let doc = null;
-        try {
-          doc = frame.contentDocument;
-          same = !!doc;
-          if (same && frame.contentWindow) url = frame.contentWindow.location.href;
-        } catch (e) { same = false; doc = null; }
-        pushFrame("f" + frames.length, url, same, doc);
-      }
-      const all = [];
-      const walk = (root, frameId) => {
-        const list = root.querySelectorAll ? root.querySelectorAll("*") : [];
-        for (const el of list) {
-          if (el.shadowRoot) walk(el.shadowRoot, frameId);
-          if (interesting(el) && visible(el)) all.push({el, frameId});
-        }
-      };
-      for (const item of docs) walk(item.doc, item.id);
-      if (!globalThis.__pxRefs) globalThis.__pxRefs = new Map();
-      globalThis.__pxRefs.clear();
-      const elements = [];
-      for (const item of all) {
-        if (elements.length >= 80) break;
-        const id = "e" + (elements.length + 1);
-        globalThis.__pxRefs.set(id, item.el);
-        elements.push({id, frame: item.frameId, role: roleOf(item.el), kind: roleOf(item.el), label: labelOf(item.el)});
-      }
-      const text = docs.map((item) => (item.doc.body && item.doc.body.innerText) || "").join("\\n").slice(0, 12000);
-      return JSON.stringify({
-        title: document.title || "",
-        url: location.href,
-        ready: document.readyState !== "loading",
-        text,
-        frames,
-        elements
-      });
-    })()
-    """
+    static var pageSnapshotSource: String { AgentPageScript.snapshot }
 
     private static func read(_ surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
-        guard let raw = await evalRaw(snapshotJS, webView: surface.webView, isolated: true),
+        guard let raw = await evalRaw(AgentPageScript.snapshot, webView: surface.webView, isolated: true),
               let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return error("Page had no document yet")
@@ -363,41 +326,36 @@ enum AgentActions {
         return result
     }
 
+    private static func scroll(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
+        guard let surface else { return error("No tab") }
+        let direction = ((args["direction"] as? String) ?? "down").lowercased()
+        let amount = ((args["amount"] as? String) ?? "page").lowercased().replacingOccurrences(of: "-", with: "_")
+        let to = ((args["to"] as? String) ?? "").lowercased()
+        let ref = args["ref"] as? String ?? ""
+        guard ["down", "up", "left", "right"].contains(direction) else { return error("direction must be down, up, left, or right") }
+        guard ["page", "half", "into_view", "pixels"].contains(amount) else { return error("amount must be page, half, into_view, or pixels") }
+        guard to.isEmpty || to == "top" || to == "bottom" else { return error("to must be top or bottom") }
+        if amount == "into_view" && ref.isEmpty { return error("into_view needs a ref") }
+        let pixels = double(args["pixels"]) ?? 800
+        let js = AgentPageScript.scroll(direction: direction, amount: amount, pixels: pixels, ref: ref, to: to)
+        return await jsonResult(js, webView: surface.webView, isolated: true)
+    }
+
     private static func click(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
         let ref = args["ref"] as? String ?? ""
         let selector = args["selector"] as? String ?? ""
         let text = args["text"] as? String ?? ""
+        let mode = ((args["mode"] as? String) ?? "activate").lowercased()
         guard !ref.isEmpty || !selector.isEmpty || !text.isEmpty else { return error("Need ref, selector, or text") }
-        let js = """
-        (() => {
-          const ref = \(json(ref));
-          const selector = \(json(selector));
-          const text = \(json(text)).trim().toLowerCase();
-          const visible = (el) => {
-            const r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-          };
-          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
-          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
-          if (!el && selector) el = document.querySelector(selector);
-          if (!el && text) {
-            const all = [];
-            const walk = (root) => {
-              const nodes = root.querySelectorAll ? root.querySelectorAll("a, button, input, textarea, select, summary, [role=button], [role=link]") : [];
-              for (const n of nodes) { if (n.shadowRoot) walk(n.shadowRoot); all.push(n); }
-            };
-            walk(document);
-            el = all.find((n) => visible(n) && (n.innerText || n.value || n.getAttribute("aria-label") || "").trim().toLowerCase().includes(text));
-          }
-          if (!el || !el.isConnected) return JSON.stringify({ok:false, error:"not found"});
-          el.scrollIntoView({block:"center", inline:"center"});
-          el.click();
-          return JSON.stringify({ok:true, ref, tag: el.tagName, text: (el.innerText || el.value || "").slice(0, 120)});
-        })()
-        """
+        guard ["activate", "focus", "scroll_into_view"].contains(mode) else {
+            return error("mode must be activate, focus, or scroll_into_view")
+        }
+        let js = AgentPageScript.click(ref: ref, selector: selector, text: text, mode: mode)
         var result = await jsonResult(js, webView: surface.webView, isolated: true)
-        result["ready"] = await settle(surface.tab)
+        if mode == "activate" {
+            result["ready"] = await settle(surface.tab)
+        }
         return result
     }
 
@@ -444,20 +402,37 @@ enum AgentActions {
         guard let surface else { return error("No tab") }
         guard let key = args["key"] as? String, !key.isEmpty else { return error("Need key") }
         let ref = args["ref"] as? String ?? ""
-        let js = """
-        (() => {
-          const key = \(json(key));
-          const ref = \(json(ref));
-          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
-          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
-          el = el || document.activeElement || document.body;
-          el.focus();
-          el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true}));
-          el.dispatchEvent(new KeyboardEvent("keyup", {key, bubbles:true}));
-          return JSON.stringify({ok:true, key, ref});
-        })()
-        """
+        let target = ((args["target"] as? String) ?? "").lowercased()
+        guard target.isEmpty || target == "page" || target == "focused" || target == "ref" else {
+            return error("target must be page, focused, or ref")
+        }
+        let times = min(max(int(args["repeat"]) ?? 1, 1), 20)
+        let js = AgentPageScript.press(key: key, ref: ref, target: target, repeatCount: times)
         return await jsonResult(js, webView: surface.webView, isolated: true)
+    }
+
+    private static func wait(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
+        guard let surface else { return error("No tab") }
+        let kind = ((args["for"] as? String) ?? "ready").lowercased()
+        guard ["ready", "text", "ref", "url"].contains(kind) else { return error("for must be ready, text, ref, or url") }
+        let text = args["text"] as? String ?? ""
+        let ref = args["ref"] as? String ?? ""
+        let url = args["url"] as? String ?? ""
+        if kind == "text" && text.isEmpty { return error("Need text") }
+        if kind == "ref" && ref.isEmpty { return error("Need ref") }
+        if kind == "url" && url.isEmpty { return error("Need url") }
+        let timeout = min(max(int(args["timeoutMs"]) ?? 10_000, 0), 20_000)
+        let js = AgentPageScript.waitProbe(kind: kind, text: text, ref: ref, url: url)
+        let start = Date()
+        while true {
+            if await evalRaw(js, webView: surface.webView, isolated: true) == "yes" {
+                return ["ok": true, "for": kind]
+            }
+            if Date().timeIntervalSince(start) * 1000 >= Double(timeout) {
+                return ["ok": false, "error": "timed out", "for": kind]
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
     }
 
     private static func eval(_ script: String, on surface: Surface?) async -> [String: Any] {

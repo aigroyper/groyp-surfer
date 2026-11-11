@@ -24,6 +24,24 @@ final class TabStoreTests: XCTestCase {
         return TabStore(session: session, prompter: ScriptedPrompter(), restore: !urls.isEmpty)
     }
 
+    func testQuotedSelectionStaysWhenThePageIsNotFocused() {
+        let tab = makeStore().tabs[0]
+        tab.noteQuote("  the blue one  ")
+        XCTAssertEqual(tab.quotedSelection, "the blue one")
+        tab.noteQuote("")
+        XCTAssertEqual(tab.quotedSelection, "the blue one")
+        tab.dropQuotedSelection()
+        XCTAssertEqual(tab.quotedSelection, "")
+        XCTAssertTrue(SelectionQuote.sameDocument(
+            URL(string: "https://shop.example/item#price")!,
+            URL(string: "https://shop.example/item")!
+        ))
+        XCTAssertFalse(SelectionQuote.sameDocument(
+            URL(string: "https://shop.example/item")!,
+            URL(string: "https://shop.example/other")!
+        ))
+    }
+
     func testStartsWithOneStartPageTab() {
         let store = makeStore()
         XCTAssertEqual(store.tabs.count, 1)
@@ -47,9 +65,8 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.hasPrefix("Version/"))
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
         XCTAssertFalse(suffix.contains("Parallax"))
-        // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, PagePaint.pageSource])
+        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource])
     }
 
     func testLoadWaitsUntilTheWebViewHasAFrame() {

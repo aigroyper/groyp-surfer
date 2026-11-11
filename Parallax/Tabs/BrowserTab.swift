@@ -22,14 +22,8 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published var loadError: PageLoadError?
     /// The page shows a password field (drives the toolbar key button's highlight).
     @Published private(set) var hasLoginForm = false
-    /// Saved-login dropdown under the focused login field (nil = hidden).
-    @Published var autofill: AutofillMenu?
-    /// "Save / Update password?" offer.
-    @Published var savePrompt: SavePrompt?
-    /// A submitted login waiting for the page to finish signing in.
-    var pendingCandidate: LoginCandidate?
-    /// The username from the first step of a two-step login.
-    var recentUsername: (site: String, username: String, at: Date)?
+    /// Highlighted text kept for the assistant after the page resigns first responder.
+    @Published private(set) var quotedSelection = ""
 
     /// A restored URL not yet loaded. Restored tabs load lazily on first activation.
     @Published private(set) var pendingURL: URL?
@@ -47,8 +41,6 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var isAudioMuted = false
     /// True while the tab is playing sound, or while it is muted after having played.
     @Published private(set) var isAudible = false
-    /// Private windows do not offer to save passwords.
-    var acceptsPasswordSave = true
 
     /// Invoked whenever persisted state (URL/title) changes.
     var onSessionRelevantChange: (() -> Void)?
@@ -150,7 +142,6 @@ final class BrowserTab: ObservableObject, Identifiable {
         pendingURL = nil
         requestedURL = url
         loadError = nil
-        savePrompt = nil
         if !recoveringFromCrash { webContentRecoveryUsed = false }
         mainFramePainted = false
         loadRequestCount += 1
@@ -168,6 +159,42 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// The main frame started a new navigation. The progress line comes back until the next paint.
     func noteProvisionalNavigation() {
         mainFramePainted = false
+    }
+
+    /// Drops the highlight kept for the assistant. The page highlight is cleared separately.
+    func dropQuotedSelection() {
+        if !quotedSelection.isEmpty { quotedSelection = "" }
+    }
+
+    /// Records a page highlight. An empty report clears it only while the page still has focus,
+    /// so clicking the assistant column does not drop the text.
+    func noteQuote(_ raw: String) {
+        let trimmed = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard pageIsFocused else { return }
+            dropQuotedSelection()
+            return
+        }
+        let capped = String(trimmed.prefix(GrokPrompt.selectionLimit))
+        if capped != quotedSelection { quotedSelection = capped }
+    }
+
+    /// Removes the highlight from the column and from the page.
+    func clearQuotedSelection() {
+        dropQuotedSelection()
+        webView.evaluateJavaScript(SelectionQuote.clearSource, in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// True when focus is inside this web view, including WebKit's inner content view.
+    var pageIsFocused: Bool {
+        guard let responder = webView.window?.firstResponder as? NSView else { return false }
+        var view: NSView? = responder
+        while let current = view {
+            if current === webView { return true }
+            view = current.superview
+        }
+        return false
     }
 
     /// The main frame has pixels, or the load finished. Later crashes may reload once more.
@@ -503,7 +530,13 @@ final class BrowserTab: ObservableObject, Identifiable {
                     guard let self else { return }
                     if let u = v.url {
                         if u.host() != self.url?.host() { self.favicon = nil }
-                        if u != self.url { self.hasLoginForm = false; self.autofill = nil }
+                        if let old = self.url, !SelectionQuote.sameDocument(old, u) {
+                            self.dropQuotedSelection()
+                        }
+                        if u != self.url {
+                            self.hasLoginForm = false
+                            self.sawPasswordField = false
+                        }
                         self.url = u
                         self.requestedURL = nil
                     }
@@ -548,6 +581,8 @@ final class BrowserTab: ObservableObject, Identifiable {
             guard let self else { return }
             PasswordHelper.detectLoginForm(in: self.webView) { [weak self] found in
                 self?.hasLoginForm = found
+                // A login page's form state stays out of the saved session.
+                if found { self?.sawPasswordField = true }
             }
         }
         check()

@@ -19,7 +19,6 @@ enum BrowserProfile: String, Codable, Equatable {
 
     var recordsHistory: Bool { self != .private }
     var persistsSession: Bool { self != .private }
-    var offersPasswordSave: Bool { self != .private }
 
     /// A new private store on every call. Personal and Work return the shared persistent store.
     func makeDataStore() -> WKWebsiteDataStore {

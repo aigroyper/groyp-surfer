@@ -6,9 +6,12 @@ start-panel-bridge, and that hook runs this process outside the sandbox.
 It binds 127.0.0.1, writes panel.json (port and the agent bearer token) next
 to agent.json, and speaks newline-delimited JSON.
 
-App to bridge: turn (id, backend, session, text, token), stop (id, token).
-Bridge to app: text (id, delta), tool (id, name, detail, state),
-done (id, session), error (id, text).
+App to bridge: turn (id, backend, session, text, token), stop (id, token),
+probe (id, endpoint, key, token). A local turn also carries endpoint, model, and key.
+A Grok turn may carry model, effort, and image (base64 JPEG). Unknown model and effort
+values are dropped. An image that is too large or not base64 is dropped.
+Bridge to app: text (id, delta), thought (id, delta), tool (id, name, detail, state),
+done (id, session), error (id, text), probe (id, ok, models, error, endpoint).
 
 Grok has no per-invocation MCP flag. This process gives that one CLI a
 GROK_HOME whose config.toml names only parallax-panel-mcp.py. The user's
@@ -19,6 +22,8 @@ Argv that worked against grok 1.0.77 and claude 2.1.319 is recorded in
 scripts/panel-cli-spike.md.
 """
 
+import http.client
+import importlib.util
 import json
 import os
 import signal
@@ -26,6 +31,9 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+import urllib.parse
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,6 +54,11 @@ CLAUDE_REMOVED = "Bash,PowerShell,Edit,Write,NotebookEdit,MultiEdit,Read,Glob,Gr
 
 # Recorded from the spike. Grok attaches MCP through GROK_HOME, not a flag.
 GROK_ARGV_FLAGS = ["--verbatim", "--output-format", "streaming-json"]
+# Ids `grok models` listed on 1.0.77, and the --reasoning-effort values that CLI accepts.
+GROK_MODELS = {"grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"}
+GROK_EFFORTS = {"minimal", "low", "medium", "xhigh", "max"}
+GROK_IMAGE_LIMIT = 400_000
+_B64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
 CLAUDE_ARGV_FLAGS = ["--output-format", "stream-json"]
 
 
@@ -156,19 +169,334 @@ def ensure_claude_config(root):
     return path
 
 
-def grok_command(binary, prompt, session, home, cwd):
-    argv = [binary, "-p", prompt, *GROK_ARGV_FLAGS,
+def valid_image(image):
+    # A real JPEG is far longer than a few characters, and base64 length is a multiple of 4.
+    return (
+        isinstance(image, str)
+        and 64 <= len(image) <= GROK_IMAGE_LIMIT
+        and len(image) % 4 == 0
+        and set(image) <= _B64
+    )
+
+
+def grok_prompt_args(prompt, image):
+    """`-p` text, or ACP content blocks when a JPEG is attached."""
+    if not valid_image(image):
+        return ["-p", prompt]
+    payload = json.dumps({
+        "type": "acp",
+        "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image", "data": image, "mimeType": "image/jpeg"},
+        ],
+    }, ensure_ascii=False)
+    return ["--prompt-json", payload]
+
+
+def local_user_content(text, image):
+    if not valid_image(image):
+        return text
+    return [
+        {"type": "text", "text": text},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}},
+    ]
+
+
+def grok_command(binary, prompt, session, home, cwd, model="", effort="", image=""):
+    argv = [binary, *grok_prompt_args(prompt, image), *GROK_ARGV_FLAGS,
             "--disallowed-tools", GROK_REMOVED,
             "--permission-mode", "bypassPermissions",
             "--always-approve",
             "--no-subagents",
             "--cwd", str(cwd)]
+    if model in GROK_MODELS:
+        argv.extend(["--model", model])
+    if effort in GROK_EFFORTS:
+        argv.extend(["--reasoning-effort", effort])
     if session:
         argv.extend(["--resume", session])
     env = os.environ.copy()
     env["GROK_HOME"] = str(home)
     env.pop("PARALLAX_VIA", None)
     return argv, env
+
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+LOCAL_TOOL_ROUNDS = 8
+LOCAL_RESULT_LIMIT = 8000
+_OPENAI_TOOLS = None
+
+
+class LocalFailure(Exception):
+    pass
+
+
+class LocalCall:
+    """The HTTP connection for one local turn. Stop closes it."""
+
+    def __init__(self):
+        self.stopped = False
+        self.conn = None
+        self.lock = threading.Lock()
+
+    def bind(self, conn):
+        with self.lock:
+            if self.stopped:
+                return False
+            self.conn = conn
+            return True
+
+    def close(self):
+        with self.lock:
+            self.stopped = True
+            conn = self.conn
+            self.conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def normalize_local_endpoint(raw):
+    """Return (base, error). base is http://host:port/v1 on this machine."""
+    text = (raw or "").strip()
+    if not text:
+        return "", "Enter the server address."
+    parsed = urllib.parse.urlsplit(text)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "http" or host not in LOCAL_HOSTS:
+        return "", "Use an http address on this Mac."
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return "", "Use an http address on this Mac."
+    if parsed.port is None:
+        return "", "Include the port, such as :11434."
+    path = (parsed.path or "").rstrip("/")
+    if path in ("", "/"):
+        path = "/v1"
+    if path != "/v1":
+        return "", "Use the server's /v1 address."
+    if host == "::1":
+        netloc = f"[{host}]:{parsed.port}"
+    else:
+        netloc = f"{host}:{parsed.port}"
+    return f"http://{netloc}{path}", ""
+
+
+def openai_tools():
+    global _OPENAI_TOOLS
+    if _OPENAI_TOOLS is not None:
+        return _OPENAI_TOOLS
+    path = Path(__file__).resolve().with_name("parallax-mcp.py")
+    spec = importlib.util.spec_from_file_location("parallax_mcp_tools", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    built = []
+    for name, description, props in module.TOOLS:
+        built.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description,
+                "parameters": {
+                    "type": "object",
+                    "properties": props,
+                    "additionalProperties": False,
+                },
+            },
+        })
+    _OPENAI_TOOLS = built
+    return built
+
+
+def tools_rejected(status, body):
+    if status not in (400, 422):
+        return False
+    if isinstance(body, dict):
+        text = json.dumps(body).lower()
+    else:
+        text = str(body).lower()
+    return "tool" in text
+
+
+def model_ids(body):
+    if not isinstance(body, dict):
+        return []
+    found = []
+    for item in body.get("data") or []:
+        if isinstance(item, dict) and item.get("id"):
+            found.append(str(item["id"]))
+    if found:
+        return found
+    for item in body.get("models") or []:
+        if isinstance(item, dict) and (item.get("name") or item.get("id")):
+            found.append(str(item.get("name") or item.get("id")))
+    return found
+
+
+def http_error_text(status, body):
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            err = err.get("message") or ""
+        if err:
+            return str(err)[:200]
+    return f"The local server returned {status}."
+
+
+def tool_result_text(result):
+    if not isinstance(result, dict):
+        text = json.dumps({"ok": False, "error": "No result"}, ensure_ascii=False)
+    else:
+        body = {key: value for key, value in result.items() if key != "image_png_base64"}
+        if "image_png_base64" in result:
+            body["screenshot"] = "A screenshot was taken. Image bytes are not included."
+        text = json.dumps(body, ensure_ascii=False)
+    if len(text) > LOCAL_RESULT_LIMIT:
+        text = text[:LOCAL_RESULT_LIMIT] + "…"
+    return text
+
+
+def local_open(method, url, payload, key, timeout):
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    path = parsed.path or "/"
+    body = None if payload is None else json.dumps(payload).encode()
+    headers = {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        headers["Accept"] = "text/event-stream, application/json"
+    else:
+        headers["Accept"] = "application/json"
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    try:
+        conn = http.client.HTTPConnection(host, parsed.port, timeout=timeout)
+        conn.request(method, path, body=body, headers=headers)
+        return conn, conn.getresponse()
+    except TimeoutError as exc:
+        raise LocalFailure("The local server didn't answer.") from exc
+    except OSError as exc:
+        text = str(exc).lower()
+        if "timed out" in text:
+            raise LocalFailure("The local server didn't answer.") from exc
+        raise LocalFailure("The local server isn't running.") from exc
+
+
+def local_json(method, url, payload, key, timeout):
+    conn, resp = local_open(method, url, payload, key, timeout)
+    try:
+        raw = resp.read(64 * 1024)
+        status = resp.status
+    finally:
+        conn.close()
+    if not raw:
+        return status, {}
+    try:
+        return status, json.loads(raw.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        return status, {"error": raw.decode("utf-8", "replace")[:200]}
+
+
+class OpenAIStream:
+    """Assembles one streaming chat completion into text events and tool calls."""
+
+    def __init__(self):
+        self.calls = {}
+
+    def feed_line(self, line):
+        line = line.strip()
+        if not line or line.startswith(":"):
+            return []
+        if line.startswith("data:"):
+            line = line[5:].strip()
+        if not line or line == "[DONE]":
+            return []
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            return []
+        return self.feed_obj(obj)
+
+    def feed_obj(self, obj):
+        if not isinstance(obj, dict):
+            return []
+        if "choices" not in obj and isinstance(obj.get("message"), dict):
+            return self.feed_message(obj["message"])
+        choices = obj.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return []
+        choice = choices[0]
+        if isinstance(choice.get("message"), dict) and "delta" not in choice:
+            return self.feed_message(choice["message"])
+        delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            return []
+        events = []
+        reasoning = delta.get("reasoning_content")
+        if not isinstance(reasoning, str):
+            reasoning = delta.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            events.append({"type": "thought", "delta": reasoning})
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            events.append({"type": "text", "delta": content})
+        for call in delta.get("tool_calls") or []:
+            if isinstance(call, dict):
+                self.merge_call(call)
+        return events
+
+    def feed_message(self, message):
+        events = []
+        reasoning = message.get("reasoning_content")
+        if not isinstance(reasoning, str):
+            reasoning = message.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            events.append({"type": "thought", "delta": reasoning})
+        content = message.get("content")
+        if isinstance(content, str) and content:
+            events.append({"type": "text", "delta": content})
+        for index, call in enumerate(message.get("tool_calls") or []):
+            if isinstance(call, dict):
+                merged = dict(call)
+                merged.setdefault("index", index)
+                self.merge_call(merged)
+        return events
+
+    def merge_call(self, call):
+        index = call.get("index", 0)
+        slot = self.calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+        if call.get("id"):
+            slot["id"] = str(call["id"])
+        function = call.get("function") if isinstance(call.get("function"), dict) else {}
+        name = function.get("name") or ""
+        if name:
+            slot["name"] += str(name)
+        arguments = function.get("arguments")
+        if isinstance(arguments, dict):
+            slot["arguments"] = json.dumps(arguments, ensure_ascii=False)
+        elif isinstance(arguments, str):
+            slot["arguments"] += arguments
+
+    def tool_calls(self):
+        found = []
+        for index in sorted(self.calls, key=lambda item: str(item)):
+            slot = self.calls[index]
+            if not slot["name"]:
+                continue
+            try:
+                arguments = json.loads(slot["arguments"] or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            found.append({
+                "id": slot["id"] or f"call-{index}",
+                "name": slot["name"],
+                "arguments": arguments,
+                "raw_arguments": slot["arguments"] or "{}",
+            })
+        return found
 
 
 def claude_command(binary, prompt, session, mcp_config, cwd):
@@ -197,6 +525,8 @@ def tool_parts(tool_name, raw):
         "click": "Click",
         "type_text": "Type",
         "press_key": "Press",
+        "scroll": "Scroll",
+        "wait": "Wait",
         "navigate": "Open",
         "new_tab": "New tab",
         "close_tab": "Close tab",
@@ -250,20 +580,22 @@ class StreamParser:
         self.tools = {}
         self.session = ""
         self.saw_terminal = False
-        self.text_acc = ""
+        self.acc = {"text": "", "thought": ""}
 
-    def text_delta(self, chunk):
-        if not chunk:
+    def channel_delta(self, channel, chunk):
+        if not isinstance(chunk, str) or not chunk:
             return ""
-        if self.text_acc and chunk.startswith(self.text_acc):
-            delta = chunk[len(self.text_acc):]
-            self.text_acc = chunk
+        acc = self.acc.get(channel, "")
+        if acc and chunk.startswith(acc):
+            delta = chunk[len(acc):]
+            self.acc[channel] = chunk
             return delta
-        self.text_acc += chunk
+        self.acc[channel] = acc + chunk
         return chunk
 
     def reset_text(self):
-        self.text_acc = ""
+        self.acc["text"] = ""
+        self.acc["thought"] = ""
 
     def feed(self, line):
         line = line.strip()
@@ -278,9 +610,13 @@ class StreamParser:
         kind = obj.get("type")
         events = []
         if kind == "text":
-            delta = self.text_delta(obj.get("data") or obj.get("delta") or "")
+            delta = self.channel_delta("text", obj.get("data") or obj.get("delta") or "")
             if delta:
                 events.append({"type": "text", "delta": delta})
+        elif kind == "thought":
+            delta = self.channel_delta("thought", obj.get("data") or obj.get("delta") or "")
+            if delta:
+                events.append({"type": "thought", "delta": delta})
         elif kind == "tool_call":
             self.reset_text()
             call_id = obj.get("toolCallId") or obj.get("id") or ""
@@ -316,25 +652,29 @@ class StreamParser:
             self.saw_terminal = True
             events.append({"type": "error", "text": str(obj.get("message") or obj.get("error") or "The assistant stopped")[:500]})
         elif kind == "stream_event":
-            delta = stream_event_text(obj.get("event") or {})
+            channel, delta = stream_event_piece(obj.get("event") or {})
             if delta:
-                piece = self.text_delta(delta)
+                piece = self.channel_delta(channel, delta)
                 if piece:
-                    events.append({"type": "text", "delta": piece})
+                    events.append({"type": "text" if channel == "text" else "thought", "delta": piece})
         elif kind == "assistant":
             message = obj.get("message") or {}
             self.session = obj.get("session_id") or self.session
             content = message.get("content")
             if isinstance(content, str):
-                delta = self.text_delta(content)
+                delta = self.channel_delta("text", content)
                 if delta:
                     events.append({"type": "text", "delta": delta})
             elif isinstance(content, list):
                 for block in content:
                     if not isinstance(block, dict):
                         continue
-                    if block.get("type") == "text":
-                        delta = self.text_delta(block.get("text") or "")
+                    if block.get("type") == "thinking":
+                        delta = self.channel_delta("thought", block.get("thinking") or "")
+                        if delta:
+                            events.append({"type": "thought", "delta": delta})
+                    elif block.get("type") == "text":
+                        delta = self.channel_delta("text", block.get("text") or "")
                         if delta:
                             events.append({"type": "text", "delta": delta})
                     elif block.get("type") == "tool_use":
@@ -386,21 +726,26 @@ class StreamParser:
         return [{"type": "error", "text": text[:500]}]
 
 
-def stream_event_text(event):
+def stream_event_piece(event):
+    """Claude partial messages: reply text, or a thinking_delta for the reasoning row."""
     if not isinstance(event, dict):
-        return ""
+        return "text", ""
     delta = event.get("delta") or {}
-    if isinstance(delta, dict):
-        if delta.get("type") in ("text_delta", "input_json_delta"):
-            if delta.get("type") == "text_delta":
-                return delta.get("text") or ""
-        return ""
-    return ""
+    if not isinstance(delta, dict):
+        return "text", ""
+    if delta.get("type") == "text_delta":
+        return "text", delta.get("text") or ""
+    if delta.get("type") == "thinking_delta":
+        return "thought", delta.get("thinking") or ""
+    return "text", ""
 
 
 class Bridge:
     def __init__(self):
         self.procs = {}
+        self.locals = {}
+        self.chats = {}
+        self.chat_ids = []
         self.lock = threading.Lock()
         self.token = ""
         self.app_send = None
@@ -488,6 +833,8 @@ class Bridge:
                         self.stop(msg.get("id") or "")
                     elif kind == "tool_result":
                         self.finish_call(msg)
+                    elif kind == "probe":
+                        threading.Thread(target=self.run_probe, args=(msg, send), daemon=True).start()
                     elif kind == "call":
                         threading.Thread(target=self.relay_call, args=(msg, send), daemon=True).start()
         finally:
@@ -512,10 +859,8 @@ class Bridge:
         }
         event.set()
 
-    def relay_call(self, msg, reply):
-        call_id = str(msg.get("id") or "")
-        name = msg.get("name") or ""
-        arguments = msg.get("arguments") if isinstance(msg.get("arguments"), dict) else {}
+    def ask_app(self, name, arguments, timeout=120, stop_flag=None):
+        call_id = uuid.uuid4().hex
         event = threading.Event()
         box = {}
         with self.app_lock:
@@ -524,28 +869,236 @@ class Bridge:
         if send is None:
             with self.app_lock:
                 self.pending.pop(call_id, None)
-            reply({"type": "tool_result", "id": call_id, "result": {
-                "ok": False, "error": "The assistant column isn't connected.",
-            }})
-            return
+            return {"ok": False, "error": "The assistant column isn't connected."}
         send({
             "type": "tool_call", "id": call_id, "name": name, "arguments": arguments,
         })
-        if not event.wait(120):
-            with self.app_lock:
-                self.pending.pop(call_id, None)
-            result = {"ok": False, "error": "You denied this action"}
-        else:
-            result = box.get("result") or {"ok": False, "error": "No result"}
+        deadline = time.time() + timeout
+        while not event.wait(0.2):
+            if stop_flag is not None and stop_flag():
+                with self.app_lock:
+                    self.pending.pop(call_id, None)
+                return {"ok": False, "error": "Stopped"}
+            if time.time() >= deadline:
+                with self.app_lock:
+                    self.pending.pop(call_id, None)
+                return {"ok": False, "error": "You denied this action"}
+        return box.get("result") or {"ok": False, "error": "No result"}
+
+    def relay_call(self, msg, reply):
+        call_id = str(msg.get("id") or "")
+        name = msg.get("name") or ""
+        arguments = msg.get("arguments") if isinstance(msg.get("arguments"), dict) else {}
+        result = self.ask_app(name, arguments)
         reply({"type": "tool_result", "id": call_id, "result": result})
 
     def stop(self, turn_id):
         with self.lock:
             proc = self.procs.get(turn_id)
-        if not proc:
+            local = self.locals.get(turn_id)
+        if proc:
+            proc.stopped = True
+            kill_proc(proc)
+        if local:
+            local.close()
+
+    def load_chat(self, session):
+        with self.lock:
+            if session and session in self.chats:
+                return session, self.chats[session]
+            session = uuid.uuid4().hex
+            messages = []
+            self.chats[session] = messages
+            self.chat_ids.append(session)
+            while len(self.chat_ids) > 8:
+                old = self.chat_ids.pop(0)
+                if old != session:
+                    self.chats.pop(old, None)
+            return session, messages
+
+    def run_probe(self, msg, send):
+        probe_id = str(msg.get("id") or "")
+        endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
+        key = msg.get("key") if isinstance(msg.get("key"), str) else ""
+
+        def reply(ok, models, error):
+            send({
+                "type": "probe", "id": probe_id, "ok": ok, "models": models,
+                "error": error, "endpoint": endpoint,
+            })
+
+        base, err = normalize_local_endpoint(endpoint)
+        if err:
+            reply(False, [], err)
             return
-        proc.stopped = True
-        kill_proc(proc)
+        try:
+            status, body = local_json("GET", base + "/models", None, key, 5)
+        except LocalFailure as exc:
+            reply(False, [], str(exc))
+            return
+        if status != 200:
+            reply(False, [], http_error_text(status, body))
+            return
+        reply(True, model_ids(body), "")
+
+    def complete_local(self, base, model, key, messages, allow_tools, holder, emit):
+        payload = {"model": model, "messages": messages, "stream": True}
+        if allow_tools:
+            payload["tools"] = openai_tools()
+        conn, resp = local_open("POST", base + "/chat/completions", payload, key, 120)
+        if not holder.bind(conn):
+            conn.close()
+            return "stopped", [], ""
+        try:
+            if resp.status != 200:
+                raw = resp.read(64 * 1024)
+                try:
+                    body = json.loads(raw.decode("utf-8", "replace")) if raw else {}
+                except json.JSONDecodeError:
+                    body = {"error": raw.decode("utf-8", "replace")[:200]}
+                if allow_tools and tools_rejected(resp.status, body):
+                    return "rejected", [], ""
+                return "error", [], http_error_text(resp.status, body if isinstance(body, dict) else {"error": body})
+            parser = OpenAIStream()
+            content = []
+            sse = "event-stream" in (resp.getheader("Content-Type") or "")
+            first = True
+            while not holder.stopped:
+                line = resp.readline()
+                if not line:
+                    break
+                if first and not sse:
+                    first = False
+                    if not line.lstrip().startswith(b"data:"):
+                        raw = line + resp.read()
+                        try:
+                            obj = json.loads(raw.decode("utf-8", "replace"))
+                        except json.JSONDecodeError:
+                            return "error", [], "The local server sent an unreadable response."
+                        for event in parser.feed_obj(obj):
+                            if event["type"] == "text":
+                                content.append(event["delta"])
+                            emit(event)
+                        break
+                    sse = True
+                else:
+                    first = False
+                for event in parser.feed_line(line.decode("utf-8", "replace")):
+                    if event["type"] == "text":
+                        content.append(event["delta"])
+                    emit(event)
+            if holder.stopped:
+                return "stopped", [], "".join(content)
+            return "ok", parser.tool_calls(), "".join(content)
+        except (OSError, http.client.HTTPException):
+            if holder.stopped:
+                return "stopped", [], ""
+            raise
+        finally:
+            holder_conn = None
+            with holder.lock:
+                holder_conn = holder.conn
+                holder.conn = None
+            if holder_conn is not None:
+                try:
+                    holder_conn.close()
+                except OSError:
+                    pass
+
+    def run_local(self, msg, emit):
+        endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
+        model = (msg.get("model") or "").strip() if isinstance(msg.get("model"), str) else ""
+        key = msg.get("key") if isinstance(msg.get("key"), str) else ""
+        text = msg.get("text") or ""
+        base, err = normalize_local_endpoint(endpoint)
+        if err:
+            emit({"type": "error", "text": err})
+            return
+        if not model:
+            emit({"type": "error", "text": "Enter the model name."})
+            return
+        if not str(text).strip():
+            emit({"type": "error", "text": "Need prompt"})
+            return
+        turn_id = str(msg.get("id") or "")
+        session, messages = self.load_chat(msg.get("session") or "")
+        image = msg.get("image") if isinstance(msg.get("image"), str) else ""
+        messages.append({"role": "user", "content": local_user_content(text, image)})
+        holder = LocalCall()
+        with self.lock:
+            self.locals[turn_id] = holder
+        notice = ""
+        allow = True
+        rounds = 0
+        try:
+            while True:
+                if holder.stopped:
+                    emit({"type": "done", "session": session})
+                    return
+                try:
+                    kind, calls, content = self.complete_local(
+                        base, model, key, messages, allow and rounds < LOCAL_TOOL_ROUNDS, holder, emit,
+                    )
+                except LocalFailure as exc:
+                    emit({"type": "error", "text": str(exc)})
+                    return
+                if kind == "stopped":
+                    emit({"type": "done", "session": session})
+                    return
+                if kind == "rejected":
+                    if not allow:
+                        emit({"type": "error", "text": "This model rejected the request."})
+                        return
+                    allow = False
+                    if not notice:
+                        notice = "Page actions are off for this model.\n"
+                        emit({"type": "text", "delta": notice})
+                    continue
+                if kind == "error":
+                    emit({"type": "error", "text": content or "The local server rejected the request."})
+                    return
+                shown = (notice + content) if notice else content
+                notice = ""
+                entry = {"role": "assistant", "content": shown}
+                use_calls = calls if allow and rounds < LOCAL_TOOL_ROUNDS else []
+                if use_calls:
+                    entry["tool_calls"] = [{
+                        "id": call["id"],
+                        "type": "function",
+                        "function": {
+                            "name": call["name"],
+                            "arguments": json.dumps(call["arguments"], ensure_ascii=False),
+                        },
+                    } for call in use_calls]
+                    messages.append(entry)
+                    for call in use_calls:
+                        if holder.stopped:
+                            break
+                        label, detail = tool_parts(call["name"], call["arguments"])
+                        emit({"type": "tool", "name": label, "detail": detail, "state": "running"})
+                        result = self.ask_app(
+                            call["name"], call["arguments"], stop_flag=lambda: holder.stopped,
+                        )
+                        state = "denied" if is_denied(result) else "done"
+                        emit({"type": "tool", "name": label, "detail": detail, "state": state})
+                        if holder.stopped:
+                            break
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "content": tool_result_text(result),
+                        })
+                    if holder.stopped:
+                        emit({"type": "done", "session": session})
+                        return
+                    rounds += 1
+                    continue
+                messages.append(entry)
+                break
+            emit({"type": "done", "session": session})
+        finally:
+            with self.lock:
+                self.locals.pop(turn_id, None)
 
     def run_turn(self, msg, send):
         turn_id = str(msg.get("id") or "")
@@ -558,6 +1111,9 @@ class Bridge:
             event["id"] = turn_id
             send(event)
 
+        if backend == "local":
+            self.run_local(msg, emit)
+            return
         if backend not in ("grok", "claude"):
             emit({"type": "error", "text": "Choose Grok or Claude in the column."})
             return
@@ -573,7 +1129,10 @@ class Bridge:
                     emit({"type": "error", "text": "Grok Build was not found."})
                     return
                 home, cwd = ensure_grok_home(root)
-                argv, env = grok_command(binary, text, session, home, cwd)
+                model = msg.get("model") if isinstance(msg.get("model"), str) else ""
+                effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
+                image = msg.get("image") if isinstance(msg.get("image"), str) else ""
+                argv, env = grok_command(binary, text, session, home, cwd, model, effort, image)
             else:
                 binary = claude_bin()
                 if not binary:

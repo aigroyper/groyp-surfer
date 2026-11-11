@@ -23,9 +23,7 @@ final class SettingsCloseTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = false
         settings.blockPrimeVideoAds = false
-        settings.offerToSavePasswords = false
-        settings.suggestSavedLogins = false
-        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
+        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
         // New Tab has no connector or assistant startup work.
         store.showSettings(.newTab)
 

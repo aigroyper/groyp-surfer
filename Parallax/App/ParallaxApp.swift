@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            AppModel.current?.endAssistantConversations()
             AppModel.current?.saveNow()
             // The bridge and tunnel are outside the sandbox. Ask their hooks to
             // stop them before this process exits. They also notice a crash on

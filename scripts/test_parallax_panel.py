@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -52,6 +53,30 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert env["GROK_HOME"] == str(home)
     bare, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd)
     assert "--resume" not in bare
+    assert "--model" not in bare and "--reasoning-effort" not in bare
+    chosen, _ = panel.grok_command(
+        "/usr/bin/grok", "hello", "sess-1", home, cwd, "grok-4.6", "low")
+    assert chosen[chosen.index("--model") + 1] == "grok-4.6"
+    assert chosen[chosen.index("--reasoning-effort") + 1] == "low"
+    rejected, _ = panel.grok_command(
+        "/usr/bin/grok", "hello", "", home, cwd, "../grok", "max;rm")
+    assert "--model" not in rejected and "--reasoning-effort" not in rejected
+    shot = "abcd" * 20
+    pictured, _ = panel.grok_command(
+        "/usr/bin/grok", "hello", "", home, cwd, "grok-4.6", "", shot)
+    assert pictured[1] == "--prompt-json"
+    assert "-p" not in pictured
+    body = json.loads(pictured[2])
+    assert body["content"][0]["text"] == "hello"
+    assert body["content"][1]["mimeType"] == "image/jpeg"
+    assert body["content"][1]["data"] == shot
+    huge, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, image="A" * 400_001)
+    assert huge[1] == "-p"
+    dirty, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, image="not an image")
+    assert dirty[1] == "-p"
+    blocks = panel.local_user_content("hello", shot)
+    assert blocks[1]["image_url"]["url"].endswith(shot)
+    assert panel.local_user_content("hello", "nope") == "hello"
     mcp = panel.ensure_claude_config(private / "cli")
     claude, _ = panel.claude_command("/usr/bin/claude", "hello", "sid", mcp, cwd)
     assert claude[1] == "-p"
@@ -98,6 +123,25 @@ def test_parser_appends_deltas_and_updates_a_tool():
     }))
     assert unwrapped[0]["name"] == "Read page"
     assert grok.feed(json.dumps({"type": "tool_call_update", "toolCallId": "s", "status": "completed", "rawOutput": {}})) == []
+    thoughts = panel.StreamParser()
+    first = thoughts.feed(json.dumps({"type": "thought", "data": "Look"}))
+    grown = thoughts.feed(json.dumps({"type": "thought", "data": "Looking at the tab"}))
+    assert first == [{"type": "thought", "delta": "Look"}]
+    assert grown == [{"type": "thought", "delta": "ing at the tab"}]
+    claude = panel.StreamParser()
+    thinking = claude.feed(json.dumps({
+        "type": "stream_event",
+        "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "Hmm"}},
+    }))
+    assert thinking == [{"type": "thought", "delta": "Hmm"}]
+    message = claude.feed(json.dumps({
+        "type": "assistant",
+        "message": {"content": [
+            {"type": "thinking", "thinking": "Hmm"},
+            {"type": "text", "text": "Done"},
+        ]},
+    }))
+    assert message == [{"type": "text", "delta": "Done"}]
 
 
 def test_ndjson_turn_delta_and_done():
@@ -216,11 +260,267 @@ def test_panel_mcp_asks_the_bridge_to_run_the_tool():
         subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
 
 
+def test_local_endpoint_stays_on_this_mac():
+    panel = load_panel()
+    base, err = panel.normalize_local_endpoint("http://127.0.0.1:11434/v1")
+    assert base == "http://127.0.0.1:11434/v1" and err == ""
+    base, err = panel.normalize_local_endpoint("http://127.0.0.1:11434")
+    assert base == "http://127.0.0.1:11434/v1" and err == ""
+    base, err = panel.normalize_local_endpoint("http://[::1]:8080/v1")
+    assert base == "http://[::1]:8080/v1" and err == ""
+    for bad in (
+        "https://127.0.0.1:11434/v1",
+        "http://example.com:11434/v1",
+        "http://10.0.0.8:11434/v1",
+        "http://127.0.0.1:11434/v1/chat/completions",
+        "http://127.0.0.1/v1",
+    ):
+        base, err = panel.normalize_local_endpoint(bad)
+        assert base == "" and err, bad
+    assert panel.tools_rejected(400, {"error": {"message": "tools are not supported"}})
+    assert not panel.tools_rejected(400, {"error": {"message": "model not found"}})
+    assert not panel.tools_rejected(401, {"error": {"message": "tools"}})
+
+
+def test_openai_stream_assembles_text_and_a_tool():
+    panel = load_panel()
+    parser = panel.OpenAIStream()
+    events = []
+    lines = [
+        "data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "Hi"}}]}),
+        "",
+        "data: " + json.dumps({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0, "id": "c1", "function": {"name": "list_tabs", "arguments": ""},
+        }]}}]}),
+        "data: " + json.dumps({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0, "function": {"arguments": "{\"index\": 1}"},
+        }]}}]}),
+        "data: [DONE]",
+    ]
+    for line in lines:
+        events += parser.feed_line(line)
+    assert [event["delta"] for event in events if event["type"] == "text"] == ["Hi"]
+    reasoned = panel.OpenAIStream()
+    reason = reasoned.feed_line("data: " + json.dumps({
+        "choices": [{"index": 0, "delta": {"reasoning_content": "Checking the tab"}}],
+    }))
+    assert reason == [{"type": "thought", "delta": "Checking the tab"}]
+    calls = parser.tool_calls()
+    assert calls[0]["name"] == "list_tabs"
+    assert calls[0]["arguments"] == {"index": 1}
+    assert calls[0]["id"] == "c1"
+    text = panel.tool_result_text({"ok": True, "image_png_base64": "AAAA", "tabs": []})
+    assert "AAAA" not in text and "screenshot" in text
+
+
+class LocalHandler(BaseHTTPRequestHandler):
+    mode = "tools"
+    seen = None
+
+    def do_GET(self):
+        if self.path != "/v1/models":
+            self.send_error(404)
+            return
+        self._json({"data": [{"id": "qwen"}]})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length) or b"{}")
+        self.seen["auth"] = self.headers.get("Authorization")
+        self.seen["bodies"].append(body)
+        if self.mode == "reject-tools" and body.get("tools"):
+            self._json({"error": {"message": "tools are not supported"}}, status=400)
+            return
+        has_tool = any(isinstance(item, dict) and item.get("role") == "tool" for item in body.get("messages") or [])
+        if self.mode == "tools" and not has_tool:
+            stream = self._sse([
+                {"choices": [{"index": 0, "delta": {"content": "Hi"}}]},
+                {"choices": [{"index": 0, "delta": {"tool_calls": [{
+                    "index": 0, "id": "c1", "function": {"name": "list_tabs", "arguments": "{}"},
+                }]}}]},
+            ])
+        else:
+            stream = self._sse([
+                {"choices": [{"index": 0, "delta": {"content": "Done"}}]},
+            ])
+        data = stream.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _sse(self, events):
+        lines = ["data: " + json.dumps(event) + "\n\n" for event in events]
+        lines.append("data: [DONE]\n\n")
+        return "".join(lines)
+
+    def log_message(self, fmt, *args):
+        return
+
+
+def start_panel(private):
+    (private / "agent.json").write_text(json.dumps({"port": 1, "token": "test-token"}))
+    env = os.environ.copy()
+    env["PARALLAX_PANEL_DIR"] = str(private)
+    proc = subprocess.Popen(
+        [sys.executable, str(PANEL)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    deadline = time.time() + 5
+    status = None
+    while time.time() < deadline:
+        path = private / "panel.json"
+        if path.exists():
+            status = json.loads(path.read_text())
+            if status.get("port"):
+                break
+        time.sleep(0.05)
+    assert status and status["token"] == "test-token"
+    return proc, status
+
+
+def stop_proc(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def exchange(port, messages, reply_tool):
+    app = socket.create_connection(("127.0.0.1", port), timeout=5)
+    events = []
+    finished = threading.Event()
+
+    def read_app():
+        buf = b""
+        app.settimeout(8)
+        while not finished.is_set():
+            try:
+                chunk = app.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                return
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                msg = json.loads(raw)
+                if msg.get("type") == "tool_call" and reply_tool:
+                    app.sendall((json.dumps({
+                        "type": "tool_result", "token": "test-token", "id": msg["id"],
+                        "result": {"ok": True, "tabs": []},
+                    }) + "\n").encode())
+                    continue
+                events.append(msg)
+                if msg.get("type") in ("done", "error") and msg.get("id") == "t1":
+                    finished.set()
+
+    threading.Thread(target=read_app, daemon=True).start()
+    for message in messages:
+        app.sendall((json.dumps(message) + "\n").encode())
+        if message.get("type") == "probe":
+            deadline = time.time() + 5
+            while time.time() < deadline and not any(event.get("type") == "probe" for event in events):
+                time.sleep(0.02)
+    assert finished.wait(8), events
+    app.close()
+    finished.set()
+    return events
+
+
+def test_local_turn_runs_one_tool_round():
+    private = Path(os.environ["TMPDIR"]) / f"px-panel-local-{os.getpid()}"
+    private.mkdir(parents=True)
+    seen = {"auth": None, "bodies": []}
+    LocalHandler.mode = "tools"
+    LocalHandler.seen = seen
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LocalHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proc = None
+    try:
+        proc, status = start_panel(private)
+        endpoint = f"http://127.0.0.1:{port}/v1"
+        events = exchange(status["port"], [
+            {
+                "type": "probe", "id": "p1", "token": "test-token",
+                "endpoint": endpoint, "key": "secret-key",
+            },
+            {
+                "type": "turn", "id": "t1", "backend": "local", "session": "",
+                "text": "hello", "token": "test-token",
+                "endpoint": endpoint, "model": "qwen", "key": "secret-key",
+            },
+        ], reply_tool=True)
+        probe = next(event for event in events if event.get("type") == "probe")
+        assert probe["ok"] is True and probe["models"] == ["qwen"]
+        assert probe["endpoint"] == endpoint
+        assert {"type": "text", "id": "t1", "delta": "Hi"} in events
+        assert any(event.get("type") == "tool" and event.get("name") == "List tabs" for event in events)
+        assert {"type": "text", "id": "t1", "delta": "Done"} in events
+        done = next(event for event in events if event.get("type") == "done")
+        assert done["session"]
+        assert seen["auth"] == "Bearer secret-key"
+        assert "secret-key" not in (private / "panel.json").read_text()
+        assert seen["bodies"][0]["tools"]
+        assert seen["bodies"][0]["model"] == "qwen"
+        assert any(item.get("role") == "tool" for item in seen["bodies"][1]["messages"])
+        assert seen["bodies"][1]["messages"][0]["content"] == "hello"
+    finally:
+        server.shutdown()
+        if proc:
+            stop_proc(proc)
+        subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
+
+
+def test_local_retries_when_tools_are_rejected():
+    private = Path(os.environ["TMPDIR"]) / f"px-panel-local-retry-{os.getpid()}"
+    private.mkdir(parents=True)
+    seen = {"auth": None, "bodies": []}
+    LocalHandler.mode = "reject-tools"
+    LocalHandler.seen = seen
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LocalHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proc = None
+    try:
+        proc, status = start_panel(private)
+        endpoint = f"http://127.0.0.1:{port}/v1"
+        events = exchange(status["port"], [{
+            "type": "turn", "id": "t1", "backend": "local", "session": "",
+            "text": "hello", "token": "test-token",
+            "endpoint": endpoint, "model": "qwen", "key": "",
+        }], reply_tool=False)
+        assert {"type": "text", "id": "t1", "delta": "Page actions are off for this model.\n"} in events
+        assert {"type": "text", "id": "t1", "delta": "Done"} in events
+        assert seen["bodies"][0].get("tools")
+        assert "tools" not in seen["bodies"][1]
+        assert any(event.get("type") == "done" for event in events)
+    finally:
+        server.shutdown()
+        if proc:
+            stop_proc(proc)
+        subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
+
+
 def main():
     test_argv_and_home_leave_the_user_server_alone()
     test_parser_appends_deltas_and_updates_a_tool()
     test_ndjson_turn_delta_and_done()
     test_panel_mcp_asks_the_bridge_to_run_the_tool()
+    test_local_endpoint_stays_on_this_mac()
+    test_openai_stream_assembles_text_and_a_tool()
+    test_local_turn_runs_one_tool_round()
+    test_local_retries_when_tools_are_rejected()
     print("ok")
 
 

@@ -78,8 +78,6 @@ final class PrimeVideoAdBlockTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockPrimeVideoAds = blockAds
         settings.blockYouTubeAds = false
-        settings.offerToSavePasswords = false
-        settings.suggestSavedLogins = false
-        return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings, passwords: .inMemory())
+        return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
     }
 }

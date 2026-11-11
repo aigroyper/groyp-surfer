@@ -84,7 +84,6 @@ Parallax/
     GrokLink.swift          percent-encoding for a grok.com prompt (the app does not load ?q=)
     NavigationPolicy.swift  page-initiated URL → allow / ask-to-open-externally / block
     SessionStore.swift      what survives relaunch (http(s) tab URLs + selection only)
-    SavedLogins.swift       password manager rules: site keys, save/update decisions, CSV import
     PasswordAssist.swift    Passwords helper rules: search term, which pages may be filled,
                             clipboard validation
   Tabs/      Tab state
@@ -100,10 +99,8 @@ Parallax/
     PasswordHelper.swift    login-field detection + fill-from-clipboard (isolated world),
                             opening the Passwords app
     UserPrompter.swift      NSAlert sheets behind a protocol (scripted double for tests)
-  Passwords/ Built-in password manager
-    PasswordVault.swift     AES-GCM vault codec, keychain key + sandboxed file backend
-    PasswordStore.swift     saved logins (lazy unlock, never overwrites an unreadable vault), Touch ID gate
-    PasswordBridge.swift    isolated-world page script: capture submits, report login-field focus, fill
+  Passwords/ Shared page-script controller. No saved logins.
+    PasswordBridge.swift    content controller for viewport, link, paint, and ad-block scripts
   UI/        SwiftUI views (tab bar, toolbar/address bar, start page, error page, find bar,
              downloads popover, notices, theme)
   App/       App entry, menu commands, DEBUG-only automation hook
@@ -153,7 +150,7 @@ While Parallax is running it listens on `127.0.0.1` and writes the port plus a b
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first, unless that host is on the always-allow list. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-The assistant column uses a local CLI (Grok Build or Claude Code). `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and only runs the page tools the app itself performs. Pause assistant refuses every tool.
+The assistant column uses a local CLI (Grok Build or Claude Code). `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and only runs the page tools the app itself performs.
 
 ## Grok integration
 
@@ -176,40 +173,8 @@ Limitations:
 
 ## Passwords
 
-### Built-in password manager
-
-Parallax has its own password manager that works like Chrome's.
-
-- **Save.** After you sign in, a *Save password?* card appears at the top right. You can edit the username, show the
-  password, or pick **Never** for that site. If the username is already saved with a different password, the card offers
-  *Update password?* instead. It works for classic form posts, for in-page (React/SPA) logins once the
-  form goes away, and for two-step logins where the username and password are on separate pages.
-- **Fill.** Click a username or password field on a site with saved logins, and a native dropdown lists the accounts
-  (usernames only). Click one to fill both fields. The key button's menu lists them too.
-  A green dot on the key means there are saved logins for this site.
-- **Manage.** *Parallax ▸ Settings… (⌘,) ▸ Passwords* lets you search, show, copy, edit, delete or add logins.
-  Import a CSV exported from Apple Passwords (*File ▸ Export*), Chrome, Firefox, Edge or Bitwarden. Showing, copying or
-  editing a password asks for Touch ID or your Mac password, valid for 5 minutes. Copied passwords are cleared from the
-  clipboard after 15 s. The *Never Saved* sites list is here too.
-- **Settings:** offer to save · suggest saved logins · require Touch ID/password before filling.
-  *General* has "Reopen tabs from last time on launch."
-
-**How it's stored.** Logins are kept in one AES-256-GCM-encrypted file in the app's sandbox container
-(`~/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/passwords.vault`).
-The 256-bit key is a *Parallax Password Vault* item in your login keychain. Nothing is synced or sent anywhere.
-If the key can't be read, Parallax shows an error and **never** overwrites the vault or creates a new key over it.
-The vault is first unlocked when a page shows a login form or you open the Passwords settings, not at launch.
-
-**How it touches pages.** A single user script runs in WebKit's isolated `.defaultClient` world, in the main frame only.
-Page JavaScript can't see it or post to its message handler (a test checks this). The site is taken from WebKit's
-`frameInfo.securityOrigin`, not from anything the page reports. Saved usernames appear only in Parallax's native UI. A
-login is filled only when you click it, and only if the tab is still on that login's site. Logins are matched by exact host
-(`www.` ignored), so `gist.github.com` and `github.com` are separate sites. Nothing is saved or filled on plain-HTTP
-pages except localhost. Turning off both *offer to save* and *suggest* removes the script entirely.
-
-**Limits.** Logins inside iframes (some embedded sign-in widgets) aren't captured or filled. There's no
-password generator, no sync, and no CSV export. Because the app is ad-hoc signed, macOS may ask once after each rebuild
-whether Parallax may use its keychain item. Choose *Always Allow*.
+Parallax does not save passwords. Logins stay in the Passwords app and iCloud Keychain. On launch, a leftover
+`passwords.vault` file and its login-keychain key are deleted.
 
 ### Apple Passwords helpers
 
@@ -238,8 +203,8 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
   (the token Safari sends; YouTube live chat refuses the request without it) and `Parallax/0.1`.
   The fraud warning stays on. No injected user scripts, no content-rule
   changes, no telemetry. Everything Parallax runs in pages is in WebKit's isolated `.defaultClient` world,
-  where the page's scripts can't see it: the favicon lookup, the password-field check, the clipboard fill (⌥⌘P), and
-  the password manager's script (see [Passwords](#passwords)). Values to fill are passed as script arguments and never
+  where the page's scripts can't see it: the favicon lookup, the password-field check, and the clipboard fill (⌥⌘P).
+  Values to fill are passed as script arguments and never
   spliced into source text.
 - **App Sandbox + Hardened Runtime** on. Entitlements: outgoing network, user-selected files
   (downloads/uploads), camera, microphone. There's no location entitlement, so web geolocation is
@@ -267,10 +232,6 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
 ## What was verified
 
 Unit tests (`xcodebuild test`, 64 tests, all passing):
-- Password manager: site keys (HTTPS/localhost only, subdomains distinct), save/update/never decisions, CSV
-  parsing and Apple/Chrome import. The vault is encrypted (no plaintext site or password in the bytes) and round-trips.
-  A wrong or missing key fails without overwriting the vault or minting a new key. The page script exists only when
-  enabled, all tabs share one controller, and page JavaScript can't see the fill function or message handler.
 - Passwords helper rules: search-term derivation, HTTPS/localhost-only filling, clipboard validation.
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.
@@ -300,11 +261,6 @@ End-to-end in the running app (DEBUG automation driving the real UI code paths, 
   the password fill in component state. GitHub's real login page fills its username and password fields. The clipboard
   is empty 15 s after a password fill. HTTP pages and multi-line clipboard text are refused with a
   notice. The key button glows on both pages. ⌥⇧⌘P copies `github.com` and launches Passwords.app.
-- Password manager: a React SPA login gets *Save password?* (username and password captured). After saving, a reload
-  plus a click in the username field shows the native dropdown under the field, and filling it updates React state.
-  Re-submitting the same login shows no prompt. A classic form post with a new password gets *Update password?*, and a
-  different username gets *Save*. The real keychain + file vault round-trips inside the sandbox
-  (DEBUG `vaultselftest`, cleaned up afterwards).
 - The menu bar has exactly one ⌘W item (Close Tab), and no duplicate shortcuts.
 - The Release build contains no automation code, and its entitlements exclude `get-task-allow`.
 
@@ -332,8 +288,8 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 - **No history UI, bookmarks, address-bar suggestions or autocomplete.**
 - Reopening a closed tab restores its URL only, not its back/forward history. Restored session tabs
   also start with empty history.
-- Passwords stay on this Mac (AES-256-GCM, login-keychain key, this device only). There is no account sync. Parallax does not use Safari passwords or iCloud Keychain autofill.
-- Private windows do not write history, the saved session, or the password vault. Settings can clear site data for one host or for the current profile. That does not delete saved passwords. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
+- Passwords stay in iCloud Passwords. Parallax does not autofill them and does not keep a copy.
+- Private windows do not write history or the saved session. Settings can clear site data for one host or for the current profile. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
 - **Geolocation, web notifications/push, WebAuthn passkey UI, Web Bluetooth and similar** aren't
   supported. HTTP Basic/Digest auth challenges aren't prompted for (WebKit's default handling fails them).
 - Find in page reports found / not found but not a match count (WebKit's public `find` API doesn't expose one).

@@ -1,14 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Owns every browser window. Personal and Work share nothing but the password vault
-/// and the assistant settings. Private windows are left out of the saved session.
+/// Owns every browser window. Personal and Work share the assistant settings and nothing else.
+/// Private windows are left out of the saved session.
 @MainActor
 final class AppModel: ObservableObject {
     static weak var current: AppModel?
 
     let settings: BrowserSettings
-    let passwords: PasswordStore
     private let personalHistory: HistoryStore
     private let workHistory: HistoryStore
     private let personalSites: SiteSettingsStore
@@ -31,12 +30,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var revision = 0
     weak var keyStore: TabStore?
 
-    init(settings: BrowserSettings, passwords: PasswordStore,
+    init(settings: BrowserSettings,
          personalHistory: HistoryStore, workHistory: HistoryStore,
          personalSites: SiteSettingsStore, workSites: SiteSettingsStore,
          document: SessionDocument?, restore: Bool, persistsWindows: Bool) {
         self.settings = settings
-        self.passwords = passwords
         self.personalHistory = personalHistory
         self.workHistory = workHistory
         self.personalSites = personalSites
@@ -53,7 +51,7 @@ final class AppModel: ObservableObject {
             || ProcessInfo.processInfo.arguments.contains("-NGAutomation")
         if testing {
             let defaults = UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!
-            let model = AppModel(settings: BrowserSettings(defaults: defaults), passwords: .inMemory(),
+            let model = AppModel(settings: BrowserSettings(defaults: defaults),
                                   personalHistory: HistoryStore(), workHistory: HistoryStore(),
                                   personalSites: SiteSettingsStore(), workSites: SiteSettingsStore(),
                                   document: nil, restore: false, persistsWindows: false)
@@ -64,7 +62,8 @@ final class AppModel: ObservableObject {
         let document = Self.loadDocument() ?? SessionStore.standard.load().map {
             SessionDocument(windows: [.init(profile: BrowserProfile.personal.rawValue, tabs: $0.tabs, selectedIndex: $0.selectedIndex)])
         }
-        let model = AppModel(settings: settings, passwords: .live(),
+        VaultRemoval.removeLeftovers()
+        let model = AppModel(settings: settings,
                               personalHistory: HistoryStore(fileURL: AppSupport.file("history-personal.json")),
                               workHistory: HistoryStore(fileURL: AppSupport.file("history-work.json")),
                               personalSites: SiteSettingsStore(fileURL: AppSupport.file("sites-personal.json")),
@@ -113,6 +112,11 @@ final class AppModel: ObservableObject {
     func windowDidBecomeKey(_ store: TabStore) {
         keyStore = store
         revision += 1
+    }
+
+    /// Ends the assistant chat in every window. The next message starts a new conversation.
+    func endAssistantConversations() {
+        for store in stores { store.grokPanel.newChat() }
     }
 
     func windowWillClose(_ store: TabStore) {
@@ -203,7 +207,7 @@ final class AppModel: ObservableObject {
         let history = profile == .work ? workHistory : personalHistory
         let sites = profile == .work ? workSites : (profile == .private ? SiteSettingsStore() : personalSites)
         return TabStore(session: nil, prompter: AlertPrompter(), restore: false,
-                        settings: settings, passwords: passwords, profile: profile,
+                        settings: settings, profile: profile,
                         history: history, siteSettings: sites, restored: snapshot)
     }
 

@@ -53,6 +53,10 @@ final class TabStore: ObservableObject, TabHost {
     @Published var isTabSearchVisible = false
     @Published var tabSearchQuery = ""
     @Published var isHistoryVisible = false
+    /// White edge glow on the page while an agent is reading or driving it.
+    @Published private(set) var agentAttention = false
+    private var agentAttentionDepth = 0
+    private var agentAttentionGeneration = 0
 
     let downloads: DownloadManager
     let prompter: UserPrompting
@@ -60,7 +64,6 @@ final class TabStore: ObservableObject, TabHost {
     let profile: BrowserProfile
     let dataStore: WKWebsiteDataStore
     let grokPanel: GrokPanelSession
-    let passwords: PasswordStore
     let passwordBridge: PasswordBridge
     let history: HistoryStore?
     let siteSettings: SiteSettingsStore
@@ -85,7 +88,7 @@ final class TabStore: ObservableObject, TabHost {
     static let maxClosedTabs = 25
 
     init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool,
-         settings: BrowserSettings? = nil, passwords: PasswordStore? = nil,
+         settings: BrowserSettings? = nil,
          profile: BrowserProfile = .personal, history: HistoryStore? = nil,
          siteSettings: SiteSettingsStore? = nil, passwordBridge: PasswordBridge? = nil,
          restored: SessionSnapshot? = nil) {
@@ -93,15 +96,13 @@ final class TabStore: ObservableObject, TabHost {
         self.prompter = prompter
         self.downloads = downloads ?? DownloadManager()
         let settings = settings ?? BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!)
-        let passwords = passwords ?? .inMemory()
         self.settings = settings
         self.profile = profile
         self.dataStore = profile.makeDataStore()
         self.history = profile.recordsHistory ? history : nil
         self.siteSettings = siteSettings ?? SiteSettingsStore()
         self.grokPanel = GrokPanelSession(settings: settings)
-        self.passwords = passwords
-        self.passwordBridge = passwordBridge ?? PasswordBridge(store: passwords, settings: settings)
+        self.passwordBridge = passwordBridge ?? PasswordBridge(settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
         self.passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
         self.passwordBridge.post = { [weak self] in self?.post($0) }
@@ -121,7 +122,6 @@ final class TabStore: ObservableObject, TabHost {
                 guard let self else { return }
                 self.objectWillChange.send()
                 self.passwordBridge.applySettings()
-                if !settings.suggestSavedLogins { self.tabs.forEach { $0.autofill = nil } }
             }
         // The content script only runs on the next document, so reload YouTube tabs when the
         // setting flips. dropFirst ignores the value published on subscribe.
@@ -212,7 +212,6 @@ final class TabStore: ObservableObject, TabHost {
         isSettingsVisible = false
         if selectedID != tab.id {
             let previous = selectedTab
-            previous?.autofill = nil
             selectedID = tab.id
             scheduleSave()
             if let previous { park(previous) }
@@ -508,7 +507,6 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     private func append(_ tab: BrowserTab, at index: Int) {
-        tab.acceptsPasswordSave = profile.offersPasswordSave
         tab.onSessionRelevantChange = { [weak self] in self?.scheduleSave() }
         tab.onZoomChanged = { [weak self, weak tab] zoom in
             guard let self, let tab, let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
@@ -552,9 +550,9 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     /// Puts the question in the assistant column and does not send it.
-    /// The page text and control ids are included unless this is a bare `ask_grok`
-    /// tool call, which already has its own prompt. No screenshot is attached.
-    /// A start page sends the question alone.
+    /// The page text, selection, and control ids are included unless this is a bare `ask_grok`
+    /// tool call, which already has its own prompt. A start page sends the question alone.
+    /// The first Send of a chat also attaches a screenshot.
     @discardableResult
     func askInPanel(_ question: String, includePage: Bool = true) async -> [String: Any] {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -572,6 +570,24 @@ final class TabStore: ObservableObject, TabHost {
         guard !grokPanel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let taken = grokPanel.takeDraft()
         guard !taken.text.isEmpty else { return }
+        sendToPanel(question: taken.text, verbatim: taken.verbatim)
+    }
+
+    /// Asks the same question again. A different Grok model drops the CLI session and keeps the transcript.
+    func rerunPanel(_ turnID: String, model: String, effort: String) {
+        guard let prepared = grokPanel.prepareRerun(turnID: turnID, model: model, effort: effort) else { return }
+        sendToPanel(question: prepared.text, verbatim: prepared.verbatim)
+    }
+
+    /// Highlighted text on the selected tab, including a highlight kept after the page loses focus.
+    func pageSelection() async -> String {
+        guard let tab = selectedTab, !tab.isStartPage else { return "" }
+        let live = await AgentActions.selectedText(tab)
+        if !live.isEmpty { tab.noteQuote(live) }
+        return tab.quotedSelection
+    }
+
+    private func sendToPanel(question: String, verbatim: Bool) {
         let first = settings.assistantSessionID.isEmpty
         let template = settings.assistantPreamble
         let context = AssistantPreamble.Context(
@@ -580,9 +596,16 @@ final class TabStore: ObservableObject, TabHost {
             startPage: selectedTab?.isStartPage ?? true
         )
         Task {
-            let body = taken.verbatim ? taken.text : await composedPrompt(taken.text, includePage: true)
-            let outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
-            grokPanel.beginTurn(display: taken.text, outbound: outbound)
+            let body = verbatim ? question : await composedPrompt(question, includePage: true)
+            var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
+            var image = ""
+            if first, let tab = selectedTab, !tab.isStartPage {
+                image = await AgentActions.pageJPEG(tab) ?? ""
+            }
+            if !image.isEmpty {
+                outbound += "\n\nA screenshot of this tab is attached."
+            }
+            grokPanel.beginTurn(display: question, outbound: outbound, verbatim: verbatim, image: image)
         }
     }
 
@@ -590,6 +613,7 @@ final class TabStore: ObservableObject, TabHost {
         var title: String?
         var pageURL: String?
         var pageText = ""
+        var selection = ""
         var controls: [GrokPrompt.Control] = []
         if includePage, let tab = selectedTab, !tab.isStartPage {
             let brief = await AgentActions.brief(tab)
@@ -597,8 +621,32 @@ final class TabStore: ObservableObject, TabHost {
             pageURL = brief.url
             pageText = brief.pageText
             controls = brief.controls
+            let live = await AgentActions.selectedText(tab)
+            if !live.isEmpty { tab.noteQuote(live) }
+            selection = tab.quotedSelection
         }
-        return GrokPrompt.message(question: question, title: title, pageURL: pageURL, pageText: pageText, controls: controls)
+        return GrokPrompt.message(
+            question: question, title: title, pageURL: pageURL, pageText: pageText,
+            selection: selection, controls: controls
+        )
+    }
+
+    /// Lights the page edge. Nested tools share one glow, and it stays up briefly after the last one.
+    func beginAgentAttention() {
+        agentAttentionDepth += 1
+        agentAttentionGeneration += 1
+        agentAttention = true
+    }
+
+    func endAgentAttention() {
+        agentAttentionDepth = max(0, agentAttentionDepth - 1)
+        guard agentAttentionDepth == 0 else { return }
+        let generation = agentAttentionGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard generation == self.agentAttentionGeneration, self.agentAttentionDepth == 0 else { return }
+            self.agentAttention = false
+        }
     }
 
     /// Asks before a connector action changes a page. Deny is the default if nobody answers.
@@ -634,6 +682,8 @@ final class TabStore: ObservableObject, TabHost {
         case "click": "click"
         case "type_text": "type"
         case "press_key": "press a key"
+        case "scroll": "scroll a page"
+        case "wait": "wait on a page"
         case "eval": "run a script"
         case "navigate", "new_tab": "open a page"
         case "close_tab": "close a tab"
@@ -659,7 +709,6 @@ final class TabStore: ObservableObject, TabHost {
 
     func showSettings(_ tab: SettingsTab? = nil) {
         if let tab { settingsTab = tab }
-        selectedTab?.autofill = nil
         isFindBarVisible = false
         isHistoryVisible = false
         isSettingsVisible = true
@@ -697,40 +746,6 @@ final class TabStore: ObservableObject, TabHost {
 
     func openPasswords() {
         PasswordHelper.openPasswordsApp(for: selectedTab?.displayURL) { [weak self] in self?.post($0) }
-    }
-
-    /// Saved logins for the selected tab's site (key-button menu).
-    var savedLoginsForSelectedSite: [SavedLogin] {
-        guard let site = LoginSite.key(for: selectedTab?.webView.url) else { return [] }
-        return passwords.logins(forSite: site, window: profile)
-    }
-
-    func fillSaved(_ login: SavedLogin) {
-        guard let tab = selectedTab else { return }
-        passwordBridge.fill(login, into: tab)
-    }
-
-    func acceptSavePrompt(on tab: BrowserTab, username: String) {
-        guard profile.offersPasswordSave, let p = tab.savePrompt else { return }
-        tab.savePrompt = nil
-        if let existing = p.updating {
-            passwords.update(existing, username: username, password: p.candidate.password)
-        } else {
-            passwords.save(site: p.candidate.site, username: username, password: p.candidate.password,
-                           profile: profile == .work ? profile.rawValue : nil)
-        }
-        if let err = passwords.loadError {
-            post(Notice(text: err, symbol: "exclamationmark.triangle.fill", kind: .error))
-        } else {
-            post(Notice(text: p.updating == nil ? "Password saved for \(p.candidate.site)." : "Password updated.",
-                        symbol: "key.fill", kind: .success))
-        }
-    }
-
-    func neverSavePrompt(on tab: BrowserTab) {
-        guard let p = tab.savePrompt else { return }
-        tab.savePrompt = nil
-        passwords.neverSave(site: p.candidate.site)
     }
 
     func fillFromClipboard() {
@@ -775,7 +790,6 @@ final class TabStore: ObservableObject, TabHost {
             tab.setMuted(policy.audioMuted)
             tab.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = policy.popups == .allow
         }
-        passwordBridge.presentPendingCandidate(for: tab)
     }
 
     func openInNewWindow(_ url: URL) {
@@ -788,8 +802,7 @@ final class TabStore: ObservableObject, TabHost {
 
     func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
 
-    /// Removes cookies and other website data. Does not touch the password vault.
-    /// `host == nil` clears the whole profile store.
+    /// Removes cookies and other website data. `host == nil` clears the whole profile store.
     func clearWebsiteData(matching host: String?) {
         if let host {
             SiteDataWiper.wipe(host: host, store: dataStore) { _ in }
@@ -861,10 +874,27 @@ final class TabStore: ObservableObject, TabHost {
 
     // MARK: Grok panel + local agent
 
-    func toggleGrokPanel() { settings.grokPanelOpen.toggle() }
+    func toggleGrokPanel() { setGrokPanelOpen(!settings.grokPanelOpen) }
 
     func openGrokPanel() {
-        settings.grokPanelOpen = true
+        setGrokPanelOpen(true)
+    }
+
+    /// Shows or hides the assistant column. Hiding it ends the chat, same as New chat.
+    func setGrokPanelOpen(_ open: Bool) {
+        guard settings.grokPanelOpen != open else { return }
+        settings.grokPanelOpen = open
+        if !open { endAssistantConversations() }
+    }
+
+    /// Stops the current turn and drops the transcript so the next send is a new conversation.
+    func endAssistantConversations() {
+        if let app {
+            app.endAssistantConversations()
+            if !app.stores.contains(where: { $0 === self }) { grokPanel.newChat() }
+        } else {
+            grokPanel.newChat()
+        }
     }
 
     /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.

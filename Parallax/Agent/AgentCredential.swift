@@ -101,7 +101,7 @@ enum AgentPermission {
     static let gated: Set<String> = [
         "read_page", "screenshot",
         "navigate", "back", "forward", "reload", "new_tab", "close_tab",
-        "click", "type_text", "press_key",
+        "click", "type_text", "press_key", "scroll", "wait",
     ]
 
     static func host(of url: URL?) -> String {
@@ -110,8 +110,7 @@ enum AgentPermission {
         return host
     }
 
-    static func decide(tool: String, host: String, allowedHosts: Set<String>, paused: Bool) -> AgentChoice {
-        if paused { return .deny }
+    static func decide(tool: String, host: String, allowedHosts: Set<String>) -> AgentChoice {
         if tool == "eval" { return .deny }
         guard gated.contains(tool) else { return .allow }
         let key = host.lowercased()
@@ -121,7 +120,7 @@ enum AgentPermission {
 }
 
 /// The text placed in the signed-in Grok composer. The page rides along with the question.
-/// Text and control ids only. A screenshot is not attached.
+/// Text, the selection, and control ids. A screenshot is attached separately on the first send.
 enum GrokPrompt {
     struct Control: Equatable {
         var id: String
@@ -131,13 +130,29 @@ enum GrokPrompt {
 
     /// How much of the page text is pasted into the draft. The rest stays on the tab.
     static let pageTextLimit = 4_000
+    /// How much of the highlighted text is pasted into the draft.
+    static let selectionLimit = 2_000
 
-    static func message(question: String, title: String?, pageURL: String?, pageText: String = "", controls: [Control]) -> String {
+    static func message(
+        question: String,
+        title: String?,
+        pageURL: String?,
+        pageText: String = "",
+        selection: String = "",
+        controls: [Control]
+    ) -> String {
         let asked = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let pageURL, !pageURL.isEmpty else { return asked }
         var lines = [asked, "", "The user is in Parallax, looking at this tab:"]
         if let title, !title.isEmpty { lines.append("Title: \(title)") }
         lines.append("URL: \(pageURL)")
+        let selected = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !selected.isEmpty {
+            let slice = selected.count > selectionLimit ? String(selected.prefix(selectionLimit)) + "…" : selected
+            lines.append("Selected text:")
+            lines.append(slice)
+            lines.append("The question is about that selection.")
+        }
         let body = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !body.isEmpty {
             let slice = body.count > pageTextLimit ? String(body.prefix(pageTextLimit)) + "…" : body

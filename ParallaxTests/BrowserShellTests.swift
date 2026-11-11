@@ -196,7 +196,6 @@ final class WindowModelTests: XCTestCase {
             .init(profile: "work", tabs: [.init(url: b, title: "B")], selectedIndex: 0),
         ])
         let app = AppModel(settings: BrowserSettings(defaults: UserDefaults(suiteName: "parallax.tests.app.\(UUID().uuidString)")!),
-                            passwords: .inMemory(),
                             personalHistory: HistoryStore(), workHistory: HistoryStore(),
                             personalSites: SiteSettingsStore(), workSites: SiteSettingsStore(),
                             document: document, restore: true, persistsWindows: false)

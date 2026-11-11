@@ -1,36 +1,29 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, newTab, passwords
+    case general, newTab
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: "General"
         case .newTab: "New Tab"
-        case .passwords: "Passwords"
         }
     }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .newTab: "square.grid.2x2"
-        case .passwords: "key"
         }
     }
 }
 
 /// Dialogs shown over the settings page (styled, in-window — no system sheets or alerts).
 enum SettingsModal: Identifiable {
-    case editLogin(LoginEditor.Mode)
-    case confirmDelete(SavedLogin)
     case message(title: String, text: String)
     case confirm(id: String, title: String, text: String, confirm: String, perform: () -> Void)
 
     var id: String {
         switch self {
-        case .editLogin(let m): "edit-\(m.id)"
-        case .confirmDelete(let l): "delete-\(l.id)"
         case .message(let t, _): "message-\(t)"
         case .confirm(let id, _, _, _, _): "confirm-\(id)"
         }
@@ -68,7 +61,6 @@ struct SettingsPage: View {
                         switch store.settingsTab {
                         case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
-                        case .passwords: PasswordSettings(profile: store.profile, settings: store.settings, passwords: store.passwords, modal: $modal)
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
@@ -135,20 +127,6 @@ struct SettingsPage: View {
                     .onTapGesture { self.modal = nil }
                 Group {
                     switch modal {
-                    case .editLogin(let mode):
-                        LoginEditor(mode: mode, passwords: store.passwords, windowProfile: store.profile) { self.modal = nil }
-                    case .confirmDelete(let login):
-                        ModalCard(title: "Delete this password?") {
-                            Text("\(login.username.isEmpty ? "(no username)" : login.username) on \(login.site)")
-                                .font(.ui(13)).foregroundStyle(Theme.textSecondary)
-                            HStack(spacing: 8) {
-                                Spacer()
-                                Button("Cancel") { self.modal = nil }.buttonStyle(SettingsButtonStyle())
-                                Button("Delete") { store.passwords.delete([login.id]); self.modal = nil }
-                                    .buttonStyle(SettingsButtonStyle(kind: .danger))
-                                    .keyboardShortcut(.defaultAction)
-                            }
-                        }
                     case .message(let title, let text):
                         ModalCard(title: title) {
                             Text(text).font(.ui(13)).foregroundStyle(Theme.textSecondary)
@@ -280,7 +258,7 @@ private struct SitesSettings: View {
         let hosts = sites.customizedHosts
         let current = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL)
         SettingsCard(title: "Sites",
-                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. It does not delete saved passwords. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
+                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
             if let host = current {
                 let popups = sites.policy(for: host).popups
                 SettingsRow(title: host, detail: "Popups on this site") {
@@ -385,10 +363,12 @@ private struct AssistantSettings: View {
 
     var body: some View {
         SettingsCard(title: "Assistant",
-                     footer: "The column chats with Grok Build or Claude Code on this Mac. Connect is available when that program is installed. Run scripts/install.sh once if the column asks for it.") {
+                     footer: "The column chats with Grok Build, Claude Code, or an OpenAI-compatible model on this Mac. Connect is available when that program is installed, or after Check reaches the local server. Run scripts/install.sh once if the column asks for it.") {
             backendRow(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
             RowDivider()
             backendRow(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
+            RowDivider()
+            localBackend
             if panel.status.hookMissing {
                 Text(panel.status.detail)
                     .font(.ui(12.5))
@@ -398,13 +378,8 @@ private struct AssistantSettings: View {
             }
         }
         SettingsCard(title: "Assistant access",
-                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Pause stops every tool until you resume. Scripts in the page stay off.") {
-            ToggleRow(title: "Pause assistant", isOn: Binding(
-                get: { store.settings.assistantPaused },
-                set: { store.settings.assistantPaused = $0 }
-            ))
+                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Scripts in the page stay off.") {
             if !store.settings.agentAllowedHosts.isEmpty {
-                RowDivider()
                 ForEach(store.settings.agentAllowedHosts, id: \.self) { host in
                     HStack {
                         Text(host).font(.ui(12.5)).foregroundStyle(Theme.textSecondary)
@@ -415,8 +390,8 @@ private struct AssistantSettings: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
+                RowDivider()
             }
-            RowDivider()
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(audit.suffix(8)) { entry in
                     Text("\(entry.decision) \(entry.tool) \(entry.host)")
@@ -465,6 +440,58 @@ private struct AssistantSettings: View {
             guard store.settings.assistantPreamble != newValue else { return }
             store.settings.assistantPreamble = newValue
         }
+    }
+
+    private var localBackend: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: "Local model", detail: panel.localStatusText) {
+                HStack(spacing: 8) {
+                    Text(panel.localBadge)
+                        .font(.display(11))
+                        .textCase(.uppercase)
+                        .tracking(0.6)
+                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                    Button("Check") { panel.checkLocal() }
+                        .buttonStyle(SettingsButtonStyle())
+                    Button(store.settings.assistantBackend == "local" ? "Connected" : "Connect") {
+                        panel.connect("local")
+                    }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .disabled(!panel.localReady || store.settings.assistantBackend == "local")
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsField(placeholder: "http://127.0.0.1:11434/v1", text: localURL, mono: true)
+                SettingsField(placeholder: "Model name", text: localModel, mono: true)
+                SettingsField(placeholder: "API key, if the server asks", text: localKey, secure: true)
+                if panel.localFound && !panel.status.localModels.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(panel.status.localModels, id: \.self) { name in
+                                Button(name) { store.settings.assistantLocalModel = name }
+                                    .buttonStyle(.plain)
+                                    .font(.dataMono(11.5))
+                                    .foregroundStyle(store.settings.assistantLocalModel == name ? Theme.text : Theme.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private var localURL: Binding<String> {
+        Binding(get: { store.settings.assistantLocalURL }, set: { store.settings.assistantLocalURL = $0 })
+    }
+
+    private var localModel: Binding<String> {
+        Binding(get: { store.settings.assistantLocalModel }, set: { store.settings.assistantLocalModel = $0 })
+    }
+
+    private var localKey: Binding<String> {
+        Binding(get: { store.settings.assistantLocalKey }, set: { store.settings.assistantLocalKey = $0 })
     }
 
     private func backendRow(name: String, backend: String, path: String) -> some View {
@@ -569,234 +596,6 @@ private struct NewTabSettings: View {
         } else {
             addFailed = true
         }
-    }
-}
-
-// MARK: - Passwords
-
-private struct PasswordSettings: View {
-    let profile: BrowserProfile
-    @ObservedObject var settings: BrowserSettings
-    @ObservedObject var passwords: PasswordStore
-    @Binding var modal: SettingsModal?
-
-    @State private var search = ""
-    @State private var revealed: Set<UUID> = []
-    @State private var importing = false
-
-    private var windowLogins: [SavedLogin] {
-        passwords.allLogins.filter { $0.offered(in: profile) }
-    }
-
-    private var filtered: [SavedLogin] {
-        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return windowLogins }
-        return windowLogins.filter { $0.site.lowercased().contains(q) || $0.username.lowercased().contains(q) }
-    }
-
-    var body: some View {
-        if let err = passwords.loadError {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                Text(err).font(.ui(12.5)).foregroundStyle(Theme.text)
-                Spacer()
-                Button("Try Again") { passwords.retryLoad() }.buttonStyle(SettingsButtonStyle())
-            }
-            .padding(14)
-            .background(Rectangle().fill(Theme.surface))
-            .overlay(Rectangle().strokeBorder(Theme.warning.opacity(0.6)))
-        }
-
-        SettingsCard(title: "Saving & Filling",
-                     footer: "Passwords are encrypted (AES-256) on this Mac. The key stays in the login keychain on this Mac. Personal and Work do not fill each other’s logins. Private windows do not save or fill. Parallax only saves and fills on HTTPS pages (and localhost). Revealing or copying a password always asks for Touch ID or your password.") {
-            ToggleRow(title: "Offer to save passwords", isOn: $settings.offerToSavePasswords)
-            RowDivider()
-            ToggleRow(title: "Suggest saved logins when you click a login field", isOn: $settings.suggestSavedLogins)
-            RowDivider()
-            ToggleRow(title: "Require Touch ID or your Mac password to fill", isOn: $settings.requireAuthToFill)
-        }
-
-        SettingsCard(title: "Saved Passwords (\(windowLogins.count))") {
-            if profile.offersPasswordSave {
-            HStack(spacing: 8) {
-                SettingsField(placeholder: "Search sites and usernames", text: $search, icon: "magnifyingglass")
-                Button { modal = .editLogin(.add) } label: { Label("Add", systemImage: "plus") }
-                    .buttonStyle(SettingsButtonStyle(kind: .primary))
-                Button { importing = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
-                    .buttonStyle(SettingsButtonStyle())
-                    .help("Import a CSV exported from Apple Passwords, Chrome, Firefox, Edge or Bitwarden")
-            }
-            .padding(14)
-            RowDivider()
-            } else {
-                EmptyRow(text: "Private windows don’t save or fill passwords.")
-            }
-            if filtered.isEmpty && profile.offersPasswordSave {
-                EmptyRow(text: windowLogins.isEmpty
-                         ? "No saved passwords yet. Sign in to a site and choose Save, or import a CSV."
-                         : "No matches.")
-            } else {
-                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, login in
-                    if index > 0 { RowDivider() }
-                    row(login)
-                }
-            }
-        }
-
-        if !passwords.contents.neverSave.isEmpty {
-            SettingsCard(title: "Never Saved") {
-                ForEach(Array(passwords.contents.neverSave.enumerated()), id: \.element) { index, site in
-                    if index > 0 { RowDivider() }
-                    HStack {
-                        Text(site).font(.dataMono(12.5)).foregroundStyle(Theme.text)
-                        Spacer()
-                        Button("Remove") { passwords.removeNeverSave(site: site) }.buttonStyle(SettingsButtonStyle())
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                }
-            }
-        }
-
-        Color.clear.frame(height: 0)
-            .onAppear { passwords.ensureLoaded() }
-            .onDisappear { revealed.removeAll() }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
-                handleImport(result)
-            }
-    }
-
-    private func row(_ login: SavedLogin) -> some View {
-        let isRevealed = revealed.contains(login.id)
-        return HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(login.site).font(.dataMono(12.5)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(login.username.isEmpty ? "(no username)" : login.username)
-                    .font(.ui(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            }
-            .frame(minWidth: 180, alignment: .leading)
-            Spacer(minLength: 12)
-            Text(isRevealed ? login.password : "••••••••")
-                .font(.dataMono(12.5))
-                .foregroundStyle(Theme.textSecondary)
-                .textSelection(.enabled)
-                .lineLimit(1)
-                .frame(maxWidth: 180, alignment: .trailing)
-                .padding(.trailing, 6)
-            ChromeButton(symbol: isRevealed ? "eye.slash" : "eye", help: isRevealed ? "Hide" : "Show password", size: 26) {
-                if isRevealed { revealed.remove(login.id) }
-                else { OwnerAuth.authenticate(reason: "show the password for \(login.site)") { if $0 { revealed.insert(login.id) } } }
-            }
-            ChromeButton(symbol: "person", help: "Copy username", size: 26) {
-                SensitiveClipboard.copy(login.username, clearAfter: nil)
-            }
-            ChromeButton(symbol: "doc.on.doc", help: "Copy password", size: 26) {
-                OwnerAuth.authenticate(reason: "copy the password for \(login.site)") {
-                    if $0 { SensitiveClipboard.copy(login.password, clearAfter: PasswordAssist.clipboardClearDelay) }
-                }
-            }
-            ChromeButton(symbol: "pencil", help: "Edit", size: 26) {
-                OwnerAuth.authenticate(reason: "edit the password for \(login.site)") { if $0 { modal = .editLogin(.edit(login)) } }
-            }
-            ChromeButton(symbol: "trash", help: "Delete", size: 26) { modal = .confirmDelete(login) }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-    }
-
-    private func handleImport(_ result: Result<URL, Error>) {
-        switch result {
-        case .failure(let e):
-            modal = .message(title: "Import failed", text: e.localizedDescription)
-        case .success(let url):
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let text = try String(contentsOf: url, encoding: .utf8)
-                let tag = profile == .work ? profile.rawValue : nil
-                let r = try passwords.importCSV(text, profile: tag)
-                modal = .message(
-                    title: "Imported passwords",
-                    text: "\(r.added) added, \(r.updated) updated, \(r.unchanged) already saved, \(r.skipped) skipped (no password, or not an HTTPS site).\n\nThe CSV file isn’t encrypted. Delete it (and empty the Trash) now that it’s imported.")
-            } catch {
-                modal = .message(title: "Import failed", text: error.localizedDescription)
-            }
-        }
-    }
-}
-
-// MARK: - Add / edit dialog
-
-struct LoginEditor: View {
-    enum Mode: Identifiable {
-        case add, edit(SavedLogin)
-        var id: String { if case .edit(let l) = self { return l.id.uuidString } else { return "add" } }
-    }
-
-    let mode: Mode
-    @ObservedObject var passwords: PasswordStore
-    var windowProfile: BrowserProfile = .personal
-    let done: () -> Void
-
-    @State private var site = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var showPassword = false
-
-    private var existing: SavedLogin? { if case .edit(let l) = mode { return l } else { return nil } }
-    private var siteKey: String? {
-        if let existing { return existing.site }
-        let raw = site.trimmingCharacters(in: .whitespaces)
-        return LoginSite.key(for: URL(string: raw.contains("://") ? raw : "https://\(raw)"))
-    }
-    private var canSave: Bool { siteKey != nil && !password.isEmpty }
-
-    var body: some View {
-        ModalCard(title: existing == nil ? "Add Password" : "Edit Password") {
-            VStack(alignment: .leading, spacing: 12) {
-                FieldLabel("Website") {
-                    if let existing {
-                        Text(existing.site).font(.dataMono(12.5)).foregroundStyle(Theme.text)
-                            .frame(height: 32, alignment: .leading)
-                    } else {
-                        SettingsField(placeholder: "example.com", text: $site, mono: true, onSubmit: save)
-                        if !site.isEmpty && siteKey == nil {
-                            Text("Enter an HTTPS website (or localhost).").font(.ui(11.5)).foregroundStyle(Theme.danger)
-                        }
-                    }
-                }
-                FieldLabel("Username") {
-                    SettingsField(placeholder: "Username", text: $username, onSubmit: save)
-                }
-                FieldLabel("Password") {
-                    HStack(spacing: 6) {
-                        SettingsField(placeholder: "Password", text: $password, secure: !showPassword, mono: true, onSubmit: save)
-                        ChromeButton(symbol: showPassword ? "eye.slash" : "eye",
-                                     help: showPassword ? "Hide" : "Show", size: 32) { showPassword.toggle() }
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                Spacer()
-                Button("Cancel", action: done).buttonStyle(SettingsButtonStyle())
-                Button("Save", action: save)
-                    .buttonStyle(SettingsButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
-            }
-            .padding(.top, 4)
-        }
-        .onAppear {
-            if let existing { username = existing.username; password = existing.password }
-        }
-    }
-
-    private func save() {
-        guard canSave else { return }
-        if let existing { passwords.update(existing, username: username, password: password) }
-        else if let key = siteKey, windowProfile.offersPasswordSave {
-            let tag = windowProfile == .work ? windowProfile.rawValue : nil
-            passwords.save(site: key, username: username, password: password, profile: tag)
-        }
-        done()
     }
 }
 

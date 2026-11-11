@@ -21,6 +21,10 @@ struct GrokPanel: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject private var panel: GrokPanelSession
+    /// Explicit open or closed choice for a turn's action list. Absent follows whether that turn is still running.
+    @State private var actionsOpen: [String: Bool] = [:]
+    @State private var copiedTurnID: String?
+    @State private var copyGeneration = 0
 
     init(store: TabStore, tab: BrowserTab) {
         self.store = store
@@ -74,22 +78,27 @@ struct GrokPanel: View {
             Text(panel.connectedName.isEmpty ? "Assistant" : panel.connectedName)
                 .font(.ui(13, .medium))
                 .foregroundStyle(Theme.textSecondary)
-            if store.settings.assistantPaused {
-                Text("Paused")
-                    .font(.ui(11, .medium))
-                    .foregroundStyle(Theme.textTertiary)
+            if store.settings.assistantBackend == "grok" {
+                grokMenu(
+                    label: GrokLaunch.modelLabel(store.settings.assistantGrokModel),
+                    help: "Model. A different model starts a new chat.",
+                    choices: GrokLaunch.models,
+                    selected: store.settings.assistantGrokModel,
+                    choose: panel.setGrokModel
+                )
+                grokMenu(
+                    label: "Effort: \(GrokLaunch.effortLabel(store.settings.assistantGrokEffort))",
+                    help: "Reasoning effort for the next message.",
+                    choices: GrokLaunch.efforts,
+                    selected: store.settings.assistantGrokEffort,
+                    choose: panel.setGrokEffort
+                )
             }
             Spacer(minLength: 8)
-            PanelIconButton(
-                symbol: store.settings.assistantPaused ? "lock.fill" : "lock.open",
-                help: store.settings.assistantPaused ? "Resume assistant" : "Pause assistant"
-            ) {
-                store.settings.assistantPaused.toggle()
-            }
             if !panel.connectedName.isEmpty {
-                PanelIconButton(symbol: "square.and.pencil", help: "New chat") { panel.newChat() }
+                newChatControl
             }
-            PanelIconButton(symbol: "xmark", help: "Close") { store.settings.grokPanelOpen = false }
+            PanelIconButton(symbol: "xmark", help: "Close") { store.setGrokPanelOpen(false) }
         }
         .padding(.leading, 16)
         .padding(.trailing, 10)
@@ -98,18 +107,20 @@ struct GrokPanel: View {
     }
 
     private var picker: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if panel.status.hookMissing {
-                Text(panel.status.detail)
-                    .font(.ui(13))
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if panel.status.hookMissing {
+                    Text(panel.status.detail)
+                        .font(.ui(13))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                backendCard(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
+                backendCard(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
+                localCard
             }
-            backendCard(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
-            backendCard(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
-            Spacer(minLength: 0)
+            .padding(16)
         }
-        .padding(16)
     }
 
     private func backendCard(name: String, backend: String, path: String) -> some View {
@@ -139,6 +150,72 @@ struct GrokPanel: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surfaceRaised))
     }
 
+    private var localCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Local model").font(.ui(14, .medium)).foregroundStyle(Theme.text)
+                    Text(panel.localChecked && !panel.localFound ? panel.localStatusText : panel.localBadge)
+                        .font(.ui(12))
+                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Button("Check") { panel.checkLocal() }
+                    .buttonStyle(PanelPillStyle(filled: true))
+                Button("Connect") { panel.connect("local") }
+                    .buttonStyle(PanelPillStyle(filled: panel.localReady))
+                    .disabled(!panel.localReady)
+            }
+            localField("http://127.0.0.1:11434/v1", text: localURL, mono: true)
+            localField("Model name", text: localModel, mono: true)
+            localField("API key, if the server asks", text: localKey, secure: true)
+            if panel.localFound && !panel.status.localModels.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(panel.status.localModels, id: \.self) { name in
+                            Button(name) { store.settings.assistantLocalModel = name }
+                                .buttonStyle(.plain)
+                                .font(.dataMono(11))
+                                .foregroundStyle(store.settings.assistantLocalModel == name ? Theme.text : Theme.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surfaceRaised))
+    }
+
+    private var localURL: Binding<String> {
+        Binding(get: { store.settings.assistantLocalURL }, set: { store.settings.assistantLocalURL = $0 })
+    }
+
+    private var localModel: Binding<String> {
+        Binding(get: { store.settings.assistantLocalModel }, set: { store.settings.assistantLocalModel = $0 })
+    }
+
+    private var localKey: Binding<String> {
+        Binding(get: { store.settings.assistantLocalKey }, set: { store.settings.assistantLocalKey = $0 })
+    }
+
+    private func localField(_ placeholder: String, text: Binding<String>, mono: Bool = false, secure: Bool = false) -> some View {
+        Group {
+            if secure {
+                SecureField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+            } else {
+                TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(mono ? .dataMono(12) : .ui(13))
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.window))
+    }
+
     private var conversation: some View {
         Group {
             if panel.transcript.items.isEmpty {
@@ -150,45 +227,53 @@ struct GrokPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var newChatControl: some View {
+        let chats = store.settings.assistantChats
+        if chats.isEmpty {
+            return AnyView(PanelIconButton(symbol: "square.and.pencil", help: "New chat") { panel.newChat() })
+        }
+        return AnyView(
+            Menu {
+                Button("New chat") { panel.newChat() }
+                Divider()
+                ForEach(chats) { chat in
+                    Button(chat.title) { panel.openChat(chat.id) }
+                }
+            } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("New chat")
+            .accessibilityLabel("New chat")
+        )
+    }
+
     private var emptyConversation: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 12)
-            VStack(spacing: 16) {
-                Image("GrokMark")
-                    .resizable()
-                    .renderingMode(.template)
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(Theme.text)
-                Text(greeting)
-                    .font(.ui(24))
-                    .foregroundStyle(Theme.text)
-                    .multilineTextAlignment(.center)
+            if !store.settings.assistantChats.isEmpty {
+                recentChats
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
             }
-            .padding(.horizontal, 24)
-            Spacer(minLength: 20)
+            Spacer(minLength: 12)
             if panel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     suggestion("sparkle", "What can you do?")
                     suggestion("text.magnifyingglass", "Summarize this tab")
                     suggestion("lightbulb", "Help me think through this page")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
                 .disabled(panel.busy)
             }
         }
-    }
-
-    private var greeting: String {
-        let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
-        let first = full.split(separator: " ").first.map(String.init) ?? ""
-        let login = NSUserName()
-        if first.count < 2 || first.caseInsensitiveCompare(login) == .orderedSame {
-            return "Your move"
-        }
-        return "Your move, \(first)!"
     }
 
     private func suggestion(_ symbol: String, _ title: String) -> some View {
@@ -211,75 +296,249 @@ struct GrokPanel: View {
         .buttonStyle(.plain)
     }
 
+    private var recentChats: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Recent")
+                .font(.ui(12))
+                .foregroundStyle(Theme.textTertiary)
+            ForEach(store.settings.assistantChats.prefix(5)) { chat in
+                Button {
+                    panel.openChat(chat.id)
+                } label: {
+                    Text(chat.title)
+                        .font(.ui(13.5))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                        .background(Capsule().fill(Theme.surfaceRaised))
+                }
+                .buttonStyle(.plain)
+                .help("Open this chat")
+            }
+        }
+    }
+
     private var transcript: some View {
-        ScrollViewReader { proxy in
+        let turns = panel.transcript.turns()
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(panel.transcript.items) { item in
-                        row(item).id(item.id)
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(turns) { turn in
+                        turnBlock(turn, working: panel.busy && turn.id == turns.last?.id)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
             }
             .onChange(of: panel.transcript) { _, transcript in
-                if let last = transcript.items.last {
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
+                guard let last = transcript.turns().last else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo(scrollAnchor(last), anchor: .bottom)
+                }
+            }
+            .onChange(of: panel.busy) { _, busy in
+                guard busy, let last = panel.transcript.turns().last else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo(scrollAnchor(last), anchor: .bottom)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func row(_ item: PanelTranscript.Item) -> some View {
-        switch item.role {
-        case .user:
-            HStack {
-                Spacer(minLength: 36)
-                messageBody(item.text)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surfaceRaised))
+    private func turnBlock(_ turn: PanelTranscript.Turn, working: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let user = turn.user {
+                userBubble(user)
             }
-        case .assistant:
-            messageBody(item.text)
-                .lineSpacing(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 8)
-        case .tool:
-            Text(item.toolState == "denied" ? "Denied" : item.line)
-                .font(.dataMono(11.5))
-                .foregroundStyle(item.toolState == "denied" ? Theme.danger : Theme.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(Capsule().fill(Theme.surfaceRaised))
+            if working || turn.hasActions || turn.hasThoughts {
+                workSection(turn, working: working)
+            }
+            ForEach(turn.messages) { message in
+                PanelMessage(source: message.text, onOpenLink: openPanelLink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 8)
+                    .id(message.id)
+            }
+            if !turn.responseText.isEmpty && !working {
+                replyFooter(turn)
+            }
         }
     }
 
-    private func messageBody(_ raw: String) -> Text {
-        let pattern = try? NSRegularExpression(pattern: "https?://\\S+")
-        let ns = raw as NSString
-        guard let pattern else { return Text(raw).font(.ui(14.5)).foregroundColor(Theme.text) }
-        let matches = pattern.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return Text(raw).font(.ui(14.5)).foregroundColor(Theme.text) }
-        var result = Text("")
-        var cursor = 0
-        for match in matches {
-            if match.range.location > cursor {
-                let piece = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-                result = result + Text(piece).font(.ui(14.5))
+    private func userBubble(_ item: PanelTranscript.Item) -> some View {
+        HStack {
+            Spacer(minLength: 36)
+            SelectableText(
+                attributed: PanelMarkdown.rendered(item.text, size: 14.5, color: Theme.textNS, markdown: false),
+                fillsWidth: false,
+                onOpenLink: openPanelLink
+            )
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surfaceRaised))
+        }
+        .id(item.id)
+    }
+
+    /// Opens an assistant link in this window. Command-click opens a new tab.
+    private func openPanelLink(_ url: URL, command: Bool) {
+        guard let tab = store.selectedTab ?? store.tabs.first else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if command {
+            store.openInNewTab(url, from: tab, select: true)
+        } else {
+            store.navigateSelected(to: url)
+        }
+    }
+
+    /// While a turn is running: the face and “Working for 3s”. Reasoning and browser actions fold under it.
+    private func workSection(_ turn: PanelTranscript.Turn, working: Bool) -> some View {
+        let expandable = turn.hasActions || turn.hasThoughts
+        let open = actionsOpen[turn.id] ?? (working || turn.hasThoughts)
+        return VStack(alignment: .leading, spacing: 8) {
+            if expandable {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        actionsOpen[turn.id] = !open
+                    }
+                } label: {
+                    workHeading(turn, working: working, open: open, showsChevron: true)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(open ? "Hide what the assistant did" : "Show what the assistant did")
+                .accessibilityLabel(open ? "Hide what the assistant did" : "Show what the assistant did")
+            } else {
+                workHeading(turn, working: working, open: false, showsChevron: false)
+                    .accessibilityLabel("Working")
             }
-            result = result + Text(ns.substring(with: match.range)).font(.dataMono(12.5))
-            cursor = match.range.location + match.range.length
+            if open && expandable {
+                if turn.hasThoughts {
+                    PanelMessage(source: turn.thoughtText, size: 13, color: Theme.textTertiaryNS, onOpenLink: openPanelLink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 8)
+                }
+                ForEach(turn.tools) { tool in
+                    toolCapsule(tool)
+                }
+            }
         }
-        if cursor < ns.length {
-            result = result + Text(ns.substring(from: cursor)).font(.ui(14.5))
+        .id("\(turn.id)-work")
+    }
+
+    @ViewBuilder
+    private func workHeading(_ turn: PanelTranscript.Turn, working: Bool, open: Bool, showsChevron: Bool) -> some View {
+        HStack(spacing: 8) {
+            if working {
+                WorkingMark()
+            }
+            if working, let started = turn.started {
+                TimelineView(.periodic(from: started, by: 1)) { context in
+                    Text(PanelWorkLabel.phrase(started: started, ended: nil, now: context.date, working: true))
+                }
+            } else {
+                Text(PanelWorkLabel.phrase(started: turn.started, ended: turn.ended, now: Date(), working: working))
+            }
+            if showsChevron {
+                Image(systemName: open ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+            }
         }
-        return result.foregroundColor(Theme.text)
+        .font(.ui(15))
+        .foregroundStyle(Theme.textSecondary)
+    }
+
+    private func toolCapsule(_ item: PanelTranscript.Item) -> some View {
+        Text(item.toolState == "denied" ? "Denied" : item.line)
+            .font(.dataMono(11.5))
+            .foregroundStyle(item.toolState == "denied" ? Theme.danger : Theme.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(Theme.surfaceRaised))
+    }
+
+    private func replyFooter(_ turn: PanelTranscript.Turn) -> some View {
+        HStack(spacing: 8) {
+            if store.settings.assistantBackend == "grok", let label = turn.launchLabel {
+                Text(label)
+                    .font(.ui(12))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if store.settings.assistantBackend == "grok" {
+                Menu {
+                    Section("Model") {
+                        ForEach(GrokLaunch.models) { choice in
+                            Button(choice.label) {
+                                store.rerunPanel(turn.id, model: choice.id, effort: store.settings.assistantGrokEffort)
+                            }
+                        }
+                    }
+                    Section("Effort") {
+                        ForEach(GrokLaunch.efforts) { choice in
+                            Button(choice.label) {
+                                store.rerunPanel(turn.id, model: store.settings.assistantGrokModel, effort: choice.id)
+                            }
+                        }
+                    }
+                } label: {
+                    Text("Run again")
+                        .font(.ui(12, .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(panel.busy)
+                .help("Send this question again. A different model starts a new session and keeps this transcript.")
+                .accessibilityLabel("Run again")
+            }
+            copyButton(turn)
+        }
+    }
+
+    private func copyButton(_ turn: PanelTranscript.Turn) -> some View {
+        let copied = copiedTurnID == turn.id
+        return Button {
+            copyResponse(turn)
+        } label: {
+            Image(systemName: copied ? "checkmark" : "square.on.square")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(copied ? Theme.text : Theme.textTertiary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(copied ? "Copied" : "Copy response")
+        .accessibilityLabel(copied ? "Copied" : "Copy response")
+    }
+
+    private func copyResponse(_ turn: PanelTranscript.Turn) {
+        let text = turn.responseText
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copyGeneration += 1
+        let generation = copyGeneration
+        copiedTurnID = turn.id
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            if copyGeneration == generation { copiedTurnID = nil }
+        }
+    }
+
+    private func scrollAnchor(_ turn: PanelTranscript.Turn) -> String {
+        if let message = turn.messages.last { return message.id }
+        if panel.busy || turn.hasActions || turn.hasThoughts { return "\(turn.id)-work" }
+        return turn.user?.id ?? turn.id
     }
 
     private var composer: some View {
@@ -289,10 +548,67 @@ struct GrokPanel: View {
             .padding(.top, 4)
     }
 
+    private func grokMenu(
+        label: String,
+        help: String,
+        choices: [GrokLaunch.Choice],
+        selected: String,
+        choose: @escaping (String) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(choices) { choice in
+                Button {
+                    choose(choice.id)
+                } label: {
+                    if choice.id == selected {
+                        Label(choice.label, systemImage: "checkmark")
+                    } else {
+                        Text(choice.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .font(.ui(12, .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Capsule().fill(Theme.chrome))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
     private func shortPath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
         return path
+    }
+}
+
+/// The working face: a light circle with two eyes, beside “Working for 1s”.
+private struct WorkingMark: View {
+    var body: some View {
+        Circle()
+            .fill(Theme.text)
+            .frame(width: 18, height: 18)
+            .overlay {
+                HStack(spacing: 3) {
+                    Capsule().frame(width: 2.2, height: 5.5)
+                    Capsule().frame(width: 2.2, height: 5.5)
+                }
+                .foregroundStyle(Theme.window)
+                .offset(y: -0.4)
+            }
+            .accessibilityHidden(true)
     }
 }
 
@@ -364,16 +680,46 @@ private struct ComposerBox: View {
             Image(systemName: tab.isStartPage ? "macwindow" : "globe")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.textSecondary)
-            Text("Sharing “\(tab.displayTitle)”")
+            Text(sharingTitle)
                 .font(.ui(13))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .textSelection(.enabled)
             Spacer(minLength: 0)
+            if !quotedSnippet.isEmpty {
+                Button(action: tab.clearQuotedSelection) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Remove selection")
+                .accessibilityLabel("Remove selection")
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.chrome))
+        .task(id: tab.id) { _ = await store.pageSelection() }
+        .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
+        .onChange(of: store.settings.grokPanelOpen) { _, open in
+            if open { Task { _ = await store.pageSelection() } }
+        }
+    }
+
+    private var quotedSnippet: String {
+        guard !tab.isStartPage else { return "" }
+        return tab.quotedSelection.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var sharingTitle: String {
+        let title = "Sharing “\(tab.displayTitle)”"
+        guard !quotedSnippet.isEmpty else { return title }
+        let short = quotedSnippet.count > 42 ? String(quotedSnippet.prefix(42)) + "…" : quotedSnippet
+        return "\(title) · “\(short)”"
     }
 }
 
