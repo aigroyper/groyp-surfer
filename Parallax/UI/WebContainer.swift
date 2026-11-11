@@ -5,11 +5,14 @@ import WebKit
 /// detached web views keep running (no reload, scroll position and media state intact).
 struct WebContainer: NSViewRepresentable {
     let webView: WKWebView
+    /// False while the new-tab page covers a loaded page, so that page can go idle.
+    var attached: Bool = true
 
     func makeNSView(context: Context) -> WebHostView { WebHostView() }
 
     func updateNSView(_ view: WebHostView, context: Context) {
-        view.attach(webView)
+        if attached { view.attach(webView) }
+        else { view.detach(webView) }
     }
 }
 
@@ -68,6 +71,15 @@ final class WebHostView: NSView {
         adopt(webView)
     }
 
+    /// Take the web view out of the window. WebKit suspends a detached idle view.
+    func detach(_ webView: WKWebView) {
+        guard webView.fullscreenState == .notInFullscreen else { return }
+        if webView.superview === self {
+            webView.removeFromSuperview()
+        }
+        if current === webView { current = nil }
+    }
+
     override func layout() {
         super.layout()
         autoresizesSubviews = true
@@ -77,6 +89,7 @@ final class WebHostView: NSView {
                 guard webView.fullscreenState == .notInFullscreen else { continue }
                 useFrameLayout(webView)
                 if webView.frame != bounds { webView.frame = bounds }
+                noteFrame(webView)
                 continue
             }
             // WebKit's placeholder. Exit fullscreen copies this frame back onto the web view.
@@ -125,6 +138,7 @@ final class WebHostView: NSView {
                 webView.frame = bounds
             }
             addSubview(webView)
+            noteFrame(webView)
         } else {
             pin(webView)
         }
@@ -147,5 +161,12 @@ final class WebHostView: NSView {
         useFrameLayout(webView)
         guard bounds.width > 1, bounds.height > 1 else { return }
         if webView.frame != bounds { webView.frame = bounds }
+        noteFrame(webView)
+    }
+
+    /// A page measured at 0×0 picks a mobile layout and then looks broken. Loads wait for this.
+    private func noteFrame(_ webView: WKWebView) {
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        (webView.navigationDelegate as? TabWebController)?.hostFrameDidChange()
     }
 }

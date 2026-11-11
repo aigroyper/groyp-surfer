@@ -341,7 +341,8 @@ private struct AssistantSettings: View {
             }
             .padding(16)
         }
-        .onAppear { panel.startBridge() }
+        .onAppear { panel.setSettingsWatch(true) }
+        .onDisappear { if !store.isSettingsVisible { panel.setSettingsWatch(false) } }
         .onChange(of: preamble) { _, newValue in
             guard store.settings.assistantPreamble != newValue else { return }
             store.settings.assistantPreamble = newValue
@@ -379,6 +380,7 @@ private struct GrokConnectorSettings: View {
     @ObservedObject private var tunnel = TunnelLauncher.shared
     @State private var copied = false
     @State private var rotated = false
+    @State private var watchingTunnel = false
 
     private var footer: String {
         if tunnel.stable {
@@ -447,7 +449,18 @@ private struct GrokConnectorSettings: View {
             }
             .padding(16)
         }
-        .onAppear { TunnelLauncher.shared.start() }
+        .onAppear {
+            if !watchingTunnel {
+                watchingTunnel = true
+                TunnelLauncher.shared.beginObserving()
+            }
+        }
+        .onDisappear {
+            if watchingTunnel {
+                watchingTunnel = false
+                TunnelLauncher.shared.endObserving()
+            }
+        }
         .onChange(of: tunnel.url) { _, _ in copied = false }
     }
 }

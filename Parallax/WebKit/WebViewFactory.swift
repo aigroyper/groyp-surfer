@@ -4,19 +4,33 @@ import WebKit
 /// Creates WKWebView configurations with stock WebKit security behavior.
 ///
 /// The user agent stays WebKit's own string. The suffix adds the system WebKit version
-/// token (`Version/… Safari/605.1.15`, the same frozen token Safari sends) and then
-/// `Parallax/0.1`. YouTube live chat refuses the request when that Safari token is missing
-/// and returns an "older version of your browser" page. No certificate handling, no
-/// disabled fraud warnings. Page scripts are installed by `PasswordBridge`: the password
-/// manager's (isolated world, when that feature is on) and the YouTube and Prime Video
-/// ad blockers (page world, those sites only).
+/// token (`Version/… Safari/605.1.15`, the same frozen token Safari sends) and nothing
+/// else. YouTube live chat refuses the request when that Safari token is missing and
+/// returns an "older version of your browser" page. The product name stays out of the
+/// string: an unknown token makes some sites treat this as an embedded web view and
+/// refuse to load. No certificate handling, no disabled fraud warnings. Page scripts
+/// are installed by `PasswordBridge`: the password manager's (isolated world, when that
+/// feature is on) and the YouTube and Prime Video ad blockers (page world, those sites only).
 @MainActor
 enum WebViewFactory {
-    static let applicationName = "Parallax/0.1"
+    /// One offscreen web view kept for the life of the process so the first real tab
+    /// does not pay to launch the Web Content process.
+    private static var warmer: WKWebView?
 
     /// Appended to WebKit's default user agent. Not a replacement for it.
     static var applicationNameForUserAgent: String {
-        "Version/\(engineMarketingVersion) Safari/605.1.15 \(applicationName)"
+        "Version/\(engineMarketingVersion) Safari/605.1.15"
+    }
+
+    /// Starts WebKit before the first tab navigates. Safe to call more than once.
+    static func warm() {
+        guard warmer == nil else { return }
+        let webView = makeWebView(configuration: makeConfiguration())
+        webView.frame = CGRect(x: 0, y: 0, width: 1280, height: 820)
+        if let blank = URL(string: "about:blank") {
+            webView.load(URLRequest(url: blank))
+        }
+        warmer = webView
     }
 
     /// Safari's marketing version, which tracks the system WebKit this app is linked to.
@@ -44,6 +58,8 @@ enum WebViewFactory {
         // Off by default. Without it, player fullscreen buttons (Rumble, YouTube, …)
         // call requestFullscreen() and nothing happens.
         config.preferences.isElementFullscreenEnabled = true
+        // Detached idle tabs pause JavaScript. A tab that is loading or playing media stays awake.
+        config.preferences.inactiveSchedulingPolicy = .suspend
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         // Default policy allows playback only while muted. Every site may play with sound
@@ -62,6 +78,7 @@ enum WebViewFactory {
         let configuration = configuration ?? makeConfiguration()
         // Popup configurations are created by WebKit and do not pick up the defaults above.
         configuration.preferences.isElementFullscreenEnabled = true
+        configuration.preferences.inactiveSchedulingPolicy = .suspend
         MediaAutoplay.allowAudiblePlayback(configuration)
         let wv = WKWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true

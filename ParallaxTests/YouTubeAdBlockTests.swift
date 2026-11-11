@@ -32,6 +32,8 @@ final class YouTubeAdBlockTests: XCTestCase {
         let yt = onScripts.first { $0.source == YouTubeAdBlock.pageSource }
         XCTAssertNotNil(yt)
         XCTAssertFalse(yt!.isForMainFrameOnly)
+        XCTAssertTrue(yt!.source.contains("get_midroll"))
+        XCTAssertTrue(yt!.source.contains("emptyAd"))
 
         let off = makeStore(blockAds: false)
         let offScripts = off.tabs[0].webView.configuration.userContentController.userScripts

@@ -44,7 +44,7 @@ private struct ContentArea: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            WebContainer(webView: tab.webView)
+            WebContainer(webView: tab.webView, attached: !tab.coveringWithStartPage)
                 .id("web") // one container; web views are swapped inside it
 
             Group {
@@ -143,7 +143,12 @@ private struct WindowConfigurator: NSViewRepresentable {
                 ) { _ in
                     MainActor.assumeIsolated { store.app?.windowWillClose(store) }
                 }
-                self.observers = [key, close]
+                let resign = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+                ) { _ in
+                    MainActor.assumeIsolated { store.rememberInteractions() }
+                }
+                self.observers = [key, close, resign]
                 store.app?.windowDidBecomeKey(store)
             }
         }

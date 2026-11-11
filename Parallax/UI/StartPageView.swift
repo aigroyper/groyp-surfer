@@ -49,15 +49,12 @@ struct StartPageView: View {
                 }
             }
         }
-        // The aurora is a dark scene. Keep this page on the dark palette so the
-        // wordmark stays readable when the rest of the window is in light appearance.
-        .environment(\.colorScheme, .dark)
         .onAppear(perform: installShortcutKeys)
         .onDisappear(perform: removeShortcutKeys)
     }
 
     private var background: some View {
-        AuroraBackground()
+        Theme.window
     }
 
     private var wordmark: some View {

@@ -46,10 +46,35 @@ final class TabStoreTests: XCTestCase {
         let suffix = tab.webView.configuration.applicationNameForUserAgent ?? ""
         XCTAssertTrue(suffix.hasPrefix("Version/"))
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
-        XCTAssertTrue(suffix.hasSuffix("Parallax/0.1"))
+        XCTAssertFalse(suffix.contains("Parallax"))
         // Password manager (isolated world) and the YouTube ad blocker (page world). Both default on.
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource])
+        XCTAssertEqual(sources, [PasswordBridge.pageScript, YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, PagePaint.pageSource])
+    }
+
+    func testLoadWaitsUntilTheWebViewHasAFrame() {
+        let tab = makeStore().tabs[0]
+        tab.load(URL(string: "https://example.com/")!)
+        XCTAssertEqual(tab.loadRequestCount, 1)
+        XCTAssertFalse(tab.handedLoadToWebKit)
+        XCTAssertTrue(tab.isLoading)
+        let host = WebHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
+        host.attach(tab.webView)
+        XCTAssertTrue(tab.handedLoadToWebKit)
+        XCTAssertGreaterThan(tab.webView.bounds.width, 1)
+    }
+
+    func testWebContentCrashReloadsOnceBeforePainting() {
+        let tab = makeStore().tabs[0]
+        XCTAssertFalse(tab.reloadAfterWebContentCrash())
+        tab.load(URL(string: "https://example.com/")!)
+        XCTAssertTrue(tab.reloadAfterWebContentCrash())
+        XCTAssertEqual(tab.loadRequestCount, 2)
+        XCTAssertFalse(tab.reloadAfterWebContentCrash())
+        XCTAssertEqual(tab.loadRequestCount, 2)
+        tab.noteMainFramePainted()
+        XCTAssertTrue(tab.reloadAfterWebContentCrash())
+        XCTAssertEqual(tab.loadRequestCount, 3)
     }
 
     func testNewTabSelectsIt() {

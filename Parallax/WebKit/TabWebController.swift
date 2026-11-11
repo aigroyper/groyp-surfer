@@ -105,6 +105,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tab?.loadError = nil
+        tab?.noteProvisionalNavigation()
         let url = tab?.requestedURL ?? webView.url
         if let host, let site = SiteHost.key(for: url) {
             webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = host.sitePolicy(for: site).popups == .allow
@@ -112,6 +113,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tab?.noteMainFramePainted()
         tab?.noteNavigationFinished()
         tab?.refreshFavicon()
         tab?.refreshLoginFormState()
@@ -131,8 +133,26 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.loadError = PageLoadError(error: error, url: tab?.requestedURL ?? webView.url)
     }
 
+    /// The web view's host gave it a real size. A load that was waiting can start.
+    func hostFrameDidChange() {
+        tab?.deliverFramedLoadIfNeeded()
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        tab?.loadError = .webContentCrashed(url: webView.url ?? tab?.displayURL)
+        guard let tab else { return }
+        if tab.reloadAfterWebContentCrash() { return }
+        tab.loadError = .webContentCrashed(url: webView.url ?? tab.displayURL)
+    }
+
+    /// WebKit calls this when the main frame has painted. The selector is private; if this
+    /// system does not send it, the document-end paint script is the signal instead.
+    /// First visually non-empty layout is bit 1, first paint is bit 5, first meaningful paint is bit 7.
+    @objc(_webView:renderingProgressDidChange:)
+    func webView(_ webView: WKWebView, renderingProgressDidChange progressEvents: UInt) {
+        let painted: UInt = (1 << 1) | (1 << 5) | (1 << 7)
+        if progressEvents & painted != 0 {
+            tab?.noteMainFramePainted()
+        }
     }
 
     // Authentication challenges (including TLS server trust) are intentionally NOT handled:

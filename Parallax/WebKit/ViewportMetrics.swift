@@ -34,6 +34,6 @@ enum ViewportMetrics {
     """
 
     static var pageScript: WKUserScript {
-        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
     }
 }

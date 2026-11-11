@@ -128,7 +128,10 @@ final class GrokPanelSession: ObservableObject {
     private var activeTurn: String?
     private var linkPort: Int?
     private var linkToken = ""
-    private var poll: Timer?
+    private var panelWantsBridge = false
+    private var settingsWantsBridge = false
+    private var bridgeWatching = false
+    private let statusWatch = DirectoryWatch()
     private let socket = PanelSocket()
 
     init(settings: BrowserSettings) {
@@ -216,21 +219,39 @@ final class GrokPanelSession: ObservableObject {
         socket.send(message)
     }
 
+    /// The assistant column is on screen. Starts the bridge if nobody else is already watching it.
+    func setPanelWatch(_ on: Bool) {
+        panelWantsBridge = on
+        updateBridgeWatch()
+    }
+
+    /// Settings is showing the assistant paths. Same bridge, stopped when that page closes.
+    func setSettingsWatch(_ on: Bool) {
+        settingsWantsBridge = on
+        updateBridgeWatch()
+    }
+
     /// Starts the application-scripts hook and reads panel.json. Quiet under tests.
-    func startBridge() {
+    func startBridge() { setPanelWatch(true) }
+
+    private func updateBridgeWatch() {
         let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || ProcessInfo.processInfo.arguments.contains("-NGAutomation")
         if testing {
             refreshStatus()
             return
         }
-        launchHook()
-        refreshStatus()
-        guard poll == nil else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshStatus() }
+        let want = panelWantsBridge || settingsWantsBridge
+        guard want != bridgeWatching else { return }
+        bridgeWatching = want
+        if want {
+            launchHook()
+            refreshStatus()
+            let directory = AgentServer.statusFile.deletingLastPathComponent()
+            statusWatch.start(directory: directory) { [weak self] in self?.refreshStatus() }
+        } else {
+            statusWatch.stop()
         }
-        poll = timer
     }
 
     private func launchHook() {

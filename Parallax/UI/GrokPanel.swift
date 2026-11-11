@@ -50,7 +50,8 @@ struct GrokPanel: View {
         // the page (the America First tile sits there).
         .allowsHitTesting(open)
         .animation(.easeOut(duration: 0.18), value: open)
-        .onAppear { panel.startBridge() }
+        .onChange(of: open, initial: true) { _, isOpen in panel.setPanelWatch(isOpen) }
+        .onDisappear { if !open { panel.setPanelWatch(false) } }
     }
 
     private var column: some View {

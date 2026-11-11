@@ -12,6 +12,8 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var title: String
     @Published private(set) var url: URL?
     @Published private(set) var isLoading = false
+    /// The main frame has painted. Subframes can still be loading. The progress line hides on this.
+    @Published private(set) var mainFramePainted = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
@@ -37,6 +39,9 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// Number of times this tab asked WebKit to load something. Used by tests to prove
     /// that switching tabs doesn't trigger reloads.
     private(set) var loadRequestCount = 0
+    /// True once `load` has actually called into WebKit. A load requested before the web
+    /// view has a size waits, so a responsive page does not measure itself at 0×0.
+    private(set) var handedLoadToWebKit = false
 
     @Published private(set) var isPinned = false
     @Published private(set) var isAudioMuted = false
@@ -64,6 +69,16 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var coveringWithStartPage = false
     /// Playback was suspended only so the covered page stays quiet under the new tab.
     private var suspendedForNewTab = false
+    /// Playback was suspended because this tab is in the background and is not the one left playing.
+    private var suspendedBecauseHidden = false
+    /// Last interaction blob. Session saves reuse it instead of asking WebKit on every title change.
+    private var cachedInteraction: Data?
+    /// A URL `load` accepted but has not handed to WebKit yet, because the view's frame was empty.
+    private var loadWhenFramed: URL?
+    /// The crash reload is in flight. A second death before the reloaded page paints is shown as an error.
+    private var webContentRecoveryUsed = false
+    /// Set while `reloadAfterWebContentCrash` is calling `load`, so that load does not clear the one-shot flag.
+    private var recoveringFromCrash = false
 
     let controller: TabWebController
     private var observations: [NSKeyValueObservation] = []
@@ -76,6 +91,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         self.pendingURL = pendingURL
         self.isPinned = pinned
         self.pendingInteraction = interaction
+        self.cachedInteraction = interaction
         if trail.count > 1 {
             self.fallbackTrail = trail
             self.fallbackIndex = trail.indices.contains(trailIndex) ? trailIndex : trail.count - 1
@@ -121,14 +137,66 @@ final class BrowserTab: ObservableObject, Identifiable {
         requestedURL = url
         loadError = nil
         savePrompt = nil
+        if !recoveringFromCrash { webContentRecoveryUsed = false }
+        mainFramePainted = false
         loadRequestCount += 1
-        if replaceParkedPage {
+        if replaceParkedPage && hasFrame {
+            loadWhenFramed = nil
+            handedLoadToWebKit = true
             replaceCurrentPage(with: url)
         } else {
-            webView.load(URLRequest(url: url))
+            deliver(url)
         }
         refreshHistoryButtons()
         onSessionRelevantChange?()
+    }
+
+    /// The main frame started a new navigation. The progress line comes back until the next paint.
+    func noteProvisionalNavigation() {
+        mainFramePainted = false
+    }
+
+    /// The main frame has pixels, or the load finished. Later crashes may reload once more.
+    func noteMainFramePainted() {
+        if !mainFramePainted { mainFramePainted = true }
+        webContentRecoveryUsed = false
+    }
+
+    /// Loads the page again after the Web Content process dies. Returns false when this death
+    /// is the one that followed a recovery which had not painted yet, or when there is no page.
+    func reloadAfterWebContentCrash() -> Bool {
+        if webContentRecoveryUsed { return false }
+        let target = requestedURL ?? url ?? pendingURL ?? webView.url
+        guard let target, target.scheme?.lowercased() != "about" else { return false }
+        webContentRecoveryUsed = true
+        recoveringFromCrash = true
+        load(target, fromNewTab: false)
+        recoveringFromCrash = false
+        return true
+    }
+
+    private var hasFrame: Bool {
+        webView.bounds.width > 1 && webView.bounds.height > 1
+    }
+
+    /// Hands `url` to WebKit once the view is large enough for the page to measure.
+    private func deliver(_ url: URL) {
+        if hasFrame {
+            loadWhenFramed = nil
+            handedLoadToWebKit = true
+            webView.load(URLRequest(url: url))
+        } else {
+            handedLoadToWebKit = false
+            loadWhenFramed = url
+            if !isLoading { isLoading = true }
+        }
+    }
+
+    func deliverFramedLoadIfNeeded() {
+        guard let url = loadWhenFramed, hasFrame else { return }
+        loadWhenFramed = nil
+        handedLoadToWebKit = true
+        webView.load(URLRequest(url: url))
     }
 
     /// The new-tab page was covering a committed page. Replace that entry so Back returns
@@ -183,24 +251,38 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     func reload() {
+        mainFramePainted = false
         if let pending = pendingURL { load(pending); return }
+        if let waiting = loadWhenFramed {
+            deliver(waiting)
+            return
+        }
         if loadError != nil, let target = requestedURL ?? url {
             load(target)
         } else if webView.url != nil {
             loadRequestCount += 1
+            handedLoadToWebKit = true
             webView.reload()
         } else if let target = requestedURL {
             load(target)
         }
     }
 
-    func stop() { webView.stopLoading() }
+    func stop() {
+        loadWhenFramed = nil
+        webView.stopLoading()
+        if !webView.isLoading {
+            isLoading = false
+            progress = 0
+        }
+    }
 
     func goBack() { stepHistory(-1) { webView.goBack() } }
     func goForward() { stepHistory(1) { webView.goForward() } }
 
     private func stepHistory(_ delta: Int, webKit: () -> Void) {
         loadError = nil
+        mainFramePainted = false
         if coveringWithStartPage {
             if delta > 0 { leaveNewTab() }
             return
@@ -242,6 +324,7 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     private func leaveNewTab() {
         coveringWithStartPage = false
+        mainFramePainted = false
         if suspendedForNewTab {
             suspendedForNewTab = false
             if !isAudioMuted { webView.setAllMediaPlaybackSuspended(false) { } }
@@ -289,16 +372,43 @@ final class BrowserTab: ObservableObject, Identifiable {
         guard muted != isAudioMuted || muted else { return }
         isAudioMuted = muted
         if muted { isAudible = true }
+        suspendedBecauseHidden = false
         webView.setAllMediaPlaybackSuspended(muted) { }
     }
 
-    func refreshAudible() {
+    /// Quiet a tab that is no longer visible, so WebKit can treat it as idle.
+    func suspendBecauseHidden() {
+        guard !suspendedBecauseHidden else { return }
+        suspendedBecauseHidden = true
+        if !isAudioMuted {
+            webView.setAllMediaPlaybackSuspended(true) { }
+        }
+    }
+
+    /// Bring a tab's media back when it is selected again. A user mute stays muted.
+    func resumeFromHidden() {
+        let wasHidden = suspendedBecauseHidden
+        suspendedBecauseHidden = false
+        guard wasHidden, !isAudioMuted, !suspendedForNewTab else { return }
+        webView.setAllMediaPlaybackSuspended(false) { }
+    }
+
+    func refreshAudible(completion: (@MainActor (Bool) -> Void)? = nil) {
         webView.requestMediaPlaybackState { [weak self] state in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if state == .playing { self.isAudible = true }
+                let playing = state == .playing
+                if playing { self.isAudible = true }
                 else if !self.isAudioMuted, state == .none || state == .paused { self.isAudible = false }
+                completion?(playing && !self.isAudioMuted)
             }
+        }
+    }
+
+    /// Reads WebKit's session blob once. Fast saves reuse `cachedInteraction`.
+    func rememberInteraction() {
+        if let data = InteractionArchive.capture(webView) {
+            cachedInteraction = data
         }
     }
 
@@ -311,7 +421,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         if let trail = fallbackTrail, !trail.isEmpty {
             return SessionSnapshot.Tab(url: url, title: savedTitle, pinned: isPinned,
                                         trail: trail, trailIndex: fallbackIndex,
-                                        interaction: InteractionArchive.capture(webView))
+                                        interaction: cachedInteraction)
         }
         let list = webView.backForwardList
         let map: (WKBackForwardListItem) -> SessionSnapshot.Entry? = { item in
@@ -325,7 +435,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         let entries = back + [current] + forward
         return SessionSnapshot.Tab(url: currentURL, title: savedTitle, pinned: isPinned,
                                     trail: entries, trailIndex: back.count,
-                                    interaction: InteractionArchive.capture(webView))
+                                    interaction: cachedInteraction)
     }
 
     func applySavedZoom(for host: String, zoom: Double) {
@@ -387,10 +497,23 @@ final class BrowserTab: ObservableObject, Identifiable {
                 }
             },
             wv.observe(\.isLoading, options: [.new]) { [weak self] v, _ in
-                MainActor.assumeIsolated { self?.isLoading = v.isLoading }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // A load parked until the frame exists keeps the spinner up. WebKit
+                    // reports not-loading until that request is actually handed over.
+                    if self.loadWhenFramed != nil && !v.isLoading { return }
+                    self.isLoading = v.isLoading
+                }
             },
             wv.observe(\.estimatedProgress, options: [.new]) { [weak self] v, _ in
-                MainActor.assumeIsolated { self?.progress = v.estimatedProgress }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let next = v.estimatedProgress
+                    // The bar is the window width. Skip ticks smaller than a visible step.
+                    if next == 0 || next >= 1 || abs(next - self.progress) >= 0.02 {
+                        self.progress = next
+                    }
+                }
             },
             wv.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.refreshHistoryButtons() }

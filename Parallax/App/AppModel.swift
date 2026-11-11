@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
     private var didLaunchServices = false
     private var saveWork: DispatchWorkItem?
     private var audioTimer: Timer?
+    private var interactionTimer: Timer?
     /// Profile and optional URL for the next window SwiftUI creates.
     private var queued: (BrowserProfile, URL?)?
     var openHandler: ((BrowserProfile) -> Void)?
@@ -69,6 +70,7 @@ final class AppModel: ObservableObject {
                               document: document, restore: settings.restoreTabsOnLaunch, persistsWindows: true)
         current = model
         model.startAudioPoll()
+        model.startInteractionSnapshots()
         return model
     }
 
@@ -112,6 +114,9 @@ final class AppModel: ObservableObject {
     }
 
     func windowWillClose(_ store: TabStore) {
+        store.grokPanel.setPanelWatch(false)
+        store.grokPanel.setSettingsWatch(false)
+        store.rememberInteractions()
         saveNow()
         stores.removeAll { $0 === store }
         if keyStore === store { keyStore = stores.first }
@@ -183,7 +188,16 @@ final class AppModel: ObservableObject {
     private func startAudioPoll() {
         audioTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                for store in self?.stores ?? [] { store.pollAudio() }
+                for store in self?.stores ?? [] { store.sampleVisibleAudio() }
+            }
+        }
+    }
+
+    /// Interaction blobs are large and wake web processes. A few minutes is enough between captures.
+    private func startInteractionSnapshots() {
+        interactionTimer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for store in self?.stores ?? [] { store.rememberInteractions() }
             }
         }
     }

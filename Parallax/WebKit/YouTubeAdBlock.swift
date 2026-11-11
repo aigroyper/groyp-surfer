@@ -76,6 +76,50 @@ enum YouTubeAdBlock {
       try { Object.defineProperty(wrappedJSON, "toString", { value: function () { return readJSON.toString(); } }); } catch (e) {}
       Response.prototype.json = wrappedJSON;
 
+      function adRequest(url) {
+        return /doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|\\/api\\/stats\\/ads|\\/pagead\\/|\\/ptracking|get_midroll|ctier=L/i.test(String(url || ""));
+      }
+      function emptyAd() {
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      // Answer ad calls immediately. A blocked ad request that the player awaits
+      // otherwise sits until the player's own timeout, and the watch page never starts.
+      var nativeFetch = window.fetch;
+      if (typeof nativeFetch === "function") {
+        var wrappedFetch = function () {
+          var url = "";
+          try {
+            var input = arguments[0];
+            url = typeof input === "string" ? input : (input && input.url) || "";
+          } catch (e) {}
+          if (adRequest(url)) return Promise.resolve(emptyAd());
+          return nativeFetch.apply(this, arguments);
+        };
+        try { Object.defineProperty(wrappedFetch, "toString", { value: function () { return nativeFetch.toString(); } }); } catch (e) {}
+        try { window.fetch = wrappedFetch; } catch (e) {}
+      }
+      var xhrOpen = XMLHttpRequest.prototype.open;
+      var xhrSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        try { this.__pxAd = adRequest(url); } catch (e) { this.__pxAd = false; }
+        return xhrOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function () {
+        if (!this.__pxAd) return xhrSend.apply(this, arguments);
+        var xhr = this;
+        setTimeout(function () {
+          try {
+            Object.defineProperty(xhr, "status", { configurable: true, get: function () { return 200; } });
+            Object.defineProperty(xhr, "readyState", { configurable: true, get: function () { return 4; } });
+            Object.defineProperty(xhr, "responseText", { configurable: true, get: function () { return "{}"; } });
+            Object.defineProperty(xhr, "response", { configurable: true, get: function () { return "{}"; } });
+          } catch (e) {}
+          try { xhr.dispatchEvent(new Event("readystatechange")); } catch (e) {}
+          try { xhr.dispatchEvent(new Event("load")); } catch (e) {}
+          try { xhr.dispatchEvent(new Event("loadend")); } catch (e) {}
+        }, 0);
+      };
+
       function hook(name) {
         var current = window[name];
         try { scrub(current, 0); } catch (e) {}
@@ -101,19 +145,26 @@ enum YouTubeAdBlock {
       if (document.documentElement) hideSlots();
       document.addEventListener("DOMContentLoaded", hideSlots);
 
-      setInterval(function () {
-        var player = document.querySelector(".html5-video-player.ad-showing");
-        if (!player) return;
-        var video = player.querySelector("video");
-        if (video) {
-          video.muted = true;
-          if (isFinite(video.duration) && video.duration > 0) video.currentTime = video.duration;
+      function tick() {
+        var delay = 2000;
+        if (document.visibilityState !== "hidden") {
+          var player = document.querySelector(".html5-video-player.ad-showing");
+          if (player) {
+            delay = 500;
+            var video = player.querySelector("video");
+            if (video) {
+              video.muted = true;
+              if (isFinite(video.duration) && video.duration > 0) video.currentTime = video.duration;
+            }
+            var skip = player.querySelector(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button");
+            if (skip) skip.click();
+            var close = player.querySelector(".ytp-ad-overlay-close-button");
+            if (close) close.click();
+          }
         }
-        var skip = player.querySelector(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button");
-        if (skip) skip.click();
-        var close = player.querySelector(".ytp-ad-overlay-close-button");
-        if (close) close.click();
-      }, 500);
+        setTimeout(tick, delay);
+      }
+      tick();
     })();
     """
 
@@ -131,9 +182,16 @@ enum YouTubeAdBlock {
     ]
     """
 
-    static var pageScript: WKUserScript {
-        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
-    }
+    /// Parsed only in YouTube frames. Other iframes never see this source.
+    static let pageScript: WKUserScript = FilteredUserScript.make(
+        source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page,
+        include: [
+            "*://*.youtube.com/*",
+            "*://youtube.com/*",
+            "*://*.youtube-nocookie.com/*",
+            "*://youtube-nocookie.com/*",
+            "*://youtu.be/*",
+        ])
 
     static func isYouTubeHost(_ host: String) -> Bool {
         let host = host.lowercased()

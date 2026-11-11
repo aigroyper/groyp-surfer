@@ -8,7 +8,7 @@ final class ViewportMetricsTests: XCTestCase {
         let script = ViewportMetrics.pageScript
         XCTAssertEqual(script.source, ViewportMetrics.pageSource)
         XCTAssertEqual(script.injectionTime, .atDocumentStart)
-        XCTAssertFalse(script.isForMainFrameOnly)
+        XCTAssertTrue(script.isForMainFrameOnly)
     }
 
     /// A page script that runs Rumble's width check must see a positive outer width.

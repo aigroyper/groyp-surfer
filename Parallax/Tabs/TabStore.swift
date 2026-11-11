@@ -71,6 +71,10 @@ final class TabStore: ObservableObject, TabHost {
     private var primeVideoAdsObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
+    /// The one background tab left playing. Every other hidden tab has its media suspended.
+    private var backgroundAudioID: UUID?
+    /// Newest deselect that was allowed to keep playing. Older callbacks cannot steal it.
+    private var backgroundAudioSerial = 0
     private var terminateObserver: NSObjectProtocol?
     /// Called instead of closing when the only tab left is a start page (the live app quits).
     /// Nil keeps the old behaviour of leaving a fresh start page, which tests rely on.
@@ -184,10 +188,14 @@ final class TabStore: ObservableObject, TabHost {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         isSettingsVisible = false
         if selectedID != tab.id {
-            selectedTab?.autofill = nil
+            let previous = selectedTab
+            previous?.autofill = nil
             selectedID = tab.id
             scheduleSave()
+            if let previous { park(previous) }
         }
+        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        tab.resumeFromHidden()
         tab.activate()
     }
 
@@ -221,6 +229,8 @@ final class TabStore: ObservableObject, TabHost {
             quit()
             return
         }
+        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        tab.rememberInteraction()
         if let record = tab.sessionRecord() {
             closedTabs.append(ClosedTab(url: record.url, title: record.title, index: index, pinned: record.pinned,
                                          trail: record.trail, trailIndex: record.trailIndex, interaction: record.interaction))
@@ -313,8 +323,48 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
-    func pollAudio() {
-        for tab in tabs where !tab.isStartPage { tab.refreshAudible() }
+    /// Speaker icon for the visible tab, and a check that the one background player is still going.
+    /// Hidden quiet tabs are not asked. That request would wake a suspended web process.
+    func sampleVisibleAudio() {
+        if let selected = selectedTab, !selected.isStartPage {
+            selected.refreshAudible()
+        }
+        guard let id = backgroundAudioID, id != selectedID,
+              let tab = tabs.first(where: { $0.id == id }) else { return }
+        tab.refreshAudible { [weak self] playing in
+            guard let self, self.backgroundAudioID == id else { return }
+            if !playing {
+                self.backgroundAudioID = nil
+                tab.suspendBecauseHidden()
+            }
+        }
+    }
+
+    /// A deselected tab keeps playing only when it was already playing, and only one of those.
+    private func park(_ tab: BrowserTab) {
+        backgroundAudioSerial += 1
+        let serial = backgroundAudioSerial
+        tab.refreshAudible { [weak self] playing in
+            guard let self, self.selectedID != tab.id else { return }
+            if playing, serial >= self.backgroundAudioSerial {
+                if let old = self.backgroundAudioID, old != tab.id,
+                   let other = self.tabs.first(where: { $0.id == old }) {
+                    other.suspendBecauseHidden()
+                }
+                self.backgroundAudioID = tab.id
+                self.backgroundAudioSerial = serial
+                tab.resumeFromHidden()
+            } else {
+                if self.backgroundAudioID == tab.id { self.backgroundAudioID = nil }
+                tab.suspendBecauseHidden()
+            }
+        }
+    }
+
+    /// Refresh interaction blobs, then write the session. Used when the window resigns and on a slow timer.
+    func rememberInteractions() {
+        for tab in tabs { tab.rememberInteraction() }
+        saveNow()
     }
 
     func tabSearchHits() -> [TabSearchHit] {
@@ -692,7 +742,5 @@ final class TabStore: ObservableObject, TabHost {
         if args.contains("-NGAutomation") { return }
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         AgentServer.shared.start(store: self)
-        TunnelLauncher.shared.start()
-        grokPanel.startBridge()
     }
 }

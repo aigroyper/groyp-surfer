@@ -22,7 +22,7 @@ enum AgentActions {
         case "new_tab":
             let url = (args["url"] as? String).flatMap(httpURL)
             let tab = store.newTab(url: url, focusAddressBar: false)
-            let ready = url != nil ? await settle(tab.webView) : true
+            let ready = url != nil ? await settle(tab) : true
             var body = tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)
             body["ready"] = ready
             return ["ok": true, "tab": body, "ready": ready]
@@ -40,20 +40,20 @@ enum AgentActions {
             guard let tab else { return error("No tab") }
             store.select(tab)
             tab.load(url)
-            let ready = await settle(tab.webView)
+            let ready = await settle(tab)
             return ["ok": true, "url": url.absoluteString, "tab": tab.id.uuidString, "ready": ready]
         case "back":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.goBack()
-            return ["ok": true, "ready": await settle(tab.webView)]
+            return ["ok": true, "ready": await settle(tab)]
         case "forward":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.goForward()
-            return ["ok": true, "ready": await settle(tab.webView)]
+            return ["ok": true, "ready": await settle(tab)]
         case "reload":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.reload()
-            return ["ok": true, "ready": await settle(tab.webView)]
+            return ["ok": true, "ready": await settle(tab)]
         case "stop":
             guard let tab = page(args, store: store) else { return error("No tab") }
             tab.stop()
@@ -166,11 +166,12 @@ enum AgentActions {
 
     private enum Surface {
         case tab(BrowserTab)
-        var webView: WKWebView {
+        var tab: BrowserTab {
             switch self {
-            case .tab(let tab): tab.webView
+            case .tab(let tab): tab
             }
         }
+        var webView: WKWebView { tab.webView }
     }
 
     /// A tab id, 1-based index, or the selected tab. The assistant column is not a surface.
@@ -219,21 +220,26 @@ enum AgentActions {
         return nil
     }
 
-    /// Waits until the main frame has stopped loading. `ready` is false when that does not happen in time.
-    private static func settle(_ webView: WKWebView) async -> Bool {
+    /// Waits until the main frame has painted. `ready` is false when that does not happen in time.
+    /// A document that is only waiting on subframes counts as ready.
+    private static func settle(_ tab: BrowserTab) async -> Bool {
         try? await Task.sleep(nanoseconds: 50_000_000)
         let start = Date()
         while Date().timeIntervalSince(start) < 12 {
-            if !webView.isLoading {
-                let state = await evalRaw("document.readyState", webView: webView, isolated: true)
-                if state == "complete" || state == nil {
+            if tab.mainFramePainted {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                return tab.mainFramePainted
+            }
+            if !tab.webView.isLoading {
+                let state = await evalRaw("document.readyState", webView: tab.webView, isolated: true)
+                if state == "complete" || state == "interactive" || state == nil {
                     try? await Task.sleep(nanoseconds: 120_000_000)
-                    return !webView.isLoading
+                    return tab.mainFramePainted || !tab.webView.isLoading
                 }
             }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
-        return false
+        return tab.mainFramePainted
     }
 
     // MARK: Page scripting
@@ -317,7 +323,7 @@ enum AgentActions {
       return JSON.stringify({
         title: document.title || "",
         url: location.href,
-        ready: document.readyState === "complete",
+        ready: document.readyState !== "loading",
         text,
         frames,
         elements
@@ -371,7 +377,7 @@ enum AgentActions {
         })()
         """
         var result = await jsonResult(js, webView: surface.webView, isolated: true)
-        result["ready"] = await settle(surface.webView)
+        result["ready"] = await settle(surface.tab)
         return result
     }
 

@@ -45,6 +45,8 @@ final class PrimeVideoAdBlockTests: XCTestCase {
         XCTAssertTrue(source.contains("HTMLMediaElement.prototype"))
         XCTAssertTrue(source.contains("type === \"Main\""))
         XCTAssertTrue(source.contains("getVideoAds"))
+        XCTAssertTrue(source.contains("budget("))
+        XCTAssertTrue(source.contains("1200"))
         XCTAssertTrue(source.contains("SupplementalProperty"))
         XCTAssertTrue(source.contains("currentTime"))
     }

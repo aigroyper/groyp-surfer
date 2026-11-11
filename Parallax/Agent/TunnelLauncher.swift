@@ -12,7 +12,8 @@ final class TunnelLauncher: ObservableObject {
     @Published private(set) var signedIn = false
     @Published private(set) var lastCall: Date?
 
-    private var poll: Timer?
+    private var observers = 0
+    private let watch = DirectoryWatch()
 
     private static var supportDirectory: URL {
         AgentServer.statusFile.deletingLastPathComponent()
@@ -28,20 +29,30 @@ final class TunnelLauncher: ObservableObject {
             .appendingPathComponent("start-grok-tunnel")
     }
 
+    /// Launches cloudflared if the hook is installed. Does not poll. The connector page watches the file.
     func start() {
         refresh()
         refreshAccount()
-        if poll == nil {
-            poll = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
-        }
         guard let hook = hookURL, FileManager.default.isExecutableFile(atPath: hook.path),
               let task = try? NSUserUnixTask(url: hook) else {
             if url == nil { detail = "Run scripts/install.sh once, then update from source" }
             return
         }
         task.execute(withArguments: []) { _ in }
+    }
+
+    /// Settings → connector is on screen. Starts the tunnel and watches tunnel.json until it closes.
+    func beginObserving() {
+        start()
+        observers += 1
+        guard observers == 1 else { return }
+        watch.start(directory: Self.supportDirectory) { [weak self] in self?.refresh() }
+    }
+
+    func endObserving() {
+        observers = max(0, observers - 1)
+        guard observers == 0 else { return }
+        watch.stop()
     }
 
     /// Asks the hook to replace the running tunnel. Used after a named-tunnel config is added.

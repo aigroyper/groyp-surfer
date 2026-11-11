@@ -36,6 +36,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         super.init()
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: Self.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
+        contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
         applySettings()
     }
 
@@ -45,6 +46,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         // Installed first, and always: page scripts read outerWidth during their own startup.
         contentController.addUserScript(ViewportMetrics.pageScript)
         contentController.addUserScript(LinkContext.pageScript)
+        contentController.addUserScript(PagePaint.pageScript)
         if settings.passwordManagerActive {
             contentController.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentEnd,
                                                          forMainFrameOnly: true, in: .defaultClient))
@@ -68,6 +70,12 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == LinkContext.handlerName {
             handleLink(message)
+            return
+        }
+        if message.name == PagePaint.handlerName {
+            guard message.frameInfo.isMainFrame, let webView = message.webView,
+                  let tab = tabForWebView?(webView) else { return }
+            tab.noteMainFramePainted()
             return
         }
         guard message.name == Self.handlerName,

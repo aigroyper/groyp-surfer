@@ -36,7 +36,7 @@ struct ToolbarView: View {
         .frame(height: 46)
         .background(Theme.chrome)
         .overlay(alignment: .bottom) {
-            LoadingLine(progress: tab.progress, isLoading: tab.isLoading)
+            LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
         }
     }
 }

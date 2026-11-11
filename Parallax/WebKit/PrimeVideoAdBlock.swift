@@ -137,6 +137,33 @@ enum PrimeVideoAdBlock {
         try { return new XMLSerializer().serializeToString(dom); } catch (e) { return null; }
       }
 
+      // Resolves with `fallback` when `promise` does not settle in time, so an ad
+      // decision the player is awaiting cannot hold playback.
+      function budget(promise, ms, fallback) {
+        return new Promise(function (resolve) {
+          var done = false;
+          var timer = setTimeout(function () {
+            if (done) return;
+            done = true;
+            resolve(fallback);
+          }, ms);
+          Promise.resolve(promise).then(function (value) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(value);
+          }, function () {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(fallback);
+          });
+        });
+      }
+      function emptyAds() {
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+
       function rewrite(url, text) {
         if (typeof text !== "string" || !text) return null;
         var address = String(url || "");
@@ -187,7 +214,9 @@ enum PrimeVideoAdBlock {
         var url = "";
         try { url = response.url || ""; } catch (e) {}
         if (!interesting(url)) return readJSON.apply(response, arguments);
-        return response.text().then(function (text) {
+        var ads = /getVideoAds/i.test(url);
+        return budget(response.clone().text(), 1500, null).then(function (text) {
+          if (text == null) return ads ? {} : readJSON.apply(response, arguments);
           var next = rewrite(url, text);
           return parse(next == null ? text : next);
         });
@@ -196,15 +225,28 @@ enum PrimeVideoAdBlock {
       var nativeFetch = global.fetch;
       if (typeof nativeFetch === "function") {
         var wrappedFetch = spoof(function () {
-          return nativeFetch.apply(this, arguments).then(function (response) {
-            var url = "";
-            try { url = response.url || ""; } catch (e) {}
+          var requested = "";
+          try {
+            var input = arguments[0];
+            requested = typeof input === "string" ? input : (input && input.url) || "";
+          } catch (e) {}
+          var ads = /getVideoAds/i.test(requested);
+          var pending = nativeFetch.apply(this, arguments);
+          if (!ads && !interesting(requested)) return pending;
+          return budget(pending, ads ? 1200 : 4000, null).then(function (response) {
+            if (!response) {
+              if (ads) return emptyAds();
+              return Promise.reject(new TypeError("Load failed"));
+            }
+            var url = requested;
+            try { if (response.url) url = response.url; } catch (e) {}
             if (!interesting(url)) return response;
-            return response.clone().text().then(function (text) {
+            return budget(response.clone().text(), 1500, null).then(function (text) {
+              if (text == null) return ads ? copyResponse(response, "{}") : response;
               var next = rewrite(url, text);
               if (next == null) return response;
               return copyResponse(response, next);
-            }, function () { return response; });
+            });
           });
         }, nativeFetch);
         try { global.fetch = wrappedFetch; } catch (e) {}
@@ -339,29 +381,40 @@ enum PrimeVideoAdBlock {
         boosted = null;
       }
 
-      setInterval(function () {
-        var ad;
-        try { ad = findAdClock(); } catch (e) { return; }
-        if (!ad) { pending = null; restore(); return; }
-        var root = ad.node.closest ? (ad.node.closest("[class*='atvwebplayersdk']") || document) : document;
-        var skip = root.querySelector && root.querySelector("[class*='ad-skip'], [class*='skip-button'], [class*='skippable']");
-        if (skip) skip.click();
-        var video = findVideo(ad.node);
-        if (!video) return;
-        var now = readTime ? readTime.call(video) : video.currentTime;
-        if (pending && pending.video === video && !(now > pending.before + 0.5)) {
-          if (boosted !== video) {
-            savedRate = video.playbackRate || 1;
-            savedMuted = !!video.muted;
-            boosted = video;
+      function tick() {
+        var delay = 2000;
+        if (document.visibilityState !== "hidden") {
+          var ad = null;
+          try { ad = findAdClock(); } catch (e) {}
+          if (!ad) {
+            pending = null;
+            restore();
+          } else {
+            delay = 300;
+            var root = ad.node.closest ? (ad.node.closest("[class*='atvwebplayersdk']") || document) : document;
+            var skip = root.querySelector && root.querySelector("[class*='ad-skip'], [class*='skip-button'], [class*='skippable']");
+            if (skip) skip.click();
+            var video = findVideo(ad.node);
+            if (video) {
+              var now = readTime ? readTime.call(video) : video.currentTime;
+              if (pending && pending.video === video && !(now > pending.before + 0.5)) {
+                if (boosted !== video) {
+                  savedRate = video.playbackRate || 1;
+                  savedMuted = !!video.muted;
+                  boosted = video;
+                }
+                try { video.muted = true; video.playbackRate = 16; } catch (e) {}
+              } else if (pending && now > pending.before + 0.5) {
+                restore();
+              }
+              seekPast(video, ad.seconds);
+              pending = { video: video, before: now };
+            }
           }
-          try { video.muted = true; video.playbackRate = 16; } catch (e) {}
-        } else if (pending && now > pending.before + 0.5) {
-          restore();
         }
-        seekPast(video, ad.seconds);
-        pending = { video: video, before: now };
-      }, 300);
+        setTimeout(tick, delay);
+      }
+      tick();
     })();
     """#
 
@@ -376,9 +429,17 @@ enum PrimeVideoAdBlock {
     ]
     """
 
-    static var pageScript: WKUserScript {
-        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
-    }
+    /// Parsed only on Prime Video and Amazon video pages. Shopping pages and other sites skip it.
+    static let pageScript: WKUserScript = FilteredUserScript.make(
+        source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page,
+        include: [
+            "*://*.primevideo.com/*",
+            "*://primevideo.com/*",
+            "*://*.amazon.*/gp/video*",
+            "*://*.amazon.*/Amazon-Video*",
+            "*://*.amazon.*/amazon-video*",
+            "*://*.amazon.*/primevideo*",
+        ])
 
     static func isPrimeVideoPage(_ url: URL?) -> Bool {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
