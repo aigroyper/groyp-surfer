@@ -2,47 +2,32 @@ import XCTest
 @testable import Parallax
 
 final class AgentPermissionTests: XCTestCase {
-    func testLocalCallerSkipsTheGate() {
-        let choice = AgentPermission.decide(tool: "click", caller: .local, host: "example.com", allowedHosts: [], tunnelEval: false)
-        XCTAssertEqual(choice, .allow)
-    }
-
-    func testTunnelReadsPassAndClicksAsk() {
-        XCTAssertEqual(AgentPermission.decide(tool: "read_page", caller: .tunnel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", caller: .tunnel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "click", caller: .tunnel, host: "example.com", allowedHosts: [], tunnelEval: false), .ask)
+    func testEveryCallerAsksBeforeAClick() {
+        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: [], paused: false), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "read_page", host: "example.com", allowedHosts: [], paused: false), .ask)
+        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", host: "example.com", allowedHosts: [], paused: false), .ask)
     }
 
     func testAllowedHostSkipsTheAsk() {
-        let choice = AgentPermission.decide(tool: "navigate", caller: .tunnel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false)
+        let choice = AgentPermission.decide(tool: "navigate", host: "example.com", allowedHosts: ["example.com"], paused: false)
         XCTAssertEqual(choice, .allow)
     }
 
-    func testTunnelScriptIsOffUntilTheSettingIsOn() {
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .tunnel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false), .deny)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .tunnel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: true), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .tunnel, host: "example.com", allowedHosts: [], tunnelEval: true), .ask)
+    func testScriptsStayOff() {
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: ["example.com"], paused: false), .deny)
+        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: [], paused: false), .deny)
     }
 
-    func testPanelAsksOnClickAndAllowsReads() {
-        XCTAssertEqual(AgentPermission.decide(tool: "click", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "read_page", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "navigate", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false), .allow)
+    func testPauseDeniesEveryTool() {
+        XCTAssertEqual(AgentPermission.decide(tool: "list_tabs", host: "example.com", allowedHosts: ["example.com"], paused: true), .deny)
+        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: ["example.com"], paused: true), .deny)
     }
 
-    func testPanelScriptStaysOffUntilTheConnectorSettingIsOn() {
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: false), .deny)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: ["example.com"], tunnelEval: true), .allow)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", caller: .panel, host: "example.com", allowedHosts: [], tunnelEval: true), .ask)
-    }
-
-    func testLocalCallerStillSkipsWhenTheHeaderIsMissing() {
-        XCTAssertEqual(AgentCaller.fromViaHeader(nil), .local)
-        XCTAssertEqual(AgentCaller.fromViaHeader("local"), .local)
-        XCTAssertEqual(AgentCaller.fromViaHeader("tunnel"), .tunnel)
-        XCTAssertEqual(AgentCaller.fromViaHeader(" panel "), .panel)
-        XCTAssertEqual(AgentPermission.decide(tool: "click", caller: .local, host: "example.com", allowedHosts: [], tunnelEval: false), .allow)
+    func testAViaHeaderDoesNotChooseTheCaller() {
+        XCTAssertEqual(AgentCaller.fromHTTP(via: nil), .local)
+        XCTAssertEqual(AgentCaller.fromHTTP(via: "tunnel"), .local)
+        XCTAssertEqual(AgentCaller.fromHTTP(via: "panel"), .local)
+        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: [], paused: false), .ask)
     }
 
     func testHostStripsWWW() {
@@ -63,7 +48,7 @@ final class AgentPermissionTests: XCTestCase {
         XCTAssertTrue(text.contains("https://shop.example/item"))
         XCTAssertTrue(text.contains("Page text:"))
         XCTAssertTrue(text.contains("e1 button Add to cart"))
-        XCTAssertTrue(text.contains("Parallax connector"))
+        XCTAssertTrue(text.contains("Parallax panel"))
         XCTAssertFalse(text.contains("data:image"))
         XCTAssertLessThanOrEqual(text.count, page.count)
         XCTAssertTrue(text.hasSuffix("…") || text.contains("…\n"))
@@ -78,27 +63,23 @@ final class AgentPermissionTests: XCTestCase {
             controls: []
         )
         XCTAssertFalse(text.contains("Page text:"))
-        XCTAssertTrue(text.contains("Parallax connector"))
+        XCTAssertTrue(text.contains("Parallax panel"))
     }
 
     func testPromptWithoutAPageIsJustTheQuestion() {
         XCTAssertEqual(GrokPrompt.message(question: "  hello  ", title: nil, pageURL: nil, controls: []), "hello")
     }
 
-    func testTokenSurvivesAndTunnelURLKeepsItsHost() throws {
+    func testTokenSurvivesRotationAndIsNotWrittenIntoAURL() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let first = AgentCredential.loadOrCreate(in: directory)
         XCTAssertEqual(AgentCredential.loadOrCreate(in: directory), first)
-        let tunnel = directory.appendingPathComponent("tunnel.json")
-        let body = try JSONSerialization.data(withJSONObject: ["url": "https://parallax.example/sse?token=old", "stable": true])
-        try body.write(to: tunnel)
         let rotated = AgentCredential.rotate(in: directory)
         XCTAssertNotEqual(rotated, first)
-        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: tunnel)) as? [String: Any]
-        let url = saved?["url"] as? String ?? ""
-        XCTAssertTrue(url.hasPrefix("https://parallax.example/sse?"))
-        XCTAssertTrue(url.contains("token=\(rotated)"))
-        XCTAssertEqual(saved?["stable"] as? Bool, true)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.map(\.lastPathComponent).sorted(), ["token.json"])
+        let saved = try String(contentsOf: directory.appendingPathComponent("token.json"), encoding: .utf8)
+        XCTAssertFalse(saved.contains("http"))
         try? FileManager.default.removeItem(at: directory)
     }
 }

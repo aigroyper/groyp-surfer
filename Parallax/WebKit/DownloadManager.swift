@@ -87,13 +87,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             panel.directoryURL = downloads
         }
 
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let url = self?.chosenURL(panel) else {
-                item?.state = .cancelled
-                completionHandler(nil) // cancels the download
-                self?.onNotice?(Notice(text: "Download cancelled", symbol: "xmark.circle", kind: .info))
-                return
-            }
+        let commit: (URL) -> Void = { url in
             // NSSavePanel already asked the user to confirm replacing an existing file;
             // WKDownload refuses to overwrite, so remove it first.
             if FileManager.default.fileExists(atPath: url.path) {
@@ -113,6 +107,34 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
                 }
             }
             completionHandler(url)
+        }
+
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .OK, let url = self.chosenURL(panel) else {
+                item?.state = .cancelled
+                completionHandler(nil) // cancels the download
+                self?.onNotice?(Notice(text: "Download cancelled", symbol: "xmark.circle", kind: .info))
+                return
+            }
+            let name = url.lastPathComponent
+            #if DEBUG
+            let skipDangerConfirm = self.debugAutoSaveDirectory != nil
+            #else
+            let skipDangerConfirm = false
+            #endif
+            if DownloadSafety.isDangerous(filename: name), !skipDangerConfirm {
+                self.confirmDangerous(filename: name, window: NSApp.keyWindow ?? NSApp.mainWindow) { [weak self] proceed in
+                    if proceed {
+                        commit(url)
+                    } else {
+                        item?.state = .cancelled
+                        completionHandler(nil)
+                        self?.onNotice?(Notice(text: "Download cancelled", symbol: "xmark.circle", kind: .info))
+                    }
+                }
+            } else {
+                commit(url)
+            }
         }
 
         #if DEBUG
@@ -142,11 +164,32 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         return panel.url
     }
 
+    /// Cancel is the first button, so Return does not save an installer or a script.
+    private func confirmDangerous(filename: String, window: NSWindow?, proceed: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "“\(filename)” can change your Mac"
+        alert.informativeText = "This is a program, installer, script, or web page. Parallax will not open it. Download it only if you trust the site."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Download")
+        let answer: (NSApplication.ModalResponse) -> Void = { response in
+            proceed(response == .alertSecondButtonReturn)
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: answer)
+        } else {
+            answer(alert.runModal())
+        }
+    }
+
     func downloadDidFinish(_ download: WKDownload) {
         guard let item = itemsByDownload.removeValue(forKey: ObjectIdentifier(download)) else { return }
         item.progressObservation = nil
         item.fraction = 1
         item.state = .finished
+        if let destination = item.destination {
+            DownloadSafety.applyQuarantine(to: destination, host: item.sourceURL?.host ?? "")
+        }
         onNotice?(Notice(text: "Downloaded “\(item.filename)”", symbol: "checkmark.circle.fill", kind: .success,
                          actionTitle: "Show in Finder", action: { [weak self, weak item] in
                              if let item { self?.reveal(item) }

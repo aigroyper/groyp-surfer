@@ -65,6 +65,7 @@ enum WebViewFactory {
         // Default policy allows playback only while muted. Every site may play with sound
         // without a click on that document. Pages that set muted themselves stay muted.
         MediaAutoplay.allowAudiblePlayback(config)
+        WebCapability.enable(config)
         if #available(macOS 15.0, *) {
             config.upgradeKnownHostsToHTTPS = true
         }
@@ -80,6 +81,7 @@ enum WebViewFactory {
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         MediaAutoplay.allowAudiblePlayback(configuration)
+        WebCapability.enable(configuration)
         let wv = WKWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
@@ -88,5 +90,23 @@ enum WebViewFactory {
         if #available(macOS 13.3, *) { wv.isInspectable = true }
         #endif
         return wv
+    }
+}
+
+/// Turns on WebKit features that stay off unless the app asks.
+/// Missing selectors are skipped. Passkeys use the system sheet when a site asks.
+enum WebCapability {
+    static func enable(_ configuration: WKWebViewConfiguration) {
+        setFlag("_setWebAuthenticationEnabled:", on: configuration.preferences)
+        setFlag("setAllowsPictureInPictureMediaPlayback:", on: configuration)
+    }
+
+    private static func setFlag(_ selector: String, on object: NSObject) {
+        let sel = NSSelectorFromString(selector)
+        guard let method = class_getInstanceMethod(object_getClass(object), sel) else { return }
+        let function = unsafeBitCast(
+            method_getImplementation(method),
+            to: (@convention(c) (AnyObject, Selector, Bool) -> Void).self)
+        function(object, sel, true)
     }
 }

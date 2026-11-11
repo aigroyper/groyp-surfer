@@ -21,7 +21,7 @@ Environment: `GROK_HOME=<panel grok-home>`.
 
 A live turn called `use_tool` → `parallax-panel__list_tabs`. The wrapper's stamp file was written, and Parallax returned the open tab. `end.sessionId` was `01a1b97a-1fab-75c2-8162-309e5b760a6d`. A second turn with `--resume` and that id answered `1`, the count from the first turn.
 
-The wrapper sets `PARALLAX_VIA=panel`. `parallax-mcp.py` sends `X-Parallax-Via: panel`. `AgentCaller.fromViaHeader` maps that to `.panel`. The running app was still the previous build, so this live call was not labeled `.panel` inside that process. The header is covered by `scripts/test_parallax_panel.py`.
+`parallax-panel-mcp.py` asks the panel bridge to run each tool. The app performs it and the bridge returns the result. A via header is not a credential.
 
 ## Claude Code 2.1.319
 

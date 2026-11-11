@@ -9,7 +9,6 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -157,52 +156,63 @@ def test_ndjson_turn_delta_and_done():
         subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
 
 
-def test_wrapper_sets_panel_via():
-    seen = {}
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            seen["via"] = self.headers.get("X-Parallax-Via")
-            seen["auth"] = self.headers.get("Authorization")
-            body = b'{"ok": true, "tabs": []}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, fmt, *args):
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    private = Path(os.environ["TMPDIR"]) / f"px-panel-via-{os.getpid()}"
+def test_panel_mcp_asks_the_bridge_to_run_the_tool():
+    private = Path(os.environ["TMPDIR"]) / f"px-panel-call-{os.getpid()}"
     private.mkdir(parents=True)
-    agent = private / "agent.json"
-    agent.write_text(json.dumps({"port": server.server_address[1], "token": "abc"}))
-    child = private / "child.py"
-    child.write_text("import os\nprint(os.environ.get('PARALLAX_VIA', ''))\n")
-    before = USER_CONFIG.read_bytes() if USER_CONFIG.exists() else None
+    (private / "agent.json").write_text(json.dumps({"port": 1, "token": "test-token"}))
+    env = os.environ.copy()
+    env["PARALLAX_PANEL_DIR"] = str(private)
+    proc = subprocess.Popen([sys.executable, str(PANEL)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
-        env = os.environ.copy()
-        env["PARALLAX_MCP_SCRIPT"] = str(child)
-        out = subprocess.run([sys.executable, str(WRAPPER)], env=env, capture_output=True, text=True, timeout=5)
-        assert out.stdout.strip() == "panel"
+        deadline = time.time() + 5
+        status = None
+        while time.time() < deadline:
+            path = private / "panel.json"
+            if path.exists():
+                status = json.loads(path.read_text())
+                if status.get("port"):
+                    break
+            time.sleep(0.05)
+        assert status and status["token"] == "test-token"
+        app = socket.create_connection(("127.0.0.1", status["port"]), timeout=5)
+        app.sendall((json.dumps({"type": "attach", "token": "test-token"}) + "\n").encode())
+        time.sleep(0.1)
 
-        env = os.environ.copy()
-        env["PARALLAX_AGENT_FILE"] = str(agent)
+        def answer():
+            buf = b""
+            app.settimeout(5)
+            while b"\n" not in buf:
+                chunk = app.recv(65536)
+                if not chunk:
+                    return
+                buf += chunk
+            call = json.loads(buf.split(b"\n", 1)[0])
+            assert call["type"] == "tool_call"
+            assert call["name"] == "list_tabs"
+            app.sendall((json.dumps({
+                "type": "tool_result", "token": "test-token", "id": call["id"],
+                "result": {"ok": True, "tabs": []},
+            }) + "\n").encode())
+
+        threading.Thread(target=answer, daemon=True).start()
+        mcp_env = os.environ.copy()
+        mcp_env["PARALLAX_PANEL_FILE"] = str(private / "panel.json")
         message = json.dumps({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "list_tabs", "arguments": {}},
         }) + "\n"
-        subprocess.run([sys.executable, str(WRAPPER)], input=message, env=env, capture_output=True, text=True, timeout=5)
-        assert seen.get("via") == "panel"
-        assert seen.get("auth") == "Bearer abc"
-        if before is not None:
-            assert USER_CONFIG.read_bytes() == before
+        out = subprocess.run(
+            [sys.executable, str(WRAPPER)], input=message, env=mcp_env,
+            capture_output=True, text=True, timeout=8,
+        )
+        assert "ok" in out.stdout and "tabs" in out.stdout, out.stdout + out.stderr
+        app.close()
     finally:
-        server.shutdown()
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
         subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
 
 
@@ -210,7 +220,7 @@ def main():
     test_argv_and_home_leave_the_user_server_alone()
     test_parser_appends_deltas_and_updates_a_tool()
     test_ndjson_turn_delta_and_done()
-    test_wrapper_sets_panel_via()
+    test_panel_mcp_asks_the_bridge_to_run_the_tool()
     print("ok")
 
 

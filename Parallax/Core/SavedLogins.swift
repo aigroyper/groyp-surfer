@@ -8,6 +8,40 @@ struct SavedLogin: Codable, Identifiable, Equatable, Hashable {
     var password: String
     var created = Date()
     var lastUsed: Date?
+    /// Personal or Work. Missing on older vaults, which means Personal.
+    var profile: String?
+
+    init(id: UUID = UUID(), site: String, username: String, password: String,
+         created: Date = Date(), lastUsed: Date? = nil, profile: String? = nil) {
+        self.id = id
+        self.site = site
+        self.username = username
+        self.password = password
+        self.created = created
+        self.lastUsed = lastUsed
+        self.profile = profile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, site, username, password, created, lastUsed, profile
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        site = try c.decode(String.self, forKey: .site)
+        username = try c.decode(String.self, forKey: .username)
+        password = try c.decode(String.self, forKey: .password)
+        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
+    }
+
+    var matchesPersonal: Bool { (profile ?? BrowserProfile.personal.rawValue) == BrowserProfile.personal.rawValue }
+
+    func offered(in window: BrowserProfile) -> Bool {
+        (profile ?? BrowserProfile.personal.rawValue) == window.rawValue
+    }
 }
 
 /// Everything the encrypted vault holds.
@@ -61,14 +95,14 @@ enum CandidateDecision: Equatable {
 }
 
 extension VaultContents {
-    func logins(forSite site: String) -> [SavedLogin] {
-        logins.filter { $0.site == site }
+    func logins(forSite site: String, window: BrowserProfile? = nil) -> [SavedLogin] {
+        logins.filter { $0.site == site && (window == nil || $0.offered(in: window!)) }
             .sorted { ($0.lastUsed ?? $0.created) > ($1.lastUsed ?? $1.created) }
     }
 
-    func decide(_ c: LoginCandidate) -> CandidateDecision {
+    func decide(_ c: LoginCandidate, window: BrowserProfile? = nil) -> CandidateDecision {
         guard !c.password.isEmpty else { return .ignore }
-        let existing = logins.filter { $0.site == c.site }
+        let existing = logins.filter { $0.site == c.site && (window == nil || $0.offered(in: window!)) }
         if let same = existing.first(where: { $0.username == c.username }) {
             return same.password == c.password ? .alreadySaved(existing: same) : .offerUpdate(existing: same)
         }
@@ -82,13 +116,17 @@ extension VaultContents {
 
     /// Adds or replaces (same site + username) a login. Returns the stored login.
     @discardableResult
-    mutating func upsert(site: String, username: String, password: String, now: Date = Date()) -> SavedLogin {
-        if let i = logins.firstIndex(where: { $0.site == site && $0.username == username }) {
+    mutating func upsert(site: String, username: String, password: String, now: Date = Date(), profile: String? = nil) -> SavedLogin {
+        let window = profile ?? BrowserProfile.personal.rawValue
+        if let i = logins.firstIndex(where: {
+            $0.site == site && $0.username == username && $0.offered(in: BrowserProfile(rawValue: window) ?? .personal)
+        }) {
             logins[i].password = password
             logins[i].lastUsed = now
+            logins[i].profile = profile
             return logins[i]
         }
-        let login = SavedLogin(site: site, username: username, password: password, created: now, lastUsed: now)
+        let login = SavedLogin(site: site, username: username, password: password, created: now, lastUsed: now, profile: profile)
         logins.append(login)
         neverSave.removeAll { $0 == site }
         return login
@@ -178,14 +216,17 @@ enum LoginCSV {
 }
 
 extension VaultContents {
-    mutating func importEntries(_ entries: [LoginCSV.Entry], skipped: Int, now: Date = Date()) -> LoginImportResult {
+    mutating func importEntries(_ entries: [LoginCSV.Entry], skipped: Int, now: Date = Date(), profile: String? = nil) -> LoginImportResult {
         var result = LoginImportResult(skipped: skipped)
+        let window = BrowserProfile(rawValue: profile ?? BrowserProfile.personal.rawValue) ?? .personal
         for e in entries {
-            if let i = logins.firstIndex(where: { $0.site == e.site && $0.username == e.username }) {
+            if let i = logins.firstIndex(where: {
+                $0.site == e.site && $0.username == e.username && $0.offered(in: window)
+            }) {
                 if logins[i].password == e.password { result.unchanged += 1 }
                 else { logins[i].password = e.password; result.updated += 1 }
             } else {
-                logins.append(SavedLogin(site: e.site, username: e.username, password: e.password, created: now))
+                logins.append(SavedLogin(site: e.site, username: e.username, password: e.password, created: now, profile: profile))
                 result.added += 1
             }
         }

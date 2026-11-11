@@ -21,6 +21,9 @@ protocol TabHost: AnyObject {
     func pageDidFinishLoading(_ tab: BrowserTab)
     func sitePolicy(for host: String) -> SitePolicy
     func rememberSite(_ choice: SiteChoice, kind: SitePermissionKind, host: String)
+    /// A new main-frame document is starting. Session-only grants end here.
+    func pageStartedLoading()
+    var profile: BrowserProfile { get }
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -30,6 +33,8 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     weak var tab: BrowserTab?
     weak var host: TabHost?
     private var externalPromptShowing = false
+    /// A navigation to load after cancelling the original one (HTTPS upgrade or tracker strip).
+    private var pendingReplacement: URL?
 
     init(host: TabHost?) { self.host = host }
 
@@ -42,7 +47,12 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if decision == .allow {
             MediaAutoplay.allowAudiblePlayback(preferences)
         }
+        let replacement = pendingReplacement
+        pendingReplacement = nil
         decisionHandler(decision, preferences)
+        if decision == .cancel, let replacement {
+            webView.load(URLRequest(url: replacement))
+        }
     }
 
     private func navigationDecision(for navigationAction: WKNavigationAction, webView: WKWebView) -> WKNavigationActionPolicy {
@@ -59,7 +69,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return .cancel
         case .allow:
-            break
+            if let replacement = replacementURL(for: url, navigation: navigationAction) {
+                pendingReplacement = replacement
+                return .cancel
+            }
         }
 
         if navigationAction.shouldPerformDownload {
@@ -75,6 +88,23 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         return .allow
+    }
+
+    /// HTTPS-only for public hosts, and tracking parameters dropped on a main-frame load.
+    /// A URL the person typed as `http://` is left on HTTP. A remembered exception is too.
+    private func replacementURL(for url: URL, navigation: WKNavigationAction) -> URL? {
+        let main = navigation.targetFrame?.isMainFrame ?? true
+        var next = url
+        if main, let stripped = NavigationPolicy.droppingTrackers(from: url) {
+            next = stripped
+        }
+        let typed = main && (tab?.consumeTypedHTTP() ?? false)
+        let key = SiteHost.key(for: next) ?? ""
+        let exception = key.isEmpty ? false : (host?.sitePolicy(for: key).allowHTTP ?? false)
+        if let https = NavigationPolicy.httpsUpgrade(of: next), !typed, !exception {
+            return https
+        }
+        return next == url ? nil : next
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
@@ -104,6 +134,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: Navigation lifecycle
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        host?.pageStartedLoading()
         tab?.loadError = nil
         tab?.noteProvisionalNavigation()
         let url = tab?.requestedURL ?? webView.url
@@ -144,6 +175,42 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.loadError = .webContentCrashed(url: webView.url ?? tab.displayURL)
     }
 
+    // Server trust stays on WebKit’s default check. Only HTTP name-and-password
+    // challenges get a sheet. Implementing this method replaces the default for
+    // every challenge, so anything else must use performDefaultHandling.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard method == NSURLAuthenticationMethodHTTPBasic
+                || method == NSURLAuthenticationMethodHTTPDigest
+                || method == NSURLAuthenticationMethodNTLM else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        if challenge.previousFailureCount > 2 {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard let host else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let space = challenge.protectionSpace
+        let who = space.host.isEmpty ? "This site" : space.host
+        var message = "\(who) asked for a name and password."
+        if let realm = space.realm, !realm.isEmpty { message += "\n\n\(realm)" }
+        if challenge.previousFailureCount > 0 { message += "\n\nThe name or password was not accepted." }
+        host.prompter.credentials(title: "Sign in to \(who)", message: message,
+                                  username: challenge.proposedCredential?.user ?? "") { username, password in
+            guard let username, let password else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            let credential = URLCredential(user: username, password: password, persistence: .forSession)
+            completionHandler(.useCredential, credential)
+        }
+    }
+
     /// WebKit calls this when the main frame has painted. The selector is private; if this
     /// system does not send it, the document-end paint script is the signal instead.
     /// First visually non-empty layout is bit 1, first paint is bit 5, first meaningful paint is bit 7.
@@ -154,9 +221,6 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab?.noteMainFramePainted()
         }
     }
-
-    // Authentication challenges (including TLS server trust) are intentionally NOT handled:
-    // WebKit's default evaluation applies, and failures surface as errors above.
 
     // MARK: Windows
 
@@ -228,6 +292,52 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 decisionHandler(.deny)
             }
         }
+    }
+
+    @available(macOS 27.0, *)
+    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard let host else { decisionHandler(.deny); return }
+        let key = SiteHost.stripWWW(origin.host)
+        let site = Self.describe(origin)
+        switch host.sitePolicy(for: key).location {
+        case .allow:
+            grantLocation(decisionHandler)
+        case .deny:
+            decisionHandler(.deny)
+        case .ask:
+            host.prompter.choose(
+                title: "Allow “\(site)” to use your location?",
+                message: "Only allow this if you trust the site. Always allow is remembered for this site.",
+                options: ["Don’t Allow", "Allow once", "Always allow"]
+            ) { [weak self] index in
+                switch index {
+                case 1:
+                    self?.grantLocation(decisionHandler)
+                case 2:
+                    self?.grantLocation { allowed in
+                        if allowed { host.rememberSite(.allow, kind: .location, host: key) }
+                        decisionHandler(allowed ? .grant : .deny)
+                    }
+                default:
+                    host.rememberSite(.deny, kind: .location, host: key)
+                    decisionHandler(.deny)
+                }
+            }
+        }
+    }
+
+    private func grantLocation(_ decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        grantLocation { [weak self] allowed in
+            if !allowed {
+                self?.host?.post(Notice(text: "Location is turned off for Parallax in System Settings", symbol: "location", kind: .info))
+            }
+            decisionHandler(allowed ? .grant : .deny)
+        }
+    }
+
+    private func grantLocation(_ done: @escaping (Bool) -> Void) {
+        LocationAccess.shared.authorize(done)
     }
 
     // MARK: JavaScript dialogs

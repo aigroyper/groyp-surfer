@@ -75,6 +75,22 @@ struct PanelTranscript: Equatable {
     }
 }
 
+/// Messages the panel bridge uses for a tool that must run inside the app.
+enum PanelBridge {
+    static func toolCall(in object: [String: Any]) -> (id: String, name: String, arguments: [String: Any])? {
+        guard (object["type"] as? String) == "tool_call" else { return nil }
+        return (
+            object["id"] as? String ?? "",
+            object["name"] as? String ?? "",
+            object["arguments"] as? [String: Any] ?? [:]
+        )
+    }
+
+    static func toolResult(id: String, token: String, result: [String: Any]) -> [String: Any] {
+        ["type": "tool_result", "id": id, "token": token, "result": result]
+    }
+}
+
 enum PanelBridgeEvent: Equatable {
     case text(id: String, delta: String)
     case tool(id: String, name: String, detail: String, state: String)
@@ -133,10 +149,12 @@ final class GrokPanelSession: ObservableObject {
     private var bridgeWatching = false
     private let statusWatch = DirectoryWatch()
     private let socket = PanelSocket()
+    /// Runs a page tool inside the app. The bridge waits for the dictionary we send back.
+    var performTool: ((String, [String: Any]) async -> [String: Any])?
 
     init(settings: BrowserSettings) {
         self.settings = settings
-        socket.onEvent = { [weak self] event in self?.receive(event) }
+        socket.onObject = { [weak self] object in self?.receiveObject(object) }
         socket.onClosed = { [weak self] in self?.bridgeClosed() }
     }
 
@@ -216,6 +234,7 @@ final class GrokPanelSession: ObservableObject {
             "session": settings.assistantSessionID, "text": outbound, "token": linkToken,
         ]
         socket.ensure(port: UInt16(port))
+        socket.send(["type": "attach", "id": id, "token": linkToken])
         socket.send(message)
     }
 
@@ -293,6 +312,19 @@ final class GrokPanelSession: ObservableObject {
             .appendingPathComponent("start-panel-bridge").path) ?? ""
     }
 
+    private func receiveObject(_ object: [String: Any]) {
+        if let call = PanelBridge.toolCall(in: object) {
+            let token = linkToken
+            Task {
+                let result = await self.performTool?(call.name, call.arguments)
+                    ?? ["ok": false, "error": "Browser window is gone"]
+                self.socket.send(PanelBridge.toolResult(id: call.id, token: token, result: result))
+            }
+            return
+        }
+        if let event = PanelBridgeEvent.parse(object) { receive(event) }
+    }
+
     private func receive(_ event: PanelBridgeEvent) {
         guard event.id == activeTurn else { return }
         transcript.apply(event)
@@ -331,7 +363,7 @@ final class GrokPanelSession: ObservableObject {
 /// One TCP connection to the panel bridge. Newline-delimited JSON.
 @MainActor
 private final class PanelSocket {
-    var onEvent: ((PanelBridgeEvent) -> Void)?
+    var onObject: (([String: Any]) -> Void)?
     var onClosed: (() -> Void)?
 
     private var connection: NWConnection?
@@ -394,9 +426,8 @@ private final class PanelSocket {
                     let line = self.buffer.subdata(in: self.buffer.startIndex..<range.lowerBound)
                     self.buffer.removeSubrange(self.buffer.startIndex..<range.upperBound)
                     guard !line.isEmpty,
-                          let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                          let event = PanelBridgeEvent.parse(object) else { continue }
-                    self.onEvent?(event)
+                          let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                    self.onObject?(object)
                 }
                 if complete {
                     self.ready = false

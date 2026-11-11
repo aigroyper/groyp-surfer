@@ -1,6 +1,8 @@
 import AppKit
 import ObjectiveC
 import SwiftUI
+import UniformTypeIdentifiers
+import UniformTypeIdentifiers
 
 /// Slot sizes shared by the tab pills and the drag math.
 enum TabMetrics {
@@ -41,6 +43,7 @@ struct TabBarView: View {
     @State private var dragTranslation: CGFloat = 0
     @State private var dragToken = 0
     @State private var plusHovering = false
+    @State private var receivingDrop = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -94,7 +97,12 @@ struct TabBarView: View {
             }
         }
         .frame(height: TabMetrics.barHeight)
-        .background(Theme.window)
+        .background(receivingDrop ? Theme.surfaceRaised : Theme.window)
+        .onDrop(of: [UTType.url, UTType.plainText], isTargeted: $receivingDrop) { providers in
+            LinkDrop.open(providers) { url in
+                store.newTab(url: url, select: true, focusAddressBar: false)
+            }
+        }
     }
 
     private var draggedSlot: Int? {
@@ -278,9 +286,12 @@ private struct TabPill: View {
         .help(tab.displayURL?.absoluteString ?? "New Tab")
         .contextMenu {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
+            Button("Duplicate Tab") { store.duplicateTab(tab) }
             Button(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                 .disabled(tab.isStartPage)
             Divider()
+            Button("Close Other Tabs") { store.closeOtherTabs(keeping: tab) }
+                .disabled(!store.tabs.contains { $0.id != tab.id && !$0.isPinned })
             Button("Close Tab") { store.closeTab(tab) }
         }
         .shadow(color: isDragging ? .black.opacity(0.22) : .clear, radius: isDragging ? 5 : 0, y: 1)

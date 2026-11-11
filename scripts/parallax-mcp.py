@@ -58,9 +58,6 @@ def call(name, arguments):
         return {"ok": False, "error": "Parallax isn't running. Launch the app, then try again."}
     body = json.dumps({"tool": name, "arguments": arguments or {}}).encode()
     headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
-    via = os.environ.get("PARALLAX_VIA")
-    if via in ("tunnel", "panel"):
-        headers["X-Parallax-Via"] = via
     req = urllib.request.Request(
         f"http://127.0.0.1:{info['port']}/v1/call",
         data=body,

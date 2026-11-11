@@ -429,17 +429,11 @@ enum PrimeVideoAdBlock {
     ]
     """
 
-    /// Parsed only on Prime Video and Amazon video pages. Shopping pages and other sites skip it.
-    static let pageScript: WKUserScript = FilteredUserScript.make(
-        source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page,
-        include: [
-            "*://*.primevideo.com/*",
-            "*://primevideo.com/*",
-            "*://*.amazon.*/gp/video*",
-            "*://*.amazon.*/Amazon-Video*",
-            "*://*.amazon.*/amazon-video*",
-            "*://*.amazon.*/primevideo*",
-        ])
+    /// A new script each call. Adding one `WKUserScript` instance twice crashes WebKit.
+    /// The source returns immediately off Prime Video.
+    static var pageScript: WKUserScript {
+        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+    }
 
     static func isPrimeVideoPage(_ url: URL?) -> Bool {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",

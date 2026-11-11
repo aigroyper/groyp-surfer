@@ -182,16 +182,11 @@ enum YouTubeAdBlock {
     ]
     """
 
-    /// Parsed only in YouTube frames. Other iframes never see this source.
-    static let pageScript: WKUserScript = FilteredUserScript.make(
-        source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page,
-        include: [
-            "*://*.youtube.com/*",
-            "*://youtube.com/*",
-            "*://*.youtube-nocookie.com/*",
-            "*://youtube-nocookie.com/*",
-            "*://youtu.be/*",
-        ])
+    /// A new script each call. Adding one `WKUserScript` instance twice crashes WebKit
+    /// (`CFRetain` of null). The source returns immediately off YouTube.
+    static var pageScript: WKUserScript {
+        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+    }
 
     static func isYouTubeHost(_ host: String) -> Bool {
         let host = host.lowercased()

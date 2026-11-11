@@ -29,6 +29,9 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     var tabForWebView: ((WKWebView) -> BrowserTab?)?
     var post: ((Notice) -> Void)?
     let adBlockRules = AdBlockRules()
+    let notifications = WebNotificationBridge()
+    /// Skips a rebuild when the panel or another unrelated setting changes.
+    private var appliedScriptKey = ""
 
     init(store: PasswordStore, settings: BrowserSettings) {
         self.store = store
@@ -37,11 +40,18 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: Self.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
+        contentController.addScriptMessageHandler(notifications, contentWorld: .page, name: WebNotificationBridge.handlerName)
         applySettings()
     }
 
     /// Installs or removes the page script to match the settings.
     func applySettings() {
+        let key = [
+            settings.offerToSavePasswords, settings.suggestSavedLogins,
+            settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
+        ].map { $0 ? "1" : "0" }.joined()
+        if key == appliedScriptKey { return }
+        appliedScriptKey = key
         contentController.removeAllUserScripts()
         // Installed first, and always: page scripts read outerWidth during their own startup.
         contentController.addUserScript(ViewportMetrics.pageScript)
@@ -62,6 +72,9 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
                             controller: contentController)
         adBlockRules.update(identifier: PrimeVideoAdBlock.ruleIdentifier,
                             json: settings.blockPrimeVideoAds ? PrimeVideoAdBlock.rulesJSON : nil,
+                            controller: contentController)
+        adBlockRules.update(identifier: TrackerBlock.ruleIdentifier,
+                            json: settings.blockTrackers ? TrackerBlock.rulesJSON : nil,
                             controller: contentController)
     }
 
@@ -90,10 +103,11 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
 
         switch type {
         case "focus":
+            tab.sawPasswordField = true
             guard settings.suggestSavedLogins,
                   let r = body["rect"] as? [String: Double],
                   let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"] else { tab.autofill = nil; return }
-            let logins = store.logins(forSite: site)
+            let logins = store.logins(forSite: site, window: tab.controller.host?.profile)
             guard !logins.isEmpty else { tab.autofill = nil; return }
             let z = webView.pageZoom * webView.magnification
             tab.autofill = AutofillMenu(site: site, logins: logins,
@@ -126,11 +140,9 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     private func handleLink(_ message: WKScriptMessage) {
         guard let webView = message.webView,
               let body = message.body as? [String: Any],
-              let href = body["href"] as? String,
-              let url = URL(string: href),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let hit = LinkContext.hit(from: body),
               let tab = tabForWebView?(webView) else { return }
-        LinkContext.present(url: url, from: tab, host: tab.controller.host)
+        LinkContext.present(hit, from: tab, host: tab.controller.host)
     }
 
     private func checkFormGone(tab: BrowserTab, candidate: LoginCandidate, delays: [Double]) {
@@ -155,7 +167,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     func presentPendingCandidate(for tab: BrowserTab) {
         guard let c = tab.pendingCandidate else { return }
         tab.pendingCandidate = nil
-        switch store.decide(c) {
+        switch store.decide(c, window: tab.controller.host?.profile) {
         case .ignore: return
         case .alreadySaved(let existing): store.markUsed(existing)
         case .offerSave: tab.savePrompt = SavePrompt(candidate: c, updating: nil)

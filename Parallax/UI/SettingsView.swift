@@ -25,12 +25,14 @@ enum SettingsModal: Identifiable {
     case editLogin(LoginEditor.Mode)
     case confirmDelete(SavedLogin)
     case message(title: String, text: String)
+    case confirm(id: String, title: String, text: String, confirm: String, perform: () -> Void)
 
     var id: String {
         switch self {
         case .editLogin(let m): "edit-\(m.id)"
         case .confirmDelete(let l): "delete-\(l.id)"
         case .message(let t, _): "message-\(t)"
+        case .confirm(let id, _, _, _, _): "confirm-\(id)"
         }
     }
 }
@@ -64,9 +66,9 @@ struct SettingsPage: View {
                             .tracking(1.2)
                             .foregroundStyle(Theme.text)
                         switch store.settingsTab {
-                        case .general: GeneralSettings(store: store, settings: store.settings)
+                        case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
-                        case .passwords: PasswordSettings(settings: store.settings, passwords: store.passwords, modal: $modal)
+                        case .passwords: PasswordSettings(profile: store.profile, settings: store.settings, passwords: store.passwords, modal: $modal)
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
@@ -134,7 +136,7 @@ struct SettingsPage: View {
                 Group {
                     switch modal {
                     case .editLogin(let mode):
-                        LoginEditor(mode: mode, passwords: store.passwords) { self.modal = nil }
+                        LoginEditor(mode: mode, passwords: store.passwords, windowProfile: store.profile) { self.modal = nil }
                     case .confirmDelete(let login):
                         ModalCard(title: "Delete this password?") {
                             Text("\(login.username.isEmpty ? "(no username)" : login.username) on \(login.site)")
@@ -156,6 +158,20 @@ struct SettingsPage: View {
                                 Button("OK") { self.modal = nil }
                                     .buttonStyle(SettingsButtonStyle(kind: .primary))
                                     .keyboardShortcut(.defaultAction)
+                            }
+                        }
+                    case .confirm(_, let title, let text, let confirm, let perform):
+                        ModalCard(title: title) {
+                            Text(text).font(.ui(13)).foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Spacer()
+                                Button("Cancel") { self.modal = nil }.buttonStyle(SettingsButtonStyle())
+                                Button(confirm) {
+                                    perform()
+                                    self.modal = nil
+                                }
+                                .buttonStyle(SettingsButtonStyle(kind: .danger))
                             }
                         }
                     }
@@ -200,6 +216,7 @@ private struct SidebarItem: View {
 private struct GeneralSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
+    @Binding var modal: SettingsModal?
     @ObservedObject private var updater = SelfUpdater.shared
 
     var body: some View {
@@ -213,15 +230,17 @@ private struct GeneralSettings: View {
                      footer: "Reopens each window’s tabs and the pages you can go back to. Private windows are not saved. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
-        SitesSettings(store: store, sites: store.siteSettings)
+        DefaultBrowserSettings()
+        SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
         SettingsCard(title: "Ads",
-                     footer: "Blocks ads on YouTube and Prime Video. Other sites, including the rest of Amazon, are unchanged. An open tab on that site reloads when you change its switch.") {
+                     footer: "Block trackers drops common third-party ad and analytics servers on every site. The list is built into Parallax and is not downloaded. YouTube and Prime Video keep their own blockers. Open pages reload when you change a switch.") {
+            ToggleRow(title: "Block trackers", isOn: $settings.blockTrackers)
+            RowDivider()
             ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
             RowDivider()
             ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
         }
         AssistantSettings(store: store, panel: store.grokPanel)
-        GrokConnectorSettings(store: store, settings: settings)
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
                 HStack(spacing: 12) {
@@ -235,15 +254,34 @@ private struct GeneralSettings: View {
     }
 }
 
+private struct DefaultBrowserSettings: View {
+    @ObservedObject private var browser = DefaultBrowser.shared
+
+    var body: some View {
+        SettingsCard(title: "Default browser",
+                     footer: "macOS asks before it changes which app opens web links. Parallax has to be the running app that registered for http and https.") {
+            SettingsRow(title: browser.isDefault ? "Parallax is the default" : "Use Parallax for web links",
+                        detail: browser.detail) {
+                Button(browser.isDefault ? "Default" : "Set as Default") { browser.makeDefault() }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .disabled(browser.isDefault)
+            }
+        }
+        .onAppear { browser.refresh() }
+    }
+}
+
 private struct SitesSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var sites: SiteSettingsStore
+    @Binding var modal: SettingsModal?
 
     var body: some View {
         let hosts = sites.customizedHosts
+        let current = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL)
         SettingsCard(title: "Sites",
-                     footer: "Camera, microphone, popups, zoom, and mute are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close.") {
-            if let host = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL) {
+                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. It does not delete saved passwords. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
+            if let host = current {
                 let popups = sites.policy(for: host).popups
                 SettingsRow(title: host, detail: "Popups on this site") {
                     Menu(popupLabel(popups)) {
@@ -253,9 +291,21 @@ private struct SitesSettings: View {
                     }
                     .font(.ui(12.5))
                 }
+                RowDivider()
+                SettingsRow(title: "Allow HTTP", detail: "Leave this site on plain HTTP. An address you type as http:// already stays on HTTP.") {
+                    SquareSwitch(isOn: Binding(
+                        get: { sites.policy(for: host).allowHTTP },
+                        set: { sites.setAllowHTTP($0, host: host) }
+                    ))
+                }
+                RowDivider()
+                SettingsRow(title: "Site data", detail: "Cookies and cache for \(host) in this profile.") {
+                    Button("Clear") { confirmClear(host: host) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
                 if !hosts.isEmpty { RowDivider() }
             }
-            if hosts.isEmpty && SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL) == nil {
+            if hosts.isEmpty && current == nil {
                 Text("Nothing remembered yet.")
                     .font(.ui(12.5))
                     .foregroundStyle(Theme.textSecondary)
@@ -271,6 +321,29 @@ private struct SitesSettings: View {
                     if host != hosts.last { RowDivider() }
                 }
             }
+            RowDivider()
+            SettingsRow(title: "All site data", detail: "Cookies and cache for every site in \(store.profile.label). Saved passwords stay.") {
+                Button("Clear") { confirmClear(host: nil) }
+                    .buttonStyle(SettingsButtonStyle())
+            }
+        }
+    }
+
+    private func confirmClear(host: String?) {
+        if let host {
+            modal = .confirm(
+                id: "site-\(host)",
+                title: "Clear data for \(host)?",
+                text: "This removes cookies and cache for \(host) in \(store.profile.label). Saved passwords stay.",
+                confirm: "Clear",
+                perform: { store.clearWebsiteData(matching: host) })
+        } else {
+            modal = .confirm(
+                id: "profile-\(store.profile.rawValue)",
+                title: "Clear site data for \(store.profile.label)?",
+                text: "This removes cookies and cache for every site in \(store.profile.label). Saved passwords stay.",
+                confirm: "Clear",
+                perform: { store.clearWebsiteData(matching: nil) })
         }
     }
 
@@ -287,8 +360,11 @@ private struct SitesSettings: View {
         if policy.camera != .ask { parts.append("Camera \(policy.camera.rawValue)") }
         if policy.microphone != .ask { parts.append("Mic \(policy.microphone.rawValue)") }
         if policy.popups != .ask { parts.append("Popups \(policy.popups.rawValue)") }
+        if policy.location != .ask { parts.append("Location \(policy.location.rawValue)") }
+        if policy.notifications != .ask { parts.append("Notifications \(policy.notifications.rawValue)") }
         if abs(policy.zoom - 1) > 0.01 { parts.append("Zoom \(Int((policy.zoom * 100).rounded()))%") }
         if policy.audioMuted { parts.append("Muted") }
+        if policy.allowHTTP { parts.append("HTTP allowed") }
         return parts.joined(separator: " · ")
     }
 }
@@ -299,6 +375,7 @@ private struct AssistantSettings: View {
     @ObservedObject var panel: GrokPanelSession
     /// Local copy so typing does not rebuild the editor from the published value.
     @State private var preamble: String
+    @State private var audit: [AgentAudit.Entry] = []
 
     init(store: TabStore, panel: GrokPanelSession) {
         self.store = store
@@ -320,6 +397,47 @@ private struct AssistantSettings: View {
                     .padding(.bottom, 12)
             }
         }
+        SettingsCard(title: "Assistant access",
+                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Pause stops every tool until you resume. Scripts in the page stay off.") {
+            ToggleRow(title: "Pause assistant", isOn: Binding(
+                get: { store.settings.assistantPaused },
+                set: { store.settings.assistantPaused = $0 }
+            ))
+            if !store.settings.agentAllowedHosts.isEmpty {
+                RowDivider()
+                ForEach(store.settings.agentAllowedHosts, id: \.self) { host in
+                    HStack {
+                        Text(host).font(.ui(12.5)).foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        Button("Remove") { store.settings.revokeAgent(host: host) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+            RowDivider()
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(audit.suffix(8)) { entry in
+                    Text("\(entry.decision) \(entry.tool) \(entry.host)")
+                        .font(.dataMono(11))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+                HStack {
+                    Button("Refresh") { audit = AgentAudit.load() }
+                        .buttonStyle(SettingsButtonStyle())
+                    Button("Clear log") {
+                        AgentAudit.clear()
+                        audit = []
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(audit.isEmpty)
+                }
+            }
+            .padding(16)
+        }
+        .onAppear { audit = AgentAudit.load() }
         SettingsCard(title: "First message",
                      footer: "Parallax adds this ahead of the first message in a chat. The column still shows only what you typed. A new chat picks up edits. {{tab_title}}, {{tab_url}}, and {{start_page}} fill in from the tab in the Sharing row. Clear the box to send nothing extra.") {
             VStack(alignment: .leading, spacing: 10) {
@@ -370,98 +488,6 @@ private struct AssistantSettings: View {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
         return path
-    }
-}
-
-/// The public address for the signed-in Grok account's Custom Connector.
-private struct GrokConnectorSettings: View {
-    @ObservedObject var store: TabStore
-    @ObservedObject var settings: BrowserSettings
-    @ObservedObject private var tunnel = TunnelLauncher.shared
-    @State private var copied = false
-    @State private var rotated = false
-    @State private var watchingTunnel = false
-
-    private var footer: String {
-        if tunnel.stable {
-            return "Sign in at grok.com, then add this address once at grok.com/connectors as a Custom connector named Parallax. Rotate the token only when you want the old address to stop working. A named tunnel lives in ~/Library/Application Support/Parallax/cloudflared/config.yml."
-        }
-        return "Sign in at grok.com, then paste this address at grok.com/connectors as a Custom connector named Parallax. A quick tunnel gets a new address every restart. To keep it, add a named Cloudflare tunnel config at ~/Library/Application Support/Parallax/cloudflared/config.yml with tunnel, credentials-file, and hostname, then restart the connector."
-    }
-
-    var body: some View {
-        SettingsCard(title: "Grok connector", footer: footer) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(tunnel.signedIn ? "Grok account is signed in in this browser." : "Sign in at grok.com. The connector uses that account.")
-                    .font(.ui(12.5))
-                    .foregroundStyle(tunnel.signedIn ? Theme.textSecondary : Theme.textTertiary)
-                Text(rotated ? "Token rotated. Paste the new address into the connector." : tunnel.detail)
-                    .font(.ui(12.5))
-                    .foregroundStyle(Theme.textSecondary)
-                if let url = tunnel.url {
-                    Text(url)
-                        .font(.dataMono(11.5))
-                        .foregroundStyle(Theme.text)
-                        .textSelection(.enabled)
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let last = tunnel.lastCall {
-                    Text("Grok last called this browser \(last.formatted(date: .omitted, time: .shortened)).")
-                        .font(.ui(12))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                HStack(spacing: 8) {
-                    Button(copied ? "Copied" : "Copy URL") {
-                        tunnel.copyURL()
-                        copied = tunnel.url != nil
-                    }
-                    .buttonStyle(SettingsButtonStyle())
-                    .disabled(tunnel.url == nil)
-                    Button("Open Connectors") {
-                        _ = store.newTab(url: GrokLink.connectors, focusAddressBar: false)
-                        store.hideSettings()
-                    }
-                    .buttonStyle(SettingsButtonStyle())
-                }
-                HStack(spacing: 8) {
-                    Button("Rotate token") {
-                        AgentServer.shared.rotateToken()
-                        tunnel.start()
-                        rotated = true
-                        copied = false
-                    }
-                    .buttonStyle(SettingsButtonStyle())
-                    Button("Restart connector") { tunnel.restart() }
-                        .buttonStyle(SettingsButtonStyle())
-                }
-                ToggleRow(title: "Let the connector run scripts", isOn: $settings.allowTunnelEval)
-                if !settings.agentAllowedHosts.isEmpty {
-                    ForEach(settings.agentAllowedHosts, id: \.self) { host in
-                        HStack {
-                            Text(host).font(.ui(12.5)).foregroundStyle(Theme.textSecondary)
-                            Spacer()
-                            Button("Remove") { settings.revokeAgent(host: host) }
-                                .buttonStyle(SettingsButtonStyle())
-                        }
-                    }
-                }
-            }
-            .padding(16)
-        }
-        .onAppear {
-            if !watchingTunnel {
-                watchingTunnel = true
-                TunnelLauncher.shared.beginObserving()
-            }
-        }
-        .onDisappear {
-            if watchingTunnel {
-                watchingTunnel = false
-                TunnelLauncher.shared.endObserving()
-            }
-        }
-        .onChange(of: tunnel.url) { _, _ in copied = false }
     }
 }
 
@@ -549,6 +575,7 @@ private struct NewTabSettings: View {
 // MARK: - Passwords
 
 private struct PasswordSettings: View {
+    let profile: BrowserProfile
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var passwords: PasswordStore
     @Binding var modal: SettingsModal?
@@ -557,11 +584,14 @@ private struct PasswordSettings: View {
     @State private var revealed: Set<UUID> = []
     @State private var importing = false
 
+    private var windowLogins: [SavedLogin] {
+        passwords.allLogins.filter { $0.offered(in: profile) }
+    }
+
     private var filtered: [SavedLogin] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let all = passwords.allLogins
-        guard !q.isEmpty else { return all }
-        return all.filter { $0.site.lowercased().contains(q) || $0.username.lowercased().contains(q) }
+        guard !q.isEmpty else { return windowLogins }
+        return windowLogins.filter { $0.site.lowercased().contains(q) || $0.username.lowercased().contains(q) }
     }
 
     var body: some View {
@@ -578,7 +608,7 @@ private struct PasswordSettings: View {
         }
 
         SettingsCard(title: "Saving & Filling",
-                     footer: "Passwords are encrypted (AES-256) on this Mac. The key is in your login keychain. Nothing is synced or sent anywhere. Parallax only saves and fills on HTTPS pages (and localhost). Revealing or copying a password always asks for Touch ID or your password.") {
+                     footer: "Passwords are encrypted (AES-256) on this Mac. The key stays in the login keychain on this Mac. Personal and Work do not fill each other’s logins. Private windows do not save or fill. Parallax only saves and fills on HTTPS pages (and localhost). Revealing or copying a password always asks for Touch ID or your password.") {
             ToggleRow(title: "Offer to save passwords", isOn: $settings.offerToSavePasswords)
             RowDivider()
             ToggleRow(title: "Suggest saved logins when you click a login field", isOn: $settings.suggestSavedLogins)
@@ -586,7 +616,8 @@ private struct PasswordSettings: View {
             ToggleRow(title: "Require Touch ID or your Mac password to fill", isOn: $settings.requireAuthToFill)
         }
 
-        SettingsCard(title: "Saved Passwords (\(passwords.allLogins.count))") {
+        SettingsCard(title: "Saved Passwords (\(windowLogins.count))") {
+            if profile.offersPasswordSave {
             HStack(spacing: 8) {
                 SettingsField(placeholder: "Search sites and usernames", text: $search, icon: "magnifyingglass")
                 Button { modal = .editLogin(.add) } label: { Label("Add", systemImage: "plus") }
@@ -597,8 +628,11 @@ private struct PasswordSettings: View {
             }
             .padding(14)
             RowDivider()
-            if filtered.isEmpty {
-                EmptyRow(text: passwords.allLogins.isEmpty
+            } else {
+                EmptyRow(text: "Private windows don’t save or fill passwords.")
+            }
+            if filtered.isEmpty && profile.offersPasswordSave {
+                EmptyRow(text: windowLogins.isEmpty
                          ? "No saved passwords yet. Sign in to a site and choose Save, or import a CSV."
                          : "No matches.")
             } else {
@@ -677,7 +711,8 @@ private struct PasswordSettings: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let text = try String(contentsOf: url, encoding: .utf8)
-                let r = try passwords.importCSV(text)
+                let tag = profile == .work ? profile.rawValue : nil
+                let r = try passwords.importCSV(text, profile: tag)
                 modal = .message(
                     title: "Imported passwords",
                     text: "\(r.added) added, \(r.updated) updated, \(r.unchanged) already saved, \(r.skipped) skipped (no password, or not an HTTPS site).\n\nThe CSV file isn’t encrypted. Delete it (and empty the Trash) now that it’s imported.")
@@ -698,6 +733,7 @@ struct LoginEditor: View {
 
     let mode: Mode
     @ObservedObject var passwords: PasswordStore
+    var windowProfile: BrowserProfile = .personal
     let done: () -> Void
 
     @State private var site = ""
@@ -756,7 +792,10 @@ struct LoginEditor: View {
     private func save() {
         guard canSave else { return }
         if let existing { passwords.update(existing, username: username, password: password) }
-        else if let key = siteKey { passwords.save(site: key, username: username, password: password) }
+        else if let key = siteKey, windowProfile.offersPasswordSave {
+            let tag = windowProfile == .work ? windowProfile.rawValue : nil
+            passwords.save(site: key, username: username, password: password, profile: tag)
+        }
         done()
     }
 }

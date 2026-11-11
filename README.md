@@ -4,10 +4,10 @@ A personal, native macOS browser built with Swift, SwiftUI and `WKWebView`. Dark
 chrome, a unified address/prompt bar, and a local start page with a Grok prompt and
 customizable shortcuts (X, YouTube and Amazon by default).
 
-> **This is a personal prototype, not a production-hardened browser.** It relies entirely on
-> WebKit for web security and adds no extra protections of its own. It hasn't been security-audited, fuzzed,
-> notarized or tested across many sites and macOS versions. Don't treat it as a replacement for Safari.
-> See [Unsupported / limitations](#unsupported--limitations).
+> Parallax is a personal browser. WebKit does the page sandbox, same-origin checks, and
+> certificate validation. Parallax adds local controls on top of that. It is not notarized and
+> has not had an independent security audit. [SECURITY.md](SECURITY.md) lists what is covered
+> and what is absent. See also [Unsupported / limitations](#unsupported--limitations).
 
 | Start page | Grok prompt from the address bar |
 |---|---|
@@ -151,9 +151,9 @@ Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
 While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
 
-The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere.
+The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first, unless that host is on the always-allow list. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-`scripts/parallax-tunnel.py` serves that API over SSE and opens a Cloudflare tunnel. **Settings → General → Grok connector** shows the address. Sign in from the Grok panel, then add it once at grok.com/connectors as a Custom connector named Parallax. The token in the URL is the only lock. It stays the same across launches until you press Rotate token. A named tunnel (`~/Library/Application Support/Parallax/cloudflared/config.yml` with `tunnel`, `credentials-file`, and `hostname`) keeps the hostname too. Without that file, a quick tunnel is used and the address changes every restart. Calls that come through the tunnel ask before they click, type, or navigate. Reads do not. `eval` from the connector stays off until Settings turns it on. The local bot does not ask. `scripts/install.sh` installs a hook so the app starts the tunnel outside the sandbox. `cloudflared` lives in `~/Library/Application Support/Parallax/` (or on `PATH`).
+The assistant column uses a local CLI (Grok Build or Claude Code). `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and only runs the page tools the app itself performs. Pause assistant refuses every tool.
 
 ## Grok integration
 
@@ -164,16 +164,15 @@ RFC 3986 unreserved set, so `+`, `&`, `#`, `%`, `?`, newlines and non-ASCII text
 the tests round-trip that encoder. There's no API, API key or private endpoint.
 
 The draft for a web tab includes the question, the title, the URL, up to 4,000 characters of page
-text, and up to 40 control ids. It tells Grok to use the Parallax connector for those ids. Tool
-calls from grok.com still arrive through the Cloudflare connector, and mutating ones still ask
-before they run. A screenshot is not attached.
+text, and up to 40 control ids. The assistant column can act on those ids through the local CLI.
+A grok.com tab does not receive the tools. A screenshot is not attached.
 
 Limitations:
 - If the composer is not on the page yet, the draft is not sent and the panel shows an error.
   Open Grok and try again.
 - **Logged out**, Grok will not answer until you sign in. Sign in to grok.com once in Parallax; the cookies persist.
-- A page with no connector can read the draft and reply in text. It cannot click the tab. The
-  connector is added once under Settings → General → Grok connector.
+- The website in the column can read the draft and reply in text. Clicking the page is a local
+  tool and asks first.
 
 ## Passwords
 
@@ -333,15 +332,13 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 - **No history UI, bookmarks, address-bar suggestions or autocomplete.**
 - Reopening a closed tab restores its URL only, not its back/forward history. Restored session tabs
   also start with empty history.
-- **No password manager**, autofill or password sync, by design. Parallax doesn't work with
-  Safari extensions, iCloud Keychain autofill or Safari passwords, and doesn't claim to.
-- No private/incognito windows, no clearing site data in the app (use `~/Library/Containers/local.personal.parallax` or
-  macOS settings), and no per-site settings or remembered permissions.
+- Passwords stay on this Mac (AES-256-GCM, login-keychain key, this device only). There is no account sync. Parallax does not use Safari passwords or iCloud Keychain autofill.
+- Private windows do not write history, the saved session, or the password vault. Settings can clear site data for one host or for the current profile. That does not delete saved passwords. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
 - **Geolocation, web notifications/push, WebAuthn passkey UI, Web Bluetooth and similar** aren't
   supported. HTTP Basic/Digest auth challenges aren't prompted for (WebKit's default handling fails them).
 - Find in page reports found / not found but not a match count (WebKit's public `find` API doesn't expose one).
 - Favicons are best-effort and cached in memory only.
-- No content blocking, no reader mode, no printing UI, no PDF tools beyond WebKit's inline viewer.
+- Content blocking is the built-in tracker list plus the YouTube and Prime Video switches. There is no downloaded blocklist, no reader mode, no printing UI, and no PDF tools beyond WebKit's inline viewer.
 - The user agent names the system WebKit with Safari's version token, then `Parallax/0.1`.
   It is not rewritten to look like Chrome.
 - Grok `?q=` submits on its own, so Parallax does not load it. Drafts stay in the composer until you send them.

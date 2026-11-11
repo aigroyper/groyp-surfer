@@ -30,6 +30,27 @@ enum HistoryRank {
         .map(\.entry)
     }
 
+    /// History window. An empty query lists the newest visits. A query uses the same ranking as the address bar.
+    static func browse(_ entries: [HistoryEntry], matching query: String, limit: Int = 500) -> [HistoryEntry] {
+        let needle = normalize(query)
+        guard !needle.isEmpty else {
+            return entries.sorted { $0.lastVisit > $1.lastVisit }.prefix(limit).map { $0 }
+        }
+        return suggestions(entries, matching: query, limit: limit)
+    }
+
+    enum ClearRange {
+        case lastHour, today, everything
+
+        func cutoff(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+            switch self {
+            case .lastHour: return now.addingTimeInterval(-3600)
+            case .today: return calendar.startOfDay(for: now)
+            case .everything: return nil
+            }
+        }
+    }
+
     static func normalize(_ query: String) -> String {
         var text = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {
@@ -94,6 +115,30 @@ final class HistoryStore: ObservableObject {
 
     func suggestions(matching query: String, limit: Int = 8) -> [HistoryEntry] {
         HistoryRank.suggestions(entries, matching: query, limit: limit)
+    }
+
+    func browse(matching query: String) -> [HistoryEntry] {
+        HistoryRank.browse(entries, matching: query)
+    }
+
+    func remove(url: URL) {
+        let key = url.absoluteString
+        entries.removeAll { $0.url.absoluteString == key }
+        scheduleSave()
+    }
+
+    /// `nil` removes every visit. A date removes visits at or after that moment.
+    func clear(since date: Date?) {
+        if let date {
+            entries.removeAll { $0.lastVisit >= date }
+        } else {
+            entries.removeAll()
+        }
+        scheduleSave()
+    }
+
+    func clear(_ range: HistoryRank.ClearRange, now: Date = Date()) {
+        clear(since: range.cutoff(now: now))
     }
 
     private func scheduleSave() {

@@ -135,7 +135,10 @@ struct AddressBar: View {
         .animation(.easeOut(duration: 0.15), value: focused)
     }
 
-    private var displayText: String { tab.displayURL?.absoluteString ?? "" }
+    private var displayText: String {
+        guard let url = tab.displayURL else { return "" }
+        return HostDisplay.string(for: url)
+    }
 
     private func moveSuggestion(_ delta: Int) {
         let count = store.historySuggestions().count

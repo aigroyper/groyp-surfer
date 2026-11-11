@@ -116,19 +116,29 @@ enum AgentActions {
     /// Nil when the action may proceed. An error dictionary when it must not.
     private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
         let host = actionHost(name, args, store: store)
-        switch AgentPermission.decide(tool: name, caller: caller, host: host, allowedHosts: Set(store.settings.agentAllowedHosts), tunnelEval: store.settings.allowTunnelEval) {
+        if store.settings.assistantPaused {
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "paused")
+            return error("The assistant is paused")
+        }
+        switch AgentPermission.decide(tool: name, host: host, allowedHosts: Set(store.settings.agentAllowedHosts), paused: false) {
         case .allow:
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow")
             return nil
         case .deny:
-            return error("Scripting from the Grok connector is off. Turn it on in Settings → General → Grok connector.")
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
+            return error("Scripts are off")
         case .ask:
             let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host), host: host)
             switch choice {
-            case .once: return nil
+            case .once:
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow once")
+                return nil
             case .always:
-                store.settings.allowAgent(host: host)
+                if store.profile != .private { store.settings.allowAgent(host: host) }
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: store.profile == .private ? "allow once" : "always")
                 return nil
             case .deny:
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
                 return error("You denied this action")
             }
         }
@@ -244,6 +254,8 @@ enum AgentActions {
 
     // MARK: Page scripting
 
+    static var pageSnapshotSource: String { snapshotJS }
+
     private static let snapshotJS = """
     (() => {
       const visible = (el) => {
@@ -259,8 +271,16 @@ enum AgentActions {
         if (["button","link","textbox","searchbox","combobox","checkbox","radio","menuitem","tab","switch"].includes(role)) return true;
         return el.isContentEditable === true;
       };
+      const isSecret = (el) => {
+        const type = (el.getAttribute("type") || "").toLowerCase();
+        if (type === "password") return true;
+        const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+        return ac.indexOf("password") !== -1;
+      };
       const labelOf = (el) => {
-        const bits = [el.getAttribute("aria-label"), el.getAttribute("name"), el.getAttribute("placeholder"), el.innerText, el.value, el.getAttribute("title"), el.getAttribute("alt")];
+        const bits = [el.getAttribute("aria-label"), el.getAttribute("name"), el.getAttribute("placeholder"), el.innerText];
+        if (!isSecret(el)) bits.push(el.value);
+        bits.push(el.getAttribute("title"), el.getAttribute("alt"));
         const text = (bits.find((v) => v && String(v).trim()) || el.tagName).replace(/\\s+/g, " ").trim();
         return text.slice(0, 80);
       };

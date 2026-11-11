@@ -74,7 +74,18 @@ struct GrokPanel: View {
             Text(panel.connectedName.isEmpty ? "Assistant" : panel.connectedName)
                 .font(.ui(13, .medium))
                 .foregroundStyle(Theme.textSecondary)
+            if store.settings.assistantPaused {
+                Text("Paused")
+                    .font(.ui(11, .medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
             Spacer(minLength: 8)
+            PanelIconButton(
+                symbol: store.settings.assistantPaused ? "lock.fill" : "lock.open",
+                help: store.settings.assistantPaused ? "Resume assistant" : "Pause assistant"
+            ) {
+                store.settings.assistantPaused.toggle()
+            }
             if !panel.connectedName.isEmpty {
                 PanelIconButton(symbol: "square.and.pencil", help: "New chat") { panel.newChat() }
             }

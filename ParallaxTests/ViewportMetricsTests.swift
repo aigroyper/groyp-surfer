@@ -9,6 +9,7 @@ final class ViewportMetricsTests: XCTestCase {
         XCTAssertEqual(script.source, ViewportMetrics.pageSource)
         XCTAssertEqual(script.injectionTime, .atDocumentStart)
         XCTAssertTrue(script.isForMainFrameOnly)
+        XCTAssertFalse(ViewportMetrics.pageSource.contains("window.parallax"))
     }
 
     /// A page script that runs Rumble's width check must see a positive outer width.

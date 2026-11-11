@@ -74,30 +74,33 @@ final class PasswordStore: ObservableObject {
         return contents.logins.sorted { ($0.site, $0.username) < ($1.site, $1.username) }
     }
 
-    func logins(forSite site: String) -> [SavedLogin] {
+    func logins(forSite site: String, window: BrowserProfile? = nil) -> [SavedLogin] {
         guard ensureLoaded() else { return [] }
-        return contents.logins(forSite: site)
+        return contents.logins(forSite: site, window: window)
     }
 
     func hasLogins(forSite site: String) -> Bool { !logins(forSite: site).isEmpty }
 
-    func decide(_ candidate: LoginCandidate) -> CandidateDecision {
+    func decide(_ candidate: LoginCandidate, window: BrowserProfile? = nil) -> CandidateDecision {
         guard ensureLoaded() else { return .ignore }
-        return contents.decide(candidate)
+        return contents.decide(candidate, window: window)
     }
 
     // MARK: Changes
 
-    func save(site: String, username: String, password: String) {
+    func save(site: String, username: String, password: String, profile: String? = nil) {
         guard ensureLoaded() else { return }
-        contents.upsert(site: site, username: username, password: password)
+        contents.upsert(site: site, username: username, password: password, profile: profile)
         persist()
     }
 
     func update(_ login: SavedLogin, username: String, password: String) {
         guard ensureLoaded() else { return }
         // Editing onto another existing username for the same site replaces that entry.
-        contents.logins.removeAll { $0.id != login.id && $0.site == login.site && $0.username == username }
+        contents.logins.removeAll {
+            $0.id != login.id && $0.site == login.site && $0.username == username
+                && ($0.profile ?? BrowserProfile.personal.rawValue) == (login.profile ?? BrowserProfile.personal.rawValue)
+        }
         guard let j = contents.logins.firstIndex(where: { $0.id == login.id }) else { return }
         contents.logins[j].username = username
         contents.logins[j].password = password
@@ -129,10 +132,10 @@ final class PasswordStore: ObservableObject {
         persist()
     }
 
-    func importCSV(_ text: String) throws -> LoginImportResult {
+    func importCSV(_ text: String, profile: String? = nil) throws -> LoginImportResult {
         guard ensureLoaded() else { throw VaultError.corrupt }
         let parsed = try LoginCSV.entries(fromCSV: text)
-        let result = contents.importEntries(parsed.entries, skipped: parsed.skipped)
+        let result = contents.importEntries(parsed.entries, skipped: parsed.skipped, profile: profile)
         if result.added + result.updated > 0 { persist() }
         return result
     }

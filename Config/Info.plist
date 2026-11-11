@@ -13,5 +13,21 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<key>NSLocationUsageDescription</key>
+	<string>A website you are visiting asked to use your location. Parallax asks you for each site.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>A website you are visiting asked to use your location. Parallax asks you for each site.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

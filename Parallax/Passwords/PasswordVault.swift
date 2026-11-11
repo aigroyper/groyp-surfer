@@ -87,6 +87,17 @@ struct KeychainFileBackend: VaultBackend {
         let status = SecItemCopyMatching(query as CFDictionary, &out)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = out as? Data, data.count == 32 else { throw VaultError.keychain(status) }
+        // Keep an older key on this Mac only. A failed update must not mint a new key.
+        let updateQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let tighten: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrSynchronizable as String: false,
+        ]
+        SecItemUpdate(updateQuery as CFDictionary, tighten as CFDictionary)
         return SymmetricKey(data: data)
     }
 
@@ -97,6 +108,8 @@ struct KeychainFileBackend: VaultBackend {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrLabel as String: "Parallax Password Vault Key",
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrSynchronizable as String: false,
             kSecValueData as String: data,
         ]
         let status = SecItemAdd(attrs as CFDictionary, nil)

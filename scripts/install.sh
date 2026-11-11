@@ -32,8 +32,9 @@ elif [[ "${1:-}" == "--from-app" ]]; then
 fi
 
 # Hooks run outside the sandbox. They start one helper and remember its pid.
-# `stop` kills that pid and every child (cloudflared, a panel CLI). The helper
-# also exits on its own when the Parallax process disappears.
+# `stop` kills that pid and every child (a panel CLI). The helper also exits
+# on its own when the Parallax process disappears. The old tunnel hook is
+# stopped and removed. Parallax does not publish a public connector.
 install_hook() {
     mkdir -p "$HOOK_DIR"
     cat >"$HOOK" <<EOF
@@ -42,9 +43,10 @@ install_hook() {
 exec "$REPO/scripts/install.sh" --from-app "\$1"
 EOF
     chmod 755 "$HOOK"
-    write_service_hook "$TUNNEL_HOOK" "$REPO/build/tunnel.pid" \
-        "\$HOME/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/restart-tunnel" \
-        "$REPO/scripts/parallax-tunnel.py" "$REPO/build/tunnel.log"
+    if [[ -x "$TUNNEL_HOOK" ]]; then
+        "$TUNNEL_HOOK" stop || true
+        rm -f "$TUNNEL_HOOK"
+    fi
     write_service_hook "$PANEL_HOOK" "$REPO/build/panel.pid" \
         "\$HOME/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/restart-panel" \
         "$REPO/scripts/parallax-panel.py" "$REPO/build/panel.log"

@@ -5,18 +5,53 @@ enum SiteChoice: String, Codable, Equatable {
 }
 
 enum SitePermissionKind: String, Codable {
-    case camera, microphone, popups
+    case camera, microphone, popups, location, notifications
 }
 
 struct SitePolicy: Codable, Equatable {
     var camera: SiteChoice = .ask
     var microphone: SiteChoice = .ask
     var popups: SiteChoice = .ask
+    var location: SiteChoice = .ask
+    var notifications: SiteChoice = .ask
     var zoom: Double = 1
     var audioMuted: Bool = false
+    /// The person allowed this host to stay on plain HTTP.
+    var allowHTTP: Bool = false
 
     var isDefault: Bool {
-        camera == .ask && microphone == .ask && popups == .ask && abs(zoom - 1) < 0.001 && !audioMuted
+        camera == .ask && microphone == .ask && popups == .ask && location == .ask
+            && notifications == .ask && abs(zoom - 1) < 0.001 && !audioMuted && !allowHTTP
+    }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(camera, forKey: .camera)
+        try c.encode(microphone, forKey: .microphone)
+        try c.encode(popups, forKey: .popups)
+        try c.encode(location, forKey: .location)
+        try c.encode(notifications, forKey: .notifications)
+        try c.encode(zoom, forKey: .zoom)
+        try c.encode(audioMuted, forKey: .audioMuted)
+        try c.encode(allowHTTP, forKey: .allowHTTP)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        camera = try c.decodeIfPresent(SiteChoice.self, forKey: .camera) ?? .ask
+        microphone = try c.decodeIfPresent(SiteChoice.self, forKey: .microphone) ?? .ask
+        popups = try c.decodeIfPresent(SiteChoice.self, forKey: .popups) ?? .ask
+        location = try c.decodeIfPresent(SiteChoice.self, forKey: .location) ?? .ask
+        notifications = try c.decodeIfPresent(SiteChoice.self, forKey: .notifications) ?? .ask
+        zoom = try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1
+        audioMuted = try c.decodeIfPresent(Bool.self, forKey: .audioMuted) ?? false
+        allowHTTP = try c.decodeIfPresent(Bool.self, forKey: .allowHTTP) ?? false
     }
 }
 
@@ -76,6 +111,8 @@ final class SiteSettingsStore: ObservableObject {
         case .camera: policy.camera = choice
         case .microphone: policy.microphone = choice
         case .popups: policy.popups = choice
+        case .location: policy.location = choice
+        case .notifications: policy.notifications = choice
         }
         write(policy, host: host)
     }
@@ -83,6 +120,12 @@ final class SiteSettingsStore: ObservableObject {
     func setZoom(_ zoom: Double, host: String) {
         var policy = policy(for: host)
         policy.zoom = min(3, max(0.5, zoom))
+        write(policy, host: host)
+    }
+
+    func setAllowHTTP(_ allowed: Bool, host: String) {
+        var policy = policy(for: host)
+        policy.allowHTTP = allowed
         write(policy, host: host)
     }
 

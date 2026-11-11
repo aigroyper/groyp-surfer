@@ -81,7 +81,7 @@ final class AgentServer {
         }
     }
 
-    /// Replaces the bearer token. The connector URL changes, so it has to be pasted again.
+    /// Replaces the loopback bearer token. Terminal MCP clients read it from agent.json.
     func rotateToken() {
         token = AgentCredential.rotate(in: directory)
         if let port { writeStatus(port: port) }
@@ -94,8 +94,9 @@ final class AgentServer {
         } else if request.path != "/v1/call" {
             result = ["ok": false, "error": "Not found"]
         } else if let store = app?.keyStore ?? store {
-            let caller = AgentCaller.fromViaHeader(request.via)
-            if caller == .tunnel { AgentCredential.recordCall(in: directory) }
+            // The via header is not a credential. Loopback callers are the terminal assistant.
+            _ = request.via
+            let caller = AgentCaller.fromHTTP(via: request.via)
             let name = request.json["tool"] as? String ?? ""
             let args = request.json["arguments"] as? [String: Any] ?? [:]
             result = await AgentActions.perform(name, args, store: store, caller: caller)

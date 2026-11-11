@@ -103,9 +103,11 @@ final class BrowserSettings: ObservableObject {
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
     /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
-    /// The Grok connector may run `eval` on a page. The local bot is not limited by this.
-    @Published var allowTunnelEval: Bool { didSet { defaults.set(allowTunnelEval, forKey: Keys.tunnelEval) } }
-    /// Sites the Grok connector may change without asking again.
+    /// Block a built-in list of third-party tracker hosts. The list is in the app.
+    @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
+    /// When set, every assistant tool fails until the person resumes.
+    @Published var assistantPaused: Bool { didSet { defaults.set(assistantPaused, forKey: Keys.assistantPaused) } }
+    /// Sites an assistant may read or change without asking again.
     @Published var agentAllowedHosts: [String] {
         didSet { defaults.set(agentAllowedHosts, forKey: Keys.allowedHosts) }
     }
@@ -145,7 +147,8 @@ final class BrowserSettings: ObservableObject {
         static let shortcutsRevision = "settings.newTab.shortcutsRevision"
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
-        static let tunnelEval = "settings.agent.tunnelEval"
+        static let blockTrackers = "settings.trackers.block"
+        static let assistantPaused = "settings.agent.paused"
         static let allowedHosts = "settings.agent.allowedHosts"
     }
 
@@ -168,7 +171,8 @@ final class BrowserSettings: ObservableObject {
         }
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
-        allowTunnelEval = bool(Keys.tunnelEval, false)
+        blockTrackers = bool(Keys.blockTrackers, true)
+        assistantPaused = bool(Keys.assistantPaused, false)
         agentAllowedHosts = defaults.stringArray(forKey: Keys.allowedHosts) ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) }

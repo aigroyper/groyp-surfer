@@ -52,6 +52,7 @@ final class TabStore: ObservableObject, TabHost {
     @Published var suggestionIndex = -1
     @Published var isTabSearchVisible = false
     @Published var tabSearchQuery = ""
+    @Published var isHistoryVisible = false
 
     let downloads: DownloadManager
     let prompter: UserPrompting
@@ -69,6 +70,7 @@ final class TabStore: ObservableObject, TabHost {
     private var settingsObserver: AnyCancellable?
     private var youtubeAdsObserver: AnyCancellable?
     private var primeVideoAdsObserver: AnyCancellable?
+    private var trackerObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     /// The one background tab left playing. Every other hidden tab has its media suspended.
@@ -103,6 +105,16 @@ final class TabStore: ObservableObject, TabHost {
         self.downloads.onNotice = { [weak self] in self?.post($0) }
         self.passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
         self.passwordBridge.post = { [weak self] in self?.post($0) }
+        self.passwordBridge.notifications.sitePolicy = { [weak self] host in
+            self?.sitePolicy(for: host) ?? SitePolicy()
+        }
+        self.passwordBridge.notifications.remember = { [weak self] choice, host in
+            self?.rememberSite(choice, kind: .notifications, host: host)
+        }
+        self.passwordBridge.notifications.prompter = prompter
+        self.passwordBridge.notifications.post = { [weak self] text in
+            self?.post(Notice(text: text, symbol: "bell", kind: .info))
+        }
         settingsObserver = settings.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -131,6 +143,13 @@ final class TabStore: ObservableObject, TabHost {
                     tab.reload()
                 }
             }
+        trackerObserver = settings.$blockTrackers
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                for tab in self.tabs where !tab.isStartPage { tab.reload() }
+            }
 
         let snap = restored ?? (restore ? session?.load() : nil)
         if let snap, !snap.tabs.isEmpty {
@@ -150,6 +169,10 @@ final class TabStore: ObservableObject, TabHost {
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveNow() }
+        }
+        grokPanel.performTool = { [weak self] name, args in
+            guard let self else { return ["ok": false, "error": "Browser window is gone"] }
+            return await AgentActions.perform(name, args, store: self, caller: .panel)
         }
     }
 
@@ -221,6 +244,94 @@ final class TabStore: ObservableObject, TabHost {
 
     func closeSelected() {
         if let tab = selectedTab { closeTab(tab) }
+    }
+
+    func duplicateTab(_ tab: BrowserTab? = nil) {
+        guard let tab = tab ?? selectedTab, tabs.contains(where: { $0.id == tab.id }) else { return }
+        let url = tab.url ?? tab.displayURL
+        if tab.isStartPage || url == nil {
+            newTab(select: true, after: tab)
+            return
+        }
+        newTab(url: url, select: true, after: tab, focusAddressBar: false)
+    }
+
+    /// Closes other unpinned tabs. Pinned tabs stay.
+    func closeOtherTabs(keeping tab: BrowserTab? = nil) {
+        guard let tab = tab ?? selectedTab else { return }
+        let ids = tabs.filter { $0.id != tab.id && !$0.isPinned }.map(\.id)
+        for id in ids {
+            if let other = tabs.first(where: { $0.id == id }) { closeTab(other) }
+        }
+    }
+
+    func showHistory() {
+        guard history != nil else { return }
+        isSettingsVisible = false
+        isTabSearchVisible = false
+        isFindBarVisible = false
+        isHistoryVisible = true
+    }
+
+    func hideHistory() { isHistoryVisible = false }
+
+    func printPage() {
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        let info = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo.shared
+        info.horizontalPagination = .automatic
+        info.verticalPagination = .automatic
+        info.isHorizontallyCentered = true
+        info.isVerticallyCentered = true
+        let operation = tab.webView.printOperation(with: info)
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+        guard let window = window ?? tab.webView.window else { return }
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    func savePageAsPDF() {
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = pdfName(for: tab)
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak tab] response in
+            guard response == .OK, let url = panel.url, let tab else { return }
+            tab.webView.createPDF { result in
+                Task { @MainActor in
+                    switch result {
+                    case .success(let data):
+                        do {
+                            try data.write(to: url, options: .atomic)
+                            self?.post(Notice(text: "Saved \(url.lastPathComponent)", symbol: "doc.richtext", kind: .success))
+                        } catch {
+                            self?.post(Notice(text: "Couldn’t save the PDF", symbol: "doc.richtext", kind: .error))
+                        }
+                    case .failure:
+                        self?.post(Notice(text: "Couldn’t create a PDF of this page", symbol: "doc.richtext", kind: .error))
+                    }
+                }
+            }
+        }
+        if let window = window ?? tab.webView.window {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    func togglePictureInPicture() {
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        PictureInPicture.toggle(in: tab.webView) { [weak self] in
+            self?.post(Notice(text: "This page has no video that can float", symbol: "play.rectangle", kind: .info))
+        }
+    }
+
+    private func pdfName(for tab: BrowserTab) -> String {
+        let raw = tab.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = raw.isEmpty ? "Page" : raw
+        let safe = cleaned.replacingOccurrences(of: "/", with: "-")
+        return String(safe.prefix(80)) + ".pdf"
     }
 
     func closeTab(_ tab: BrowserTab) {
@@ -391,6 +502,7 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func showTabSearch() {
+        isHistoryVisible = false
         isTabSearchVisible = true
         tabSearchQuery = ""
     }
@@ -418,7 +530,7 @@ final class TabStore: ObservableObject, TabHost {
         let input = InputClassifier.classify(text)
         switch input {
         case .navigate(let url):
-            navigateSelected(to: url)
+            navigateSelected(to: NavigationPolicy.droppingTrackers(from: url) ?? url)
         case .prompt(let text):
             Task { await askInPanel(text) }
         case .rejected(let reason):
@@ -527,6 +639,8 @@ final class TabStore: ObservableObject, TabHost {
         case "close_tab": "close a tab"
         case "back", "forward": "move through history"
         case "reload": "reload a page"
+        case "read_page": "read a page"
+        case "screenshot": "take a screenshot"
         default: "change a page"
         }
     }
@@ -534,6 +648,7 @@ final class TabStore: ObservableObject, TabHost {
     func navigateSelected(to url: URL) {
         guard let tab = selectedTab ?? tabs.first else { return }
         isSettingsVisible = false
+        if url.scheme?.lowercased() == "http" { tab.armTypedHTTP() }
         tab.load(url)
         tab.webView.window?.makeFirstResponder(tab.webView)
     }
@@ -546,6 +661,7 @@ final class TabStore: ObservableObject, TabHost {
         if let tab { settingsTab = tab }
         selectedTab?.autofill = nil
         isFindBarVisible = false
+        isHistoryVisible = false
         isSettingsVisible = true
         NSApp.keyWindow?.makeFirstResponder(nil) // keys go to settings, not the page underneath
     }
@@ -586,7 +702,7 @@ final class TabStore: ObservableObject, TabHost {
     /// Saved logins for the selected tab's site (key-button menu).
     var savedLoginsForSelectedSite: [SavedLogin] {
         guard let site = LoginSite.key(for: selectedTab?.webView.url) else { return [] }
-        return passwords.logins(forSite: site)
+        return passwords.logins(forSite: site, window: profile)
     }
 
     func fillSaved(_ login: SavedLogin) {
@@ -595,12 +711,13 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func acceptSavePrompt(on tab: BrowserTab, username: String) {
-        guard let p = tab.savePrompt else { return }
+        guard profile.offersPasswordSave, let p = tab.savePrompt else { return }
         tab.savePrompt = nil
         if let existing = p.updating {
             passwords.update(existing, username: username, password: p.candidate.password)
         } else {
-            passwords.save(site: p.candidate.site, username: username, password: p.candidate.password)
+            passwords.save(site: p.candidate.site, username: username, password: p.candidate.password,
+                           profile: profile == .work ? profile.rawValue : nil)
         }
         if let err = passwords.loadError {
             post(Notice(text: err, symbol: "exclamationmark.triangle.fill", kind: .error))
@@ -644,6 +761,10 @@ final class TabStore: ObservableObject, TabHost {
         WebViewFactory.makeConfiguration(contentController: passwordBridge.contentController, dataStore: dataStore)
     }
 
+    func pageStartedLoading() {
+        passwordBridge.notifications.expireTemporary()
+    }
+
     func pageDidFinishLoading(_ tab: BrowserTab) {
         if let history, let url = tab.url {
             history.record(url: url, title: tab.title)
@@ -666,6 +787,16 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
+
+    /// Removes cookies and other website data. Does not touch the password vault.
+    /// `host == nil` clears the whole profile store.
+    func clearWebsiteData(matching host: String?) {
+        if let host {
+            SiteDataWiper.wipe(host: host, store: dataStore) { _ in }
+        } else {
+            dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { }
+        }
+    }
 
     func rememberSite(_ choice: SiteChoice, kind: SitePermissionKind, host: String) {
         siteSettings.set(choice, kind: kind, host: host)

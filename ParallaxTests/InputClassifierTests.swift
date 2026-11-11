@@ -226,6 +226,47 @@ final class NavigationPolicyTests: XCTestCase {
     func testLocalSchemesBlocked() {
         XCTAssertEqual(NavigationPolicy.decide(for: URL(string: "file:///etc/hosts")!), .block)
         XCTAssertEqual(NavigationPolicy.decide(for: URL(string: "vbscript:x")!), .block)
+        XCTAssertEqual(NavigationPolicy.decide(for: URL(string: "javascript:alert(1)")!), .block)
+    }
+
+    func testHTTPSUpgradeLeavesLocalAndTypedExceptionsToTheCaller() {
+        XCTAssertEqual(NavigationPolicy.httpsUpgrade(of: URL(string: "http://example.com/a?b=1")!)?.absoluteString,
+                       "https://example.com/a?b=1")
+        XCTAssertNil(NavigationPolicy.httpsUpgrade(of: URL(string: "https://example.com/")!))
+        for raw in ["http://localhost:3000/a", "http://app.localhost/", "http://printer.local/",
+                    "http://127.0.0.1/", "http://192.168.1.20:8080/", "http://[::1]/"] {
+            XCTAssertNil(NavigationPolicy.httpsUpgrade(of: URL(string: raw)!), raw)
+            XCTAssertTrue(NavigationPolicy.allowsPlainHTTP(URL(string: raw)!.host()!), raw)
+        }
+        XCTAssertFalse(NavigationPolicy.allowsPlainHTTP("08.1.1.1"))
+        XCTAssertFalse(NavigationPolicy.allowsPlainHTTP("example.com"))
+    }
+
+    func testTrackerParametersDropOnMainFrameURLs() {
+        let messy = URL(string: "https://ex.com/a?utm_source=x&ok=1&fbclid=z&gclid=q")!
+        XCTAssertEqual(NavigationPolicy.droppingTrackers(from: messy)?.absoluteString, "https://ex.com/a?ok=1")
+        XCTAssertNil(NavigationPolicy.droppingTrackers(from: URL(string: "https://ex.com/a?ok=1")!))
+        let only = URL(string: "https://ex.com/?utm_medium=cpc")!
+        XCTAssertEqual(NavigationPolicy.droppingTrackers(from: only)?.absoluteString, "https://ex.com/")
+    }
+
+    func testMixedScriptHostsShowPunycode() {
+        let mixed = "p\u{0430}ypal.com"
+        XCTAssertTrue(HostDisplay.labelIsMixed("p\u{0430}ypal"))
+        XCTAssertTrue(HostDisplay.shouldShowPunycode(mixed))
+        XCTAssertTrue(HostDisplay.punycode(mixed).contains("xn--"))
+        XCTAssertFalse(HostDisplay.shouldShowPunycode("münchen.de"))
+        XCTAssertFalse(HostDisplay.shouldShowPunycode("日本.jp"))
+        XCTAssertFalse(HostDisplay.string(for: URL(string: "https://münchen.de/path")!).contains("xn--"))
+        XCTAssertTrue(HostDisplay.string(for: URL(string: "https://p\u{0430}ypal.com/")!).contains("xn--"))
+    }
+
+    func testOldSitePolicyStillDecodes() throws {
+        let data = Data(#"{"example.com":{"camera":"allow","zoom":1.25}}"#.utf8)
+        let decoded = try JSONDecoder().decode([String: SitePolicy].self, from: data)
+        XCTAssertEqual(decoded["example.com"]?.camera, .allow)
+        XCTAssertEqual(decoded["example.com"]?.allowHTTP, false)
+        XCTAssertEqual(decoded["example.com"]?.zoom, 1.25)
     }
 }
 

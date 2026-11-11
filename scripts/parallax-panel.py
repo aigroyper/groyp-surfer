@@ -403,6 +403,9 @@ class Bridge:
         self.procs = {}
         self.lock = threading.Lock()
         self.token = ""
+        self.app_send = None
+        self.pending = {}
+        self.app_lock = threading.Lock()
 
     def write_status(self, directory, port):
         body = {
@@ -477,15 +480,64 @@ class Bridge:
                         send({"type": "error", "id": msg.get("id") or "", "text": "Unauthorized"})
                         continue
                     kind = msg.get("type")
+                    if kind in ("turn", "attach", "tool_result", "stop"):
+                        self.note_app(send)
                     if kind == "turn":
                         threading.Thread(target=self.run_turn, args=(msg, send), daemon=True).start()
                     elif kind == "stop":
                         self.stop(msg.get("id") or "")
+                    elif kind == "tool_result":
+                        self.finish_call(msg)
+                    elif kind == "call":
+                        threading.Thread(target=self.relay_call, args=(msg, send), daemon=True).start()
         finally:
             try:
                 conn.close()
             except OSError:
                 pass
+
+    def note_app(self, send):
+        with self.app_lock:
+            self.app_send = send
+
+    def finish_call(self, msg):
+        call_id = str(msg.get("id") or "")
+        with self.app_lock:
+            pending = self.pending.pop(call_id, None)
+        if not pending:
+            return
+        event, box = pending
+        box["result"] = msg.get("result") if isinstance(msg.get("result"), dict) else {
+            "ok": False, "error": "No result",
+        }
+        event.set()
+
+    def relay_call(self, msg, reply):
+        call_id = str(msg.get("id") or "")
+        name = msg.get("name") or ""
+        arguments = msg.get("arguments") if isinstance(msg.get("arguments"), dict) else {}
+        event = threading.Event()
+        box = {}
+        with self.app_lock:
+            send = self.app_send
+            self.pending[call_id] = (event, box)
+        if send is None:
+            with self.app_lock:
+                self.pending.pop(call_id, None)
+            reply({"type": "tool_result", "id": call_id, "result": {
+                "ok": False, "error": "The assistant column isn't connected.",
+            }})
+            return
+        send({
+            "type": "tool_call", "id": call_id, "name": name, "arguments": arguments,
+        })
+        if not event.wait(120):
+            with self.app_lock:
+                self.pending.pop(call_id, None)
+            result = {"ok": False, "error": "You denied this action"}
+        else:
+            result = box.get("result") or {"ok": False, "error": "No result"}
+        reply({"type": "tool_result", "id": call_id, "result": result})
 
     def stop(self, turn_id):
         with self.lock:

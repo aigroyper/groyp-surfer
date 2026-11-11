@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     private var didOpenExtras = false
     private var didLaunchServices = false
     private var saveWork: DispatchWorkItem?
+    private var incomingURL: URL?
+    private var recentIncoming: [(URL, Date)] = []
     private var audioTimer: Timer?
     private var interactionTimer: Timer?
     /// Profile and optional URL for the next window SwiftUI creates.
@@ -175,6 +177,26 @@ final class AppModel: ObservableObject {
         stores.append(store)
         if keyStore == nil { keyStore = store }
         revision += 1
+        if let incomingURL {
+            self.incomingURL = nil
+            store.newTab(url: incomingURL, select: true, focusAddressBar: false)
+        }
+    }
+
+    /// A link handed to Parallax by another app, or by the default-browser setting.
+    func openIncoming(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        let now = Date()
+        recentIncoming.removeAll { now.timeIntervalSince($0.1) > 1.5 }
+        if recentIncoming.contains(where: { $0.0 == url }) { return }
+        recentIncoming.append((url, now))
+        if let store = keyStore ?? stores.first {
+            store.newTab(url: url, select: true, focusAddressBar: false)
+            store.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            incomingURL = url
+        }
     }
 
     private func build(profile: BrowserProfile, snapshot: SessionSnapshot?) -> TabStore {
@@ -235,6 +257,7 @@ struct WindowHost: View {
         }
         .frame(minWidth: 760, minHeight: 480)
         .onReceive(app.settings.$appearance) { NSApp.appearance = $0.nsAppearance }
+        .onOpenURL { app.openIncoming($0) }
     }
 
     private func appear(_ store: TabStore) {

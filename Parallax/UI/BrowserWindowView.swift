@@ -88,6 +88,10 @@ private struct ContentArea: View {
             if store.isTabSearchVisible {
                 TabSearchOverlay(store: store)
             }
+
+            if store.isHistoryVisible, let history = store.history {
+                HistoryOverlay(store: store, history: history)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: tab.savePrompt?.id)

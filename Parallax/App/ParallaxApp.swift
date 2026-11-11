@@ -31,7 +31,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The bridge and tunnel are outside the sandbox. Ask their hooks to
             // stop them before this process exits. They also notice a crash on
             // their own and exit, so a force quit does not leave them behind.
-            stopOutsideHelpers()
+            stopOutsideHelpers(["start-grok-tunnel", "start-panel-bridge"])
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            for url in urls { AppModel.current?.openIncoming(url) }
         }
     }
 
@@ -39,13 +45,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Parallax draws its own tabs; turn off the system window-tab menu items.
         NSWindow.allowsAutomaticWindowTabbing = false
         MainActor.assumeIsolated { WebViewFactory.warm() }
+        // Older installs started cloudflared from this hook. Stop it once. New
+        // installs delete the hook, so this becomes a no-op.
+        stopOutsideHelpers(["start-grok-tunnel"])
     }
 }
 
 /// Runs the Application Scripts hooks with `stop`. Each hook kills the helper
-/// it started, including children such as cloudflared and a panel CLI.
-private func stopOutsideHelpers() {
-    let names = ["start-grok-tunnel", "start-panel-bridge"]
+/// it started, including a panel CLI. `start-grok-tunnel` is only here so an
+/// older install's cloudflared process is stopped.
+private func stopOutsideHelpers(_ names: [String]) {
     let group = DispatchGroup()
     var pending = 0
     for name in names {

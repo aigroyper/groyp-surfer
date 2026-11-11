@@ -13,7 +13,9 @@ final class AgentActionsTests: XCTestCase {
     }
 
     func testListSelectAndClose() async {
-        let store = store()
+        let prompter = ScriptedPrompter()
+        prompter.choice = 1
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
         let listed = await AgentActions.perform("list_tabs", [:], store: store)
         let tabs = listed["tabs"] as? [[String: Any]]
         XCTAssertEqual(tabs?.count, 1)
@@ -76,27 +78,54 @@ final class AgentActionsTests: XCTestCase {
         let prompter = ScriptedPrompter()
         let store = TabStore(session: nil, prompter: prompter, restore: false)
         store.tabs[0].load(URL(string: "https://www.example.com/item")!)
-        let denied = await AgentActions.perform("click", ["ref": "e1"], store: store, caller: .tunnel)
+        let denied = await AgentActions.perform("click", ["ref": "e1"], store: store, caller: .local)
         XCTAssertEqual(denied["ok"] as? Bool, false)
         XCTAssertEqual(denied["error"] as? String, "You denied this action")
         XCTAssertEqual(prompter.asked, ["Grok wants to click"])
 
         prompter.choice = 2
-        let allowed = await AgentActions.perform("type_text", ["text": "hi", "ref": "e1"], store: store, caller: .tunnel)
+        let allowed = await AgentActions.perform("type_text", ["text": "hi", "ref": "e1"], store: store, caller: .panel)
         XCTAssertEqual(store.settings.agentAllowedHosts, ["example.com"])
         // The page has no document, so the action fails after the gate lets it through.
         XCTAssertEqual(allowed["ok"] as? Bool, false)
         XCTAssertNotEqual(allowed["error"] as? String, "You denied this action")
 
-        let again = await AgentActions.perform("click", ["text": "Go"], store: store, caller: .tunnel)
+        let again = await AgentActions.perform("click", ["text": "Go"], store: store, caller: .local)
         XCTAssertNotEqual(again["error"] as? String, "You denied this action")
         XCTAssertEqual(prompter.asked, ["Grok wants to click", "Grok wants to type"])
     }
 
-    func testTunnelEvalStaysOff() async {
+    func testEvalStaysOff() async {
         let store = store()
-        let result = await AgentActions.perform("eval", ["script": "1"], store: store, caller: .tunnel)
+        let result = await AgentActions.perform("eval", ["script": "1"], store: store, caller: .panel)
         XCTAssertEqual(result["ok"] as? Bool, false)
-        XCTAssertTrue((result["error"] as? String ?? "").contains("connector"))
+        XCTAssertEqual(result["error"] as? String, "Scripts are off")
+    }
+
+    func testPauseBlocksListTabs() async {
+        let store = store()
+        store.settings.assistantPaused = true
+        let result = await AgentActions.perform("list_tabs", [:], store: store, caller: .panel)
+        XCTAssertEqual(result["error"] as? String, "The assistant is paused")
+    }
+
+    func testPanelToolCallRunsInTheApp() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.tabs[0].load(URL(string: "https://www.example.com/item")!)
+        let call: [String: Any] = ["type": "tool_call", "id": "c1", "name": "click", "arguments": ["ref": "e1"]]
+        let parsed = PanelBridge.toolCall(in: call)
+        let result = await AgentActions.perform(parsed?.name ?? "", parsed?.arguments ?? [:], store: store, caller: .panel)
+        let message = PanelBridge.toolResult(id: parsed?.id ?? "", token: "t", result: result)
+        XCTAssertEqual(message["type"] as? String, "tool_result")
+        XCTAssertEqual((message["result"] as? [String: Any])?["error"] as? String, "You denied this action")
+        XCTAssertEqual(prompter.asked, ["Grok wants to click"])
+    }
+
+    func testReadPageScriptSkipsPasswordValues() {
+        let source = AgentActions.pageSnapshotSource
+        XCTAssertTrue(source.contains("isSecret"))
+        XCTAssertTrue(source.contains("type === \"password\""))
+        XCTAssertTrue(source.contains("if (!isSecret(el)) bits.push(el.value)"))
     }
 }

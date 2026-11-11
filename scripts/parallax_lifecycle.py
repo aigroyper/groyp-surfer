@@ -1,9 +1,9 @@
 """Stop a helper when Parallax quits.
 
-The assistant bridge and the tunnel run outside the sandbox (nohup from an
-Application Scripts hook). Their parent is launchd, so closing the app does
-not signal them. Each helper watches the Parallax process and tears its
-children down when that process is gone, including after a force quit.
+The assistant bridge runs outside the sandbox (nohup from an Application
+Scripts hook). Its parent is launchd, so closing the app does not signal it.
+The helper watches the Parallax process and tears its children down when
+that process is gone, including after a force quit.
 """
 
 import os

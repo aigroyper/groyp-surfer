@@ -67,6 +67,26 @@ final class YouTubeAdBlockTests: XCTestCase {
         XCTAssertEqual(list.identifier, YouTubeAdBlock.ruleIdentifier)
     }
 
+    /// Opening the assistant publishes settings. Rebuilding scripts must not reuse a WKUserScript.
+    func testReinstallingAdScriptsDoesNotCrash() {
+        let defaults = UserDefaults(suiteName: "parallax.tests.yt.reinstall.\(UUID().uuidString)")!
+        let settings = BrowserSettings(defaults: defaults)
+        settings.blockYouTubeAds = true
+        settings.blockPrimeVideoAds = true
+        settings.offerToSavePasswords = false
+        settings.suggestSavedLogins = false
+        let bridge = PasswordBridge(store: .inMemory(), settings: settings)
+        settings.grokPanelOpen = true
+        bridge.applySettings()
+        settings.blockYouTubeAds = false
+        bridge.applySettings()
+        settings.blockYouTubeAds = true
+        bridge.applySettings()
+        let sources = bridge.contentController.userScripts.map(\.source)
+        XCTAssertTrue(sources.contains(YouTubeAdBlock.pageSource))
+        XCTAssertTrue(sources.contains(PrimeVideoAdBlock.pageSource))
+    }
+
     private func makeStore(blockAds: Bool) -> TabStore {
         let defaults = UserDefaults(suiteName: "parallax.tests.yt.store.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)

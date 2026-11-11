@@ -21,10 +21,10 @@ enum AssistantPreamble {
     - read_page returns the title, URL, visible text, and control ids such as e1
     - click, type_text, and press_key take those ids
     - screenshot
-    - eval runs JavaScript and stays off until the person allows scripts
+    - eval is off. Do not call it.
     - status
 
-    Reads and screenshots run immediately. Navigating, clicking, typing, pressing keys, and eval ask the person first. If nobody answers, that action is denied. Do not pass target grok. That names this column, not a page.
+    Reads, screenshots, navigating, clicking, typing, and pressing keys ask the person first. If nobody answers, that action is denied. Do not pass target grok. That names this column, not a page.
 
     The person is sharing this tab:
     Title: {{tab_title}}

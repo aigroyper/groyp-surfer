@@ -107,6 +107,20 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     // MARK: Derived state
 
+    /// The address bar just submitted an `http` URL. The next main-frame load may stay on HTTP.
+    private var typedHTTP = false
+
+    func armTypedHTTP() { typedHTTP = true }
+
+    func consumeTypedHTTP() -> Bool {
+        let armed = typedHTTP
+        typedHTTP = false
+        return armed
+    }
+
+    /// Set when this document had a password field, so session restore does not keep that page's form state.
+    var sawPasswordField = false
+
     /// What the address bar shows when not editing.
     var displayURL: URL? {
         if coveringWithStartPage { return nil }
@@ -421,7 +435,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         if let trail = fallbackTrail, !trail.isEmpty {
             return SessionSnapshot.Tab(url: url, title: savedTitle, pinned: isPinned,
                                         trail: trail, trailIndex: fallbackIndex,
-                                        interaction: cachedInteraction)
+                                        interaction: sawPasswordField ? nil : cachedInteraction)
         }
         let list = webView.backForwardList
         let map: (WKBackForwardListItem) -> SessionSnapshot.Entry? = { item in
@@ -435,7 +449,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         let entries = back + [current] + forward
         return SessionSnapshot.Tab(url: currentURL, title: savedTitle, pinned: isPinned,
                                     trail: entries, trailIndex: back.count,
-                                    interaction: cachedInteraction)
+                                    interaction: sawPasswordField ? nil : cachedInteraction)
     }
 
     func applySavedZoom(for host: String, zoom: Double) {

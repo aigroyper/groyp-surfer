@@ -47,6 +47,19 @@ struct BrowserCommands: Commands {
             Button("Reopen Closed Tab") { store?.reopenLastClosed() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(store?.closedTabs.isEmpty ?? true)
+            Divider()
+            Button("Duplicate Tab") { store?.duplicateTab() }
+                .disabled(store == nil)
+            Button("Close Other Tabs") { store?.closeOtherTabs() }
+                .disabled(store == nil)
+        }
+
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { store?.printPage() }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(tab?.isStartPage ?? true)
+            Button("Save as PDF…") { store?.savePageAsPDF() }
+                .disabled(tab?.isStartPage ?? true)
         }
 
         // Removes the default File ▸ Close (⌘W) so ⌘W closes a tab, not the window.
@@ -95,6 +108,8 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .control])
             .disabled(tab?.isStartPage ?? true)
+            Button("Picture in Picture") { store?.togglePictureInPicture() }
+                .disabled(tab?.isStartPage ?? true)
         }
 
         CommandMenu("History") {
@@ -105,6 +120,20 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(tab?.canGoForward != true)
             Divider()
+            Button("Show All History") { store?.showHistory() }
+                .keyboardShortcut("y", modifiers: .command)
+                .disabled(store?.history == nil)
+            Button("Clear Data for This Site") {
+                guard let host = SiteHost.key(for: tab?.url ?? tab?.displayURL), let store else { return }
+                store.prompter.confirm(
+                    title: "Clear data for \(host)?",
+                    message: "Removes cookies and site data for this site in this profile. Saved passwords stay.",
+                    confirmTitle: "Clear", cancelTitle: "Cancel", style: .warning
+                ) { ok in
+                    if ok { store.clearWebsiteData(matching: host) }
+                }
+            }
+            .disabled(SiteHost.key(for: tab?.url ?? tab?.displayURL) == nil)
             Button("Start Page") { store?.newTab() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 .disabled(store == nil)

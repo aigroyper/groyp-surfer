@@ -10,6 +10,8 @@ protocol UserPrompting: AnyObject {
     func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void)
     /// Returns the index of the chosen option. The first option is the default.
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void)
+    /// HTTP login. Nil username means Cancel.
+    func credentials(title: String, message: String, username: String, completion: @escaping (String?, String?) -> Void)
 }
 
 /// NSAlert-backed prompts, shown as sheets on the browser window. Requests queue so that
@@ -65,6 +67,34 @@ final class AlertPrompter: UserPrompting {
             a.informativeText = message
             a.addButton(withTitle: "OK")
             self?.run(a, on: window) { _ in completion(); finished() }
+        }
+    }
+
+    func credentials(title: String, message: String, username: String, completion: @escaping (String?, String?) -> Void) {
+        enqueue { [weak self] window, finished in
+            let a = NSAlert()
+            a.messageText = title
+            a.informativeText = message
+            let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 280, height: 24))
+            let pass = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+            user.placeholderString = "Name"
+            pass.placeholderString = "Password"
+            user.stringValue = username
+            let box = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 56))
+            box.addSubview(user)
+            box.addSubview(pass)
+            a.accessoryView = box
+            a.addButton(withTitle: "Sign In")
+            a.addButton(withTitle: "Cancel")
+            a.window.initialFirstResponder = username.isEmpty ? user : pass
+            self?.run(a, on: window) { resp in
+                if resp == .alertFirstButtonReturn {
+                    completion(user.stringValue, pass.stringValue)
+                } else {
+                    completion(nil, nil)
+                }
+                finished()
+            }
         }
     }
 
@@ -129,5 +159,9 @@ final class ScriptedPrompter: UserPrompting {
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
         asked.append(title)
         completion(choice)
+    }
+    func credentials(title: String, message: String, username: String, completion: @escaping (String?, String?) -> Void) {
+        asked.append(title)
+        completion(nil, nil)
     }
 }
