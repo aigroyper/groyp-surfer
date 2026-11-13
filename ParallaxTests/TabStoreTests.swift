@@ -275,10 +275,13 @@ final class TabStoreTests: XCTestCase {
         store.submitAddress("example.com")
         XCTAssertEqual(tab.displayURL?.absoluteString, "https://example.com/")
 
-        let before = tab.loadRequestCount
         XCTAssertEqual(store.submitAddress("what is a monad?"), .prompt("what is a monad?"))
-        XCTAssertEqual(tab.loadRequestCount, before, "a question must not navigate the current tab")
-        XCTAssertEqual(tab.displayURL?.absoluteString, "https://example.com/")
+        XCTAssertEqual(tab.displayURL?.absoluteString, "https://duckduckgo.com/?q=what%20is%20a%20monad?",
+                       "non-URL text searches with the default engine")
+
+        store.settings.searchEngine = .google
+        store.submitAddress("swift enums")
+        XCTAssertEqual(tab.displayURL?.absoluteString, "https://www.google.com/search?q=swift%20enums")
     }
 
     func testBlankComposerDoesNotSend() {

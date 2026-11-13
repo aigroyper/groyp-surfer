@@ -181,10 +181,6 @@ struct AddressBar: View {
         let input = store.submitAddress(text)
         if case .rejected = input { return } // keep the text so the user can fix it
         if case .empty = input { return }
-        if case .prompt = input {
-            text = "" // not a URL: clear it and stay focused so a URL can be typed
-            return
-        }
         focused = false
     }
 
@@ -192,7 +188,7 @@ struct AddressBar: View {
         guard text != displayText else { return nil }
         switch classification {
         case .navigate: return "↩ Open"
-        case .prompt: return "↩ Ask the assistant"
+        case .prompt: return "↩ Search \(store.settings.searchEngine.label)"
         case .rejected: return "Blocked"
         case .empty: return nil
         }
@@ -210,7 +206,7 @@ struct AddressBar: View {
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
             switch classification {
-            case .prompt: Image(systemName: "questionmark.circle").foregroundStyle(Theme.textTertiary)
+            case .prompt: Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
             case .navigate: Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
             case .rejected: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.danger)
             case .empty: EmptyView()

@@ -575,7 +575,8 @@ final class TabStore: ObservableObject, TabHost {
         case .navigate(let url):
             navigateSelected(to: NavigationPolicy.droppingTrackers(from: url) ?? url)
         case .prompt(let text):
-            Task { await askInPanel(text) }
+            // Not an address: search the web with the chosen engine.
+            if let url = WebSearch.url(for: text, engine: settings.searchEngine) { navigateSelected(to: url) }
         case .rejected(let reason):
             post(Notice(text: reason, symbol: "hand.raised.fill", kind: .error))
         case .empty:

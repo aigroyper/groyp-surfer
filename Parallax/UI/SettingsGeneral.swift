@@ -15,6 +15,12 @@ struct GeneralSettings: View {
                 SegmentedChoice(options: AppAppearance.allCases, label: \.label, selection: $settings.appearance)
             }
         }
+        SettingsCard(title: "Search",
+                     footer: "Text typed in the address bar that isn’t a web address is searched with this engine.") {
+            SettingsRow(title: "Search engine") {
+                SegmentedChoice(options: SearchEngine.allCases, label: \.label, selection: $settings.searchEngine)
+            }
+        }
         SettingsCard(title: "Startup",
                      footer: "Reopens each window’s tabs and the pages you can go back to. Private windows are not saved. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)

@@ -113,6 +113,8 @@ final class BrowserSettings: ObservableObject {
         agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
     }
 
+    /// Engine for address-bar searches and “Search the Web for…”.
+    @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
     /// Light, dark, or follow macOS.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
     /// Show the assistant prompt on the new-tab page.
@@ -166,6 +168,7 @@ final class BrowserSettings: ObservableObject {
     enum Keys {
         static let restore = "settings.restoreTabsOnLaunch"
         static let appearance = "settings.appearance"
+        static let searchEngine = "settings.searchEngine"
         static let showGrok = "settings.newTab.showGrokPrompt"  // stored key kept from before the rename
         static let panelOpen = "settings.grokPanelOpen"  // stored key kept from before the rename
         static let assistantPanelWidth = "settings.assistant.panelWidth"
@@ -198,6 +201,7 @@ final class BrowserSettings: ObservableObject {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         restoreTabsOnLaunch = bool(Keys.restore, true)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
+        searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
         assistantPanelOpen = bool(Keys.panelOpen, false)
         let savedWidth = defaults.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
