@@ -100,6 +100,41 @@ final class PanelTranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testClaudeModelAndEffortKeepTheChatAndPersist() {
+        let defaults = UserDefaults(suiteName: "parallax.tests.claude-launch.\(UUID().uuidString)")!
+        defaults.set("gpt", forKey: "settings.assistant.claudeModel")
+        defaults.set("ultra", forKey: "settings.assistant.claudeEffort")
+        let settings = BrowserSettings(defaults: defaults)
+        XCTAssertEqual(settings.assistantClaudeModel, "default")
+        XCTAssertEqual(settings.assistantClaudeEffort, "")
+
+        settings.assistantBackend = "claude"
+        settings.assistantSessionID = "sess"
+        let session = GrokPanelSession(settings: settings)
+        session.transcript.appendUser("hi", turn: "1", model: "opus", effort: "high")
+        XCTAssertEqual(session.transcript.turns()[0].launchLabel, "Opus · High")
+        session.setModel("nope")
+        XCTAssertEqual(settings.assistantClaudeModel, "default")
+        session.setModel("opus")
+        session.setEffort("high")
+        XCTAssertEqual(settings.assistantClaudeModel, "opus")
+        XCTAssertEqual(settings.assistantClaudeEffort, "high")
+        XCTAssertEqual(settings.assistantGrokModel, GrokLaunch.defaultModel)
+        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.transcript.items.count, 1)
+
+        let rerun = session.prepareRerun(turnID: "1", model: "sonnet", effort: "max")
+        XCTAssertEqual(rerun?.text, "hi")
+        XCTAssertEqual(settings.assistantClaudeModel, "sonnet")
+        XCTAssertEqual(settings.assistantClaudeEffort, "max")
+        XCTAssertEqual(settings.assistantSessionID, "sess")
+
+        let reloaded = BrowserSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.assistantClaudeModel, "sonnet")
+        XCTAssertEqual(reloaded.assistantClaudeEffort, "max")
+    }
+
+    @MainActor
     func testAFinishedChatCanBeReopenedAndRunAgainOnAnotherModel() {
         let defaults = UserDefaults(suiteName: "parallax.tests.recent-chat.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)

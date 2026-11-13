@@ -116,6 +116,10 @@ final class BrowserSettings: ObservableObject {
     @Published var assistantGrokModel: String { didSet { defaults.set(assistantGrokModel, forKey: Keys.assistantGrokModel) } }
     /// Grok Build reasoning effort. Empty leaves the model's own default. One of `GrokLaunch.efforts`.
     @Published var assistantGrokEffort: String { didSet { defaults.set(assistantGrokEffort, forKey: Keys.assistantGrokEffort) } }
+    /// Claude Code model alias. One of `ClaudeLaunch.models`; `default` omits the flag.
+    @Published var assistantClaudeModel: String { didSet { defaults.set(assistantClaudeModel, forKey: Keys.assistantClaudeModel) } }
+    /// Claude Code effort. Empty leaves Claude Code's own default. One of `ClaudeLaunch.efforts`.
+    @Published var assistantClaudeEffort: String { didSet { defaults.set(assistantClaudeEffort, forKey: Keys.assistantClaudeEffort) } }
     /// OpenAI-compatible base URL on this Mac. The bridge refuses any other host.
     @Published var assistantLocalURL: String { didSet { defaults.set(assistantLocalURL, forKey: Keys.assistantLocalURL) } }
     /// Model id sent to the local server.
@@ -145,6 +149,8 @@ final class BrowserSettings: ObservableObject {
         static let assistantBackend = "settings.assistant.backend"
         static let assistantGrokModel = "settings.assistant.grokModel"
         static let assistantGrokEffort = "settings.assistant.grokEffort"
+        static let assistantClaudeModel = "settings.assistant.claudeModel"
+        static let assistantClaudeEffort = "settings.assistant.claudeEffort"
         static let assistantLocalURL = "settings.assistant.localURL"
         static let assistantLocalModel = "settings.assistant.localModel"
         static let assistantLocalKey = "settings.assistant.localKey"
@@ -168,6 +174,8 @@ final class BrowserSettings: ObservableObject {
         assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
         assistantGrokModel = GrokLaunch.model(defaults.string(forKey: Keys.assistantGrokModel) ?? "") ?? GrokLaunch.defaultModel
         assistantGrokEffort = GrokLaunch.effort(defaults.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""
+        assistantClaudeModel = ClaudeLaunch.model(defaults.string(forKey: Keys.assistantClaudeModel) ?? "") ?? ClaudeLaunch.defaultModel
+        assistantClaudeEffort = ClaudeLaunch.effort(defaults.string(forKey: Keys.assistantClaudeEffort) ?? "") ?? ""
         assistantLocalURL = defaults.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
         assistantLocalModel = defaults.string(forKey: Keys.assistantLocalModel) ?? ""
         assistantLocalKey = defaults.string(forKey: Keys.assistantLocalKey) ?? ""

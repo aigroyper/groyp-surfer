@@ -45,10 +45,10 @@ struct PanelTranscript: Equatable {
         var hasActions: Bool { !tools.isEmpty }
         var hasThoughts: Bool { !thoughtText.isEmpty }
 
-        /// "4.7 · Low" when this question recorded a Grok model.
+        /// "4.7 · Low" or "Opus · High" when this question recorded a Grok or Claude model.
         var launchLabel: String? {
             guard let model = user?.model, !model.isEmpty else { return nil }
-            return "\(GrokLaunch.modelLabel(model)) · \(GrokLaunch.effortLabel(user?.effort ?? ""))"
+            return PanelLaunch.label(model: model, effort: user?.effort ?? "")
         }
     }
 
@@ -349,6 +349,76 @@ enum GrokLaunch {
     }
 }
 
+/// Models and efforts the column may pass to `claude --model` and `--effort`.
+enum ClaudeLaunch {
+    typealias Choice = GrokLaunch.Choice
+
+    /// Omits `--model`, so Claude Code uses its own configured model.
+    static let defaultModel = "default"
+    /// Aliases `claude --model` accepts on Claude Code 2.1.319. Each resolves to the latest model in its family.
+    static let models: [Choice] = [
+        Choice(id: "default", label: "Default"),
+        Choice(id: "fable", label: "Fable"),
+        Choice(id: "opus", label: "Opus"),
+        Choice(id: "sonnet", label: "Sonnet"),
+        Choice(id: "haiku", label: "Haiku"),
+    ]
+    /// Values `claude --effort` accepts. Empty id omits the flag.
+    static let efforts: [Choice] = [
+        Choice(id: "", label: "Default"),
+        Choice(id: "low", label: "Low"),
+        Choice(id: "medium", label: "Medium"),
+        Choice(id: "high", label: "High"),
+        Choice(id: "xhigh", label: "Extra high"),
+        Choice(id: "max", label: "Max"),
+    ]
+
+    static func model(_ id: String) -> String? {
+        models.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    static func effort(_ id: String) -> String? {
+        efforts.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    static func modelLabel(_ id: String) -> String {
+        models.first { $0.id == id }?.label ?? "Default"
+    }
+
+    static func effortLabel(_ id: String) -> String {
+        efforts.first { $0.id == id }?.label ?? "Default"
+    }
+}
+
+/// Model and effort menus for whichever CLI the column is connected to.
+enum PanelLaunch {
+    static func hasMenus(_ backend: String) -> Bool { backend == "grok" || backend == "claude" }
+
+    static func models(_ backend: String) -> [GrokLaunch.Choice] {
+        backend == "claude" ? ClaudeLaunch.models : GrokLaunch.models
+    }
+
+    static func efforts(_ backend: String) -> [GrokLaunch.Choice] {
+        backend == "claude" ? ClaudeLaunch.efforts : GrokLaunch.efforts
+    }
+
+    static func modelLabel(_ backend: String, _ id: String) -> String {
+        backend == "claude" ? ClaudeLaunch.modelLabel(id) : GrokLaunch.modelLabel(id)
+    }
+
+    static func effortLabel(_ backend: String, _ id: String) -> String {
+        backend == "claude" ? ClaudeLaunch.effortLabel(id) : GrokLaunch.effortLabel(id)
+    }
+
+    /// Grok ids all start with `grok-`, so a recorded model says which CLI ran it.
+    static func label(model: String, effort: String) -> String {
+        if GrokLaunch.model(model) != nil {
+            return "\(GrokLaunch.modelLabel(model)) · \(GrokLaunch.effortLabel(effort))"
+        }
+        return "\(ClaudeLaunch.modelLabel(model)) · \(ClaudeLaunch.effortLabel(effort))"
+    }
+}
+
 struct PanelLinkStatus: Equatable {
     var hookMissing = false
     var grokPath = ""
@@ -492,11 +562,47 @@ final class GrokPanelSession: ObservableObject {
         settings.assistantGrokEffort = effort
     }
 
+    /// Picks a Claude model for the next turn. Claude Code resumes a session on any model, so the chat stays.
+    func setClaudeModel(_ id: String) {
+        guard let model = ClaudeLaunch.model(id) else { return }
+        settings.assistantClaudeModel = model
+    }
+
+    /// Picks the effort for the next Claude turn. The current chat stays.
+    func setClaudeEffort(_ id: String) {
+        guard let effort = ClaudeLaunch.effort(id) else { return }
+        settings.assistantClaudeEffort = effort
+    }
+
+    /// Model chosen for the connected CLI. Grok's value for any other backend.
+    var launchModel: String {
+        settings.assistantBackend == "claude" ? settings.assistantClaudeModel : settings.assistantGrokModel
+    }
+
+    /// Effort chosen for the connected CLI. Grok's value for any other backend.
+    var launchEffort: String {
+        settings.assistantBackend == "claude" ? settings.assistantClaudeEffort : settings.assistantGrokEffort
+    }
+
+    func setModel(_ id: String) {
+        if settings.assistantBackend == "claude" { setClaudeModel(id) } else { setGrokModel(id) }
+    }
+
+    func setEffort(_ id: String) {
+        if settings.assistantBackend == "claude" { setClaudeEffort(id) } else { setGrokEffort(id) }
+    }
+
     /// The question to send again, after the model and effort are applied.
     /// A Grok model other than the one that owns the CLI session drops that session. The transcript stays.
+    /// Claude keeps its session on any model.
     func prepareRerun(turnID: String, model: String, effort: String) -> (text: String, verbatim: Bool)? {
         guard !busy else { return nil }
         guard let user = transcript.turns().first(where: { $0.id == turnID })?.user else { return nil }
+        if settings.assistantBackend == "claude" {
+            settings.assistantClaudeModel = ClaudeLaunch.model(model) ?? settings.assistantClaudeModel
+            settings.assistantClaudeEffort = ClaudeLaunch.effort(effort) ?? settings.assistantClaudeEffort
+            return (user.text, user.verbatim)
+        }
         let nextModel = GrokLaunch.model(model) ?? settings.assistantGrokModel
         let nextEffort = GrokLaunch.effort(effort) ?? settings.assistantGrokEffort
         if settings.assistantBackend == "grok" && nextModel != sessionModel {
@@ -521,6 +627,9 @@ final class GrokPanelSession: ObservableObject {
         if chat.backend == "grok" {
             if let model = GrokLaunch.model(chat.model) { settings.assistantGrokModel = model }
             if let effort = GrokLaunch.effort(chat.effort) { settings.assistantGrokEffort = effort }
+        } else if chat.backend == "claude" {
+            if let model = ClaudeLaunch.model(chat.model) { settings.assistantClaudeModel = model }
+            if let effort = ClaudeLaunch.effort(chat.effort) { settings.assistantClaudeEffort = effort }
         }
         settings.assistantSessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
@@ -546,8 +655,8 @@ final class GrokPanelSession: ObservableObject {
         guard let chat = AssistantChat.capture(
             backend: settings.assistantBackend,
             sessionID: session,
-            model: settings.assistantGrokModel,
-            effort: settings.assistantGrokEffort,
+            model: launchModel,
+            effort: launchEffort,
             transcript: transcript
         ) else { return }
         settings.rememberChat(chat)
@@ -577,8 +686,8 @@ final class GrokPanelSession: ObservableObject {
         let backend = settings.assistantBackend
         guard backend == "grok" || backend == "claude" || backend == "local" else { return }
         let id = UUID().uuidString
-        let model = backend == "grok" ? settings.assistantGrokModel : ""
-        let effort = backend == "grok" ? settings.assistantGrokEffort : ""
+        let model = PanelLaunch.hasMenus(backend) ? launchModel : ""
+        let effort = PanelLaunch.hasMenus(backend) ? launchEffort : ""
         if backend == "grok", !sessionModel.isEmpty, sessionModel != model {
             settings.assistantSessionID = ""
         }
@@ -599,6 +708,9 @@ final class GrokPanelSession: ObservableObject {
         if backend == "grok" {
             message["model"] = settings.assistantGrokModel
             message["effort"] = settings.assistantGrokEffort
+        } else if backend == "claude" {
+            message["model"] = settings.assistantClaudeModel
+            message["effort"] = settings.assistantClaudeEffort
         } else if backend == "local" {
             message["endpoint"] = settings.assistantLocalURL
             message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)

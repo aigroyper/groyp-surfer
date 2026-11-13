@@ -573,7 +573,7 @@ final class TabStore: ObservableObject, TabHost {
         sendToPanel(question: taken.text, verbatim: taken.verbatim)
     }
 
-    /// Asks the same question again. A different Grok model drops the CLI session and keeps the transcript.
+    /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
     func rerunPanel(_ turnID: String, model: String, effort: String) {
         guard let prepared = grokPanel.prepareRerun(turnID: turnID, model: model, effort: effort) else { return }
         sendToPanel(question: prepared.text, verbatim: prepared.verbatim)

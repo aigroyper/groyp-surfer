@@ -8,8 +8,8 @@ to agent.json, and speaks newline-delimited JSON.
 
 App to bridge: turn (id, backend, session, text, token), stop (id, token),
 probe (id, endpoint, key, token). A local turn also carries endpoint, model, and key.
-A Grok turn may carry model, effort, and image (base64 JPEG). Unknown model and effort
-values are dropped. An image that is too large or not base64 is dropped.
+A Grok turn may carry model, effort, and image (base64 JPEG). A Claude turn may carry
+model and effort. Unknown model and effort values are dropped. An image that is too large or not base64 is dropped.
 Bridge to app: text (id, delta), thought (id, delta), tool (id, name, detail, state),
 done (id, session), error (id, text), probe (id, ok, models, error, endpoint).
 
@@ -60,6 +60,9 @@ GROK_EFFORTS = {"minimal", "low", "medium", "xhigh", "max"}
 GROK_IMAGE_LIMIT = 400_000
 _B64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
 CLAUDE_ARGV_FLAGS = ["--output-format", "stream-json"]
+# Aliases `claude --model` accepts on 2.1.319, and its --effort values. "default" omits the flag.
+CLAUDE_MODELS = {"fable", "opus", "sonnet", "haiku"}
+CLAUDE_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
 
 def status_dir():
@@ -499,7 +502,7 @@ class OpenAIStream:
         return found
 
 
-def claude_command(binary, prompt, session, mcp_config, cwd):
+def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""):
     # cwd is the process working directory (Popen). Claude has no --cwd flag.
     del cwd
     # stream-json with -p requires --verbose on Claude Code 2.1.319.
@@ -509,6 +512,10 @@ def claude_command(binary, prompt, session, mcp_config, cwd):
             "--strict-mcp-config",
             "--disallowedTools", CLAUDE_REMOVED,
             "--permission-mode", "bypassPermissions"]
+    if model in CLAUDE_MODELS:
+        argv.extend(["--model", model])
+    if effort in CLAUDE_EFFORTS:
+        argv.extend(["--effort", effort])
     if session:
         argv.extend(["--resume", session])
     env = os.environ.copy()
@@ -1141,7 +1148,9 @@ class Bridge:
                 mcp_config = ensure_claude_config(root)
                 cwd = root / "cwd"
                 cwd.mkdir(parents=True, exist_ok=True)
-                argv, env = claude_command(binary, text, session, mcp_config, cwd)
+                model = msg.get("model") if isinstance(msg.get("model"), str) else ""
+                effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
+                argv, env = claude_command(binary, text, session, mcp_config, cwd, model, effort)
         except OSError as exc:
             emit({"type": "error", "text": str(exc)[:500]})
             return

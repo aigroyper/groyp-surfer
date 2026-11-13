@@ -87,6 +87,12 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert "--resume" in claude and "sid" in claude
     assert "Bash" in claude[claude.index("--disallowedTools") + 1]
     assert "Edit" in claude[claude.index("--disallowedTools") + 1]
+    assert "--model" not in claude and "--effort" not in claude
+    picked, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "opus", "high")
+    assert picked[picked.index("--model") + 1] == "opus"
+    assert picked[picked.index("--effort") + 1] == "high"
+    dropped, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "default", "ultra")
+    assert "--model" not in dropped and "--effort" not in dropped
     if before is not None:
         assert USER_CONFIG.read_bytes() == before
     subprocess.run(["/bin/rm", "-rf", str(private)], check=False)

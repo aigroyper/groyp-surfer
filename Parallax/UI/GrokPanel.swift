@@ -78,20 +78,23 @@ struct GrokPanel: View {
             Text(panel.connectedName.isEmpty ? "Assistant" : panel.connectedName)
                 .font(.ui(13, .medium))
                 .foregroundStyle(Theme.textSecondary)
-            if store.settings.assistantBackend == "grok" {
+            if PanelLaunch.hasMenus(store.settings.assistantBackend) {
+                let backend = store.settings.assistantBackend
                 grokMenu(
-                    label: GrokLaunch.modelLabel(store.settings.assistantGrokModel),
-                    help: "Model. A different model starts a new chat.",
-                    choices: GrokLaunch.models,
-                    selected: store.settings.assistantGrokModel,
-                    choose: panel.setGrokModel
+                    label: PanelLaunch.modelLabel(backend, panel.launchModel),
+                    help: backend == "grok"
+                        ? "Model. A different model starts a new chat."
+                        : "Model for the next message.",
+                    choices: PanelLaunch.models(backend),
+                    selected: panel.launchModel,
+                    choose: panel.setModel
                 )
                 grokMenu(
-                    label: "Effort: \(GrokLaunch.effortLabel(store.settings.assistantGrokEffort))",
+                    label: "Effort: \(PanelLaunch.effortLabel(backend, panel.launchEffort))",
                     help: "Reasoning effort for the next message.",
-                    choices: GrokLaunch.efforts,
-                    selected: store.settings.assistantGrokEffort,
-                    choose: panel.setGrokEffort
+                    choices: PanelLaunch.efforts(backend),
+                    selected: panel.launchEffort,
+                    choose: panel.setEffort
                 )
             }
             Spacer(minLength: 8)
@@ -466,26 +469,26 @@ struct GrokPanel: View {
 
     private func replyFooter(_ turn: PanelTranscript.Turn) -> some View {
         HStack(spacing: 8) {
-            if store.settings.assistantBackend == "grok", let label = turn.launchLabel {
+            if PanelLaunch.hasMenus(store.settings.assistantBackend), let label = turn.launchLabel {
                 Text(label)
                     .font(.ui(12))
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if store.settings.assistantBackend == "grok" {
+            if PanelLaunch.hasMenus(store.settings.assistantBackend) {
                 Menu {
                     Section("Model") {
-                        ForEach(GrokLaunch.models) { choice in
+                        ForEach(PanelLaunch.models(store.settings.assistantBackend)) { choice in
                             Button(choice.label) {
-                                store.rerunPanel(turn.id, model: choice.id, effort: store.settings.assistantGrokEffort)
+                                store.rerunPanel(turn.id, model: choice.id, effort: panel.launchEffort)
                             }
                         }
                     }
                     Section("Effort") {
-                        ForEach(GrokLaunch.efforts) { choice in
+                        ForEach(PanelLaunch.efforts(store.settings.assistantBackend)) { choice in
                             Button(choice.label) {
-                                store.rerunPanel(turn.id, model: store.settings.assistantGrokModel, effort: choice.id)
+                                store.rerunPanel(turn.id, model: panel.launchModel, effort: choice.id)
                             }
                         }
                     }
