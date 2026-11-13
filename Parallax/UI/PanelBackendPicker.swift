@@ -6,9 +6,28 @@ struct PanelBackendPicker: View {
     @ObservedObject var panel: AssistantSession
     @ObservedObject var settings: BrowserSettings
 
+    /// The backends the column can connect to, in the order the picker shows them.
+    static let backends: [(id: String, name: String)] = [
+        ("grok", "Grok Build"), ("claude", "Claude Code"), ("local", "Local model"),
+    ]
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text("Connect an assistant")
+                        .font(.display(18))
+                        .textCase(.uppercase)
+                        .tracking(2.6)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("Runs on this Mac · Choose where messages go")
+                        .spaceLabel(9.5, tracking: 1.6, weight: .medium)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.bottom, Theme.Space.s)
+                PanelSectionRule(title: "Backends", count: Self.backends.count)
                 if panel.status.hookMissing {
                     Text(panel.status.detail)
                         .font(.ui(TypeScale.body))
@@ -27,7 +46,7 @@ struct PanelBackendPicker: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.ui(TypeScale.callout, .medium)).foregroundStyle(Theme.text)
+                    Text(name).font(.display(13)).textCase(.uppercase).tracking(1.8).foregroundStyle(Theme.text)
                     HStack(spacing: Theme.Space.xs) {
                         Text(path.isEmpty ? "Not found" : "Found")
                             .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
@@ -53,14 +72,15 @@ struct PanelBackendPicker: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
+        .background(Rectangle().fill(Theme.card))
+        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
     }
 
     private var localCard: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Local model").font(.ui(TypeScale.callout, .medium)).foregroundStyle(Theme.text)
+                    Text("Local model").font(.display(13)).textCase(.uppercase).tracking(1.8).foregroundStyle(Theme.text)
                     Text(panel.localChecked && !panel.localFound ? panel.localStatusText : panel.localBadge)
                         .font(.ui(TypeScale.footnote))
                         .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
@@ -94,7 +114,8 @@ struct PanelBackendPicker: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
+        .background(Rectangle().fill(Theme.card))
+        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
     }
 
     private func localField(_ placeholder: String, text: Binding<String>, mono: Bool = false, secure: Bool = false) -> some View {
@@ -110,7 +131,8 @@ struct PanelBackendPicker: View {
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.window))
+        .background(Rectangle().fill(Theme.window))
+        .overlay(Rectangle().strokeBorder(Theme.stroke))
         .accessibilityLabel(placeholder)
     }
 

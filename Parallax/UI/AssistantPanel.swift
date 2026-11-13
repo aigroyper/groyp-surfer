@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Native assistant column. A floating card with a gutter between it and the page.
+/// Native assistant column, laid out like a browser sidecar: a header with thread controls,
+/// the thread (or the history list), and a composer pinned to the bottom.
 ///
 /// The pieces live in their own files: `PanelBackendPicker` (choosing a backend),
 /// `PanelTranscriptView` (the conversation), `PanelComposer` (the message box),
@@ -15,6 +16,8 @@ struct AssistantPanel: View {
     var hidden = false
     /// The width when the drag on the left edge started.
     @State private var dragStartWidth: Double?
+    /// The history list replaces the thread while this is on.
+    @State private var showingHistory = false
 
     init(store: TabStore, tab: BrowserTab, hidden: Bool = false) {
         self.store = store
@@ -24,6 +27,7 @@ struct AssistantPanel: View {
     }
 
     private var open: Bool { store.settings.assistantPanelOpen && !hidden }
+    private var connected: Bool { !panel.connectedName.isEmpty }
 
     /// The card plus its 12pt gutters. BrowserWindowView uses this to decide whether to dock or float.
     static func outerWidth(_ settings: BrowserSettings) -> CGFloat {
@@ -54,6 +58,8 @@ struct AssistantPanel: View {
         .animation(.easeOut(duration: 0.18), value: open)
         .onChange(of: open, initial: true) { _, isOpen in panel.setPanelWatch(isOpen) }
         .onDisappear { if !open { panel.setPanelWatch(false) } }
+        // A question placed from the address bar or a menu lands back on the thread.
+        .onChange(of: panel.composerFocusToken) { _, _ in showingHistory = false }
     }
 
     /// The 12pt gutter left of the card. Dragging it resizes the column; the width is saved.
@@ -81,8 +87,11 @@ struct AssistantPanel: View {
     private var column: some View {
         VStack(spacing: 0) {
             header
-            if panel.connectedName.isEmpty {
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+            if !connected {
                 PanelBackendPicker(panel: panel, settings: store.settings)
+            } else if showingHistory {
+                PanelHistoryView(settings: store.settings, panel: panel) { showingHistory = false }
             } else {
                 conversation
                 PanelComposer(store: store, settings: store.settings, panel: panel, tab: tab)
@@ -97,182 +106,397 @@ struct AssistantPanel: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous).strokeBorder(Theme.stroke))
     }
 
+    // MARK: Header
+
+    /// Status and name on the left; new thread, history, more and close on the right.
     private var header: some View {
-        HStack(spacing: Theme.Space.xs) {
-            Text(panel.connectedName.isEmpty ? "Assistant" : panel.connectedName)
-                .spaceLabel(10.5, tracking: 2.2)
-                .foregroundStyle(Theme.text)
-            if PanelLaunch.hasMenus(store.settings.assistantBackend) {
-                let backend = store.settings.assistantBackend
-                launchMenu(
-                    label: PanelLaunch.modelLabel(backend, panel.launchModel),
-                    help: backend == "grok"
-                        ? "Model. A different model starts a new chat."
-                        : "Model for the next message.",
-                    choices: PanelLaunch.models(backend),
-                    selected: panel.launchModel,
-                    choose: panel.setModel
-                )
-                launchMenu(
-                    label: "Effort: \(PanelLaunch.effortLabel(backend, panel.launchEffort))",
-                    help: "Reasoning effort for the next message.",
-                    choices: PanelLaunch.efforts(backend),
-                    selected: panel.launchEffort,
-                    choose: panel.setEffort
-                )
+        HStack(spacing: 2) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(connected ? Theme.success : Theme.textTertiary)
+                    .frame(width: 5, height: 5)
+                    .shadow(color: connected ? Theme.success : .clear, radius: 3)
+                    .accessibilityHidden(true)
+                Text(showingHistory ? "History" : (connected ? panel.connectedName : "Assistant"))
+                    .spaceLabel(10.5, tracking: 2.2)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                if panel.busy && !showingHistory {
+                    Text("Working")
+                        .spaceLabel(9, tracking: 1.6, weight: .medium)
+                        .foregroundStyle(Theme.textTertiary)
+                        .transition(.opacity)
+                }
             }
+            .padding(.leading, Theme.Space.xs)
             Spacer(minLength: Theme.Space.s)
-            if !panel.connectedName.isEmpty {
-                newChatControl
+            if connected {
+                ChromeButton(symbol: "plus", help: "New thread", size: 26) {
+                    showingHistory = false
+                    panel.newChat()
+                }
+                ChromeButton(symbol: "clock.arrow.circlepath",
+                             help: showingHistory ? "Back to thread" : "History",
+                             size: 26) {
+                    showingHistory.toggle()
+                }
+                .overlay(alignment: .bottom) {
+                    if showingHistory {
+                        Rectangle().fill(Theme.glow).frame(width: 12, height: 2)
+                    }
+                }
+                moreMenu
             }
-            ChromeButton(symbol: "xmark", help: "Close assistant", round: true) { store.setAssistantPanelOpen(false) }
+            ChromeButton(symbol: "xmark", help: "Close assistant (⌥⌘G)", size: 26) { store.setAssistantPanelOpen(false) }
         }
-        .padding(.leading, Theme.Space.l)
-        .padding(.trailing, 10)
-        .padding(.top, 10)
-        .padding(.bottom, Theme.Space.xxs)
+        .padding(.leading, Theme.Space.m)
+        .padding(.trailing, Theme.Space.s)
+        .frame(height: 42)
+        .animation(.easeOut(duration: 0.15), value: panel.busy)
     }
+
+    private var moreMenu: some View {
+        Menu {
+            Button("Copy Thread") { copyThread() }
+                .disabled(panel.transcript.turns().allSatisfy { $0.responseText.isEmpty })
+            Divider()
+            Menu("Switch Assistant") {
+                ForEach(PanelBackendPicker.backends, id: \.id) { backend in
+                    Button {
+                        showingHistory = false
+                        panel.connect(backend.id)
+                    } label: {
+                        if backend.id == store.settings.assistantBackend {
+                            Label(backend.name, systemImage: "checkmark")
+                        } else {
+                            Text(backend.name)
+                        }
+                    }
+                }
+            }
+            Button("Assistant Settings…") { store.showSettings(.general) }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More")
+        .accessibilityLabel("More")
+    }
+
+    private func copyThread() {
+        let text = panel.transcript.turns().compactMap { turn -> String? in
+            let answer = turn.responseText
+            guard let question = turn.user?.text, !answer.isEmpty else { return nil }
+            return "## \(question)\n\n\(answer)"
+        }.joined(separator: "\n\n---\n\n")
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: Thread
 
     private var conversation: some View {
         Group {
             if panel.transcript.items.isEmpty {
-                emptyConversation
+                PanelEmptyState(store: store, panel: panel, tab: tab) { showingHistory = true }
             } else {
                 PanelTranscriptView(store: store, panel: panel)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    @ViewBuilder
-    private var newChatControl: some View {
-        let chats = store.settings.assistantChats
-        if chats.isEmpty {
-            ChromeButton(symbol: "square.and.pencil", help: "New chat", round: true) { panel.newChat() }
-        } else {
-            Menu {
-                Button("New chat") { panel.newChat() }
-                Divider()
-                ForEach(chats) { chat in
-                    Button(chat.title) { panel.openChat(chat.id) }
+/// A new thread: a greeting, the page in view, prompts for it, and the latest threads.
+private struct PanelEmptyState: View {
+    let store: TabStore
+    @ObservedObject var panel: AssistantSession
+    @ObservedObject var tab: BrowserTab
+    let showHistory: () -> Void
+
+    private var onPage: Bool { !tab.isStartPage && tab.displayURL?.host() != nil }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                greeting
+                if onPage {
+                    pageCard
+                        .padding(.top, Theme.Space.l)
                 }
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("New chat")
-            .accessibilityLabel("New chat")
-        }
-    }
-
-    private var emptyConversation: some View {
-        VStack(spacing: 0) {
-            if !store.settings.assistantChats.isEmpty {
-                recentChats
-                    .padding(.horizontal, Theme.Space.l)
-                    .padding(.top, Theme.Space.m)
-            }
-            Spacer(minLength: Theme.Space.m)
-            if panel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    suggestion("sparkle", "What can you do?")
-                    suggestion("text.magnifyingglass", "Summarize this tab")
-                    suggestion("lightbulb", "Help me think through this page")
+                if panel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    PanelSectionRule(title: onPage ? "Ask about this page" : "Try asking")
+                        .padding(.top, Theme.Space.xl)
+                    VStack(spacing: 0) {
+                        ForEach(suggestions, id: \.title) { item in
+                            PanelSuggestionRow(symbol: item.symbol, title: item.title) { send(item.title) }
+                        }
+                    }
+                    .padding(.top, Theme.Space.s)
+                    .disabled(panel.busy)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.horizontal, Theme.Space.l)
-                .padding(.bottom, Theme.Space.s)
-                .disabled(panel.busy)
-            }
-        }
-    }
-
-    private func suggestion(_ symbol: String, _ title: String) -> some View {
-        Button {
-            panel.stageTyped(title)
-            store.sendPanelDraft()
-        } label: {
-            HStack(spacing: Theme.Space.s) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.ui(TypeScale.callout))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var recentChats: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text("Recent")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textTertiary)
-            ForEach(store.settings.assistantChats.prefix(5)) { chat in
-                Button {
-                    panel.openChat(chat.id)
-                } label: {
-                    Text(chat.title)
-                        .font(.ui(TypeScale.callout))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
-                }
-                .buttonStyle(.plain)
-                .help("Open this chat")
-            }
-        }
-    }
-
-    private func launchMenu(
-        label: String,
-        help: String,
-        choices: [GrokLaunch.Choice],
-        selected: String,
-        choose: @escaping (String) -> Void
-    ) -> some View {
-        Menu {
-            ForEach(choices) { choice in
-                Button {
-                    choose(choice.id)
-                } label: {
-                    if choice.id == selected {
-                        Label(choice.label, systemImage: "checkmark")
-                    } else {
-                        Text(choice.label)
+                let recent = Array(store.settings.assistantChats.prefix(3))
+                if !recent.isEmpty {
+                    PanelSectionRule(title: "Recent", count: store.settings.assistantChats.count)
+                        .padding(.top, Theme.Space.xl)
+                    VStack(spacing: 0) {
+                        ForEach(recent) { chat in
+                            PanelChatRow(chat: chat) { panel.openChat(chat.id) }
+                        }
+                    }
+                    .padding(.top, Theme.Space.s)
+                    if store.settings.assistantChats.count > recent.count {
+                        Button("View all", action: showHistory)
+                            .buttonStyle(.plain)
+                            .spaceLabel(9.5, tracking: 1.6)
+                            .foregroundStyle(Theme.textSecondary)
+                            .padding(.top, Theme.Space.s)
                     }
                 }
             }
-        } label: {
-            HStack(spacing: Theme.Space.xs) {
-                Text(label)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-            }
-            .font(.ui(TypeScale.footnote, .medium))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, Theme.Space.s)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.chrome))
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.vertical, Theme.Space.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(help)
-        .accessibilityLabel(help)
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom)
+    }
+
+    private var greeting: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            Text(onPage ? "How can I help?" : "Ask anything")
+                .font(.display(20))
+                .textCase(.uppercase)
+                .tracking(3)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(onPage ? "Questions · Summaries · Actions on this tab" : "Search · Explain · Browse for you")
+                .spaceLabel(9.5, tracking: 1.8, weight: .medium)
+                .foregroundStyle(Theme.textTertiary)
+        }
+    }
+
+    /// The tab in view, with the same favicon and host the tab strip shows.
+    private var pageCard: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let icon = tab.favicon {
+                    Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
+                } else {
+                    Image(systemName: "globe").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .frame(width: 16, height: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tab.displayTitle)
+                    .font(.ui(TypeScale.body, .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text(tab.displayURL?.host() ?? "")
+                    .font(.dataMono(TypeScale.caption))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if panel.isSharing(tab) {
+                Text("Shared")
+                    .spaceLabel(9, tracking: 1.4)
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+            }
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, 10)
+        .background(Rectangle().fill(Theme.card))
+        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var suggestions: [(symbol: String, title: String)] {
+        if onPage {
+            return [
+                ("text.alignleft", "Summarize this page"),
+                ("list.bullet", "List the key takeaways"),
+                ("lightbulb", "Explain this page simply"),
+                ("questionmark.bubble", "What should I ask about this?"),
+            ]
+        }
+        return [
+            ("sparkle", "What can you do?"),
+            ("magnifyingglass", "Find something on the web for me"),
+            ("lightbulb", "Help me think through an idea"),
+        ]
+    }
+
+    /// A page prompt is an explicit request about the page, so it shares the tab first,
+    /// the same way History ▸ Send Page does.
+    private func send(_ title: String) {
+        if onPage { panel.shareTab(tab) }
+        panel.stageTyped(title)
+        store.sendPanelDraft()
+    }
+}
+
+/// Saved threads, newest first. Replaces the thread until one is opened.
+private struct PanelHistoryView: View {
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var panel: AssistantSession
+    let close: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                PanelSectionRule(title: "Threads", count: settings.assistantChats.count)
+                if settings.assistantChats.isEmpty {
+                    Text("Threads you have with the assistant show up here.")
+                        .font(.ui(TypeScale.body))
+                        .foregroundStyle(Theme.textTertiary)
+                        .padding(.top, Theme.Space.m)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(settings.assistantChats) { chat in
+                            PanelChatRow(chat: chat, detailed: true) {
+                                panel.openChat(chat.id)
+                                close()
+                            }
+                            .contextMenu {
+                                Button("Open") { panel.openChat(chat.id); close() }
+                                Button("Remove from History") { settings.forgetChat(chat.id) }
+                            }
+                        }
+                    }
+                    .padding(.top, Theme.Space.s)
+                }
+            }
+            .padding(Theme.Space.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// An uppercase label, a hairline to the edge, and an optional two-digit count — the start page's section voice.
+struct PanelSectionRule: View {
+    let title: String
+    var count: Int?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .spaceLabel(9.5, tracking: 2.2)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+            if let count {
+                Text(String(format: "%02d", count))
+                    .font(.dataMono(9.5))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+}
+
+/// A prompt row: icon, text, and an arrow that slides in on hover.
+private struct PanelSuggestionRow: View {
+    let symbol: String
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                    .frame(width: 16)
+                Text(title)
+                    .font(.ui(TypeScale.body))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: Theme.Space.s)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .opacity(hovering ? 1 : 0)
+                    .offset(x: hovering ? 0 : -4, y: hovering ? 0 : 4)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(Rectangle().fill(hovering ? Theme.cardHover : .clear))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Theme.text).frame(width: 2).opacity(hovering ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.18), value: hovering)
+        .accessibilityLabel(title)
+    }
+}
+
+/// A saved thread: its title, and in the history list which assistant and when.
+private struct PanelChatRow: View {
+    let chat: AssistantChat
+    var detailed = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
+    private var backendName: String {
+        PanelBackendPicker.backends.first { $0.id == chat.backend }?.name ?? chat.backend
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "text.bubble")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chat.title)
+                        .font(.ui(TypeScale.body))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    if detailed {
+                        Text("\(backendName.uppercased())  ·  \(chat.turns.count) \(chat.turns.count == 1 ? "TURN" : "TURNS")  ·  \(Self.relative.localizedString(for: chat.updated, relativeTo: Date()).uppercased())")
+                            .font(.dataMono(9.5))
+                            .tracking(0.6)
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, detailed ? 8 : 0)
+            .frame(minHeight: 34)
+            .background(Rectangle().fill(hovering ? Theme.cardHover : .clear))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Theme.text).frame(width: 2).opacity(hovering ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.18), value: hovering)
+        .help("Open this thread")
     }
 }

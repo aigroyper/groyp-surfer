@@ -49,6 +49,8 @@ enum DebugAutomation {
                     if let first = store.tabs.first { store.closeTab(first) }
                 case "type": store.submitAddress(arg)
                 case "grok": store.askAssistant(arg)
+                case "connect": store.assistant.connect(arg)
+                case "send": store.sendPanelDraft()
                 case "shortcut":
                     if let s = store.settings.startShortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }
                 case "appearance":

@@ -267,6 +267,11 @@ final class BrowserSettings: ObservableObject {
         assistantChats = Array(chats.prefix(8))
     }
 
+    /// Removes a saved chat from the column's history.
+    func forgetChat(_ id: String) {
+        assistantChats.removeAll { $0.id == id }
+    }
+
     // MARK: New-tab shortcuts
 
     @discardableResult

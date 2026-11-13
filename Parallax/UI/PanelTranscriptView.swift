@@ -16,8 +16,12 @@ struct PanelTranscriptView: View {
         let anchor = turns.last.map(scrollAnchor)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(turns) { turn in
+                        if turn.id != turns.first?.id {
+                            Rectangle().fill(Theme.stroke).frame(height: 1)
+                                .padding(.vertical, 20)
+                        }
                         turnBlock(turn, working: panel.busy && turn.id == turns.last?.id)
                     }
                 }
@@ -39,12 +43,27 @@ struct PanelTranscriptView: View {
     }
 
     private func turnBlock(_ turn: PanelTranscript.Turn, working: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let sources = Self.sources(turn)
+        return VStack(alignment: .leading, spacing: 12) {
             if let user = turn.user {
                 userBubble(user)
             }
             if working || turn.hasActions || turn.hasThoughts {
                 workSection(turn, working: working)
+            }
+            if !sources.isEmpty {
+                sourcesRow(sources)
+            }
+            if !turn.messages.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("Answer")
+                        .spaceLabel(9.5, tracking: 2)
+                }
+                .foregroundStyle(Theme.textSecondary)
+                .accessibilityHidden(true)
+                .padding(.bottom, -4)
             }
             ForEach(turn.messages) { message in
                 PanelMessage(source: message.text, onOpenLink: openPanelLink)
@@ -61,18 +80,18 @@ struct PanelTranscriptView: View {
         }
     }
 
+    /// The question reads as the turn's title, with a hairline marker on the left.
     private func userBubble(_ item: PanelTranscript.Item) -> some View {
-        HStack {
-            Spacer(minLength: 36)
-            SelectableText(
-                attributed: PanelMarkdown.rendered(item.text, size: TypeScale.callout, color: Theme.textNS, markdown: false),
-                fillsWidth: false,
-                onOpenLink: openPanelLink
-            )
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
+        SelectableText(
+            attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
+            fillsWidth: true,
+            onOpenLink: openPanelLink
+        )
+        .padding(.leading, 10)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Theme.text).frame(width: 2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .id(item.id)
     }
 
@@ -105,11 +124,11 @@ struct PanelTranscriptView: View {
         .padding(Theme.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            Rectangle()
                 .fill(Theme.danger.opacity(0.10))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            Rectangle()
                 .strokeBorder(Theme.danger.opacity(0.45))
         )
         .accessibilityElement(children: .contain)
@@ -131,11 +150,10 @@ struct PanelTranscriptView: View {
     }
 
     /// “Working for 3s” / “Worked for 11s”, then the reasoning, each browser action, and the pages it opened.
-    /// The action list stays open after the turn ends, so what the assistant did stays visible.
+    /// Steps show live while the turn runs and fold into the heading when it ends; a click reopens them.
     private func workSection(_ turn: PanelTranscript.Turn, working: Bool) -> some View {
         let expandable = turn.hasActions || turn.hasThoughts
-        let open = actionsOpen[turn.id] ?? true
-        let sources = Self.sources(turn)
+        let open = actionsOpen[turn.id] ?? working
         return VStack(alignment: .leading, spacing: Theme.Space.s) {
             if expandable {
                 Button {
@@ -164,9 +182,6 @@ struct PanelTranscriptView: View {
                         toolRow(tool)
                     }
                 }
-                if !sources.isEmpty {
-                    sourcesRow(sources)
-                }
             }
         }
         .id("\(turn.id)-work")
@@ -190,7 +205,7 @@ struct PanelTranscriptView: View {
                     .font(.system(size: 9, weight: .semibold))
             }
         }
-        .font(.ui(TypeScale.title))
+        .font(.ui(TypeScale.body, .medium))
         .foregroundStyle(Theme.textSecondary)
     }
 
@@ -240,7 +255,9 @@ struct PanelTranscriptView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.surfaceRaised))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Theme.stroke).frame(width: 1)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(status.spoken): \(item.line)")
     }
@@ -259,45 +276,35 @@ struct PanelTranscriptView: View {
         return urls
     }
 
+    /// Numbered source chips, like citations: index, host, and the full address on hover.
     private func sourcesRow(_ urls: [URL]) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Sources")
-                .font(.ui(TypeScale.footnote, .medium))
-                .foregroundStyle(Theme.textTertiary)
-            ForEach(urls, id: \.absoluteString) { url in
-                Button {
-                    openPanelLink(url, command: NSEvent.modifierFlags.contains(.command))
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "link")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(url.host() ?? url.absoluteString)
-                            .font(.ui(TypeScale.footnote, .medium))
-                        Text(url.path())
-                            .font(.dataMono(TypeScale.caption))
-                            .foregroundStyle(Theme.textTertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(spacing: 6) {
+                Image(systemName: "link")
+                    .font(.system(size: 9, weight: .semibold))
+                Text("Sources")
+                    .spaceLabel(9.5, tracking: 2)
+                Text(String(format: "%02d", urls.count))
+                    .font(.dataMono(9.5))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .foregroundStyle(Theme.textSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(urls.enumerated()), id: \.element.absoluteString) { index, url in
+                        PanelSourceChip(index: index + 1, url: url) {
+                            openPanelLink(url, command: NSEvent.modifierFlags.contains(.command))
+                        }
                     }
-                    .foregroundStyle(Theme.textSecondary)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(url.absoluteString)
-                .accessibilityLabel("Source: \(url.absoluteString)")
             }
         }
     }
 
+    /// Copy and run again on the left, the model that answered on the right.
     private func replyFooter(_ turn: PanelTranscript.Turn) -> some View {
-        HStack(spacing: Theme.Space.s) {
-            if PanelLaunch.hasMenus(store.settings.assistantBackend), let label = turn.launchLabel {
-                Text(label)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: Theme.Space.s)
+        HStack(spacing: 2) {
+            copyButton(turn)
             if PanelLaunch.hasMenus(store.settings.assistantBackend) {
                 Menu {
                     Section("Model") {
@@ -315,19 +322,29 @@ struct PanelTranscriptView: View {
                         }
                     }
                 } label: {
-                    Text("Run again")
-                        .font(.ui(TypeScale.footnote, .medium))
-                        .foregroundStyle(Theme.textSecondary)
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(panel.busy)
-                .help("Send this question again. A different model starts a new session and keeps this transcript.")
+                .help("Run again. A different model starts a new session and keeps this transcript.")
                 .accessibilityLabel("Run again")
             }
-            copyButton(turn)
+            Spacer(minLength: Theme.Space.s)
+            if PanelLaunch.hasMenus(store.settings.assistantBackend), let label = turn.launchLabel {
+                Text(label.uppercased())
+                    .font(.dataMono(9.5))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
         }
+        .padding(.leading, -6)
     }
 
     private func copyButton(_ turn: PanelTranscript.Turn) -> some View {
@@ -336,9 +353,9 @@ struct PanelTranscriptView: View {
             copyResponse(turn)
         } label: {
             Image(systemName: copied ? "checkmark" : "square.on.square")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(copied ? Theme.text : Theme.textTertiary)
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -383,5 +400,36 @@ struct WorkingMark: View {
                 .offset(y: -0.4)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// One source in the Sources row.
+private struct PanelSourceChip: View {
+    let index: Int
+    let url: URL
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(String(format: "%02d", index))
+                    .font(.dataMono(9.5, .medium))
+                    .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                Text((url.host() ?? url.absoluteString).replacingOccurrences(of: "www.", with: ""))
+                    .font(.ui(TypeScale.caption, .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Theme.Space.s)
+            .frame(height: 24)
+            .background(Rectangle().fill(hovering ? Theme.cardHover : Theme.card))
+            .overlay(Rectangle().strokeBorder(hovering ? Theme.strokeStrong : Theme.cardStroke))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(url.absoluteString)
+        .accessibilityLabel("Source \(index): \(url.absoluteString)")
     }
 }
