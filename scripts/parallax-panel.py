@@ -18,6 +18,12 @@ GROK_HOME whose config.toml names only parallax-panel-mcp.py. The user's
 ~/.grok/config.toml server named parallax is not rewritten.
 Claude is pointed at the same wrapper with --mcp-config and --strict-mcp-config.
 
+Both CLIs get an allow-list of tools: Grok gets only use_tool and search_tool, and Claude
+gets only mcp__parallax-panel__* under dontAsk, with no user setting sources. The startup
+tool manifest is checked, and a turn stops when any other tool shows up. A
+CLAUDE_CONFIG_DIR of its own would log Claude out, so Claude keeps ~/.claude and
+uses --setting-sources "" and --disable-slash-commands instead.
+
 Argv that worked against grok 1.0.77 and claude 2.1.319 is recorded in
 scripts/panel-cli-spike.md.
 """
@@ -45,12 +51,14 @@ CLI_ROOT_DEFAULT = FALLBACK / "panel-cli"
 WRAPPER = Path(__file__).resolve().with_name("parallax-panel-mcp.py")
 PIDFILE = Path(__file__).resolve().parents[1] / "build" / "panel.pid"
 
-GROK_REMOVED = ",".join([
-    "run_terminal_cmd", "run_terminal_command", "write", "search_replace", "StrReplace",
-    "EditNotebook", "Delete", "read_file", "hashline_read", "grep", "hashline_grep",
-    "list_dir", "web_search", "web_fetch", "task", "spawn_subagent", "Agent",
-])
-CLAUDE_REMOVED = "Bash,PowerShell,Edit,Write,NotebookEdit,MultiEdit,Read,Glob,Grep"
+# Allow-lists, not deny-lists: a tool a new CLI version adds stays off.
+# Grok reaches MCP servers only through use_tool and search_tool. On 1.0.77, `--tools ""`
+# and an unknown name both fall back to the full built-in set, so the list must name these two.
+GROK_TOOLS = ("use_tool", "search_tool")
+# Claude: `--tools ""` removes every built-in. dontAsk denies any call the allow rule
+# does not cover, and --setting-sources "" keeps ~/.claude hooks and plugins out.
+CLAUDE_MCP_PREFIX = "mcp__parallax-panel__"
+CLAUDE_ALLOW = "mcp__parallax-panel"
 
 # Recorded from the spike. Grok attaches MCP through GROK_HOME, not a flag.
 GROK_ARGV_FLAGS = ["--verbatim", "--output-format", "streaming-json"]
@@ -207,7 +215,8 @@ def local_user_content(text, image):
 
 def grok_command(binary, prompt, session, home, cwd, model="", effort="", image=""):
     argv = [binary, *grok_prompt_args(prompt, image), *GROK_ARGV_FLAGS,
-            "--disallowed-tools", GROK_REMOVED,
+            "--tools", ",".join(GROK_TOOLS),
+            "--disable-web-search",
             "--permission-mode", "bypassPermissions",
             "--always-approve",
             "--no-subagents",
@@ -510,8 +519,12 @@ def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""
             "--include-partial-messages",
             "--mcp-config", str(mcp_config),
             "--strict-mcp-config",
-            "--disallowedTools", CLAUDE_REMOVED,
-            "--permission-mode", "bypassPermissions"]
+            "--tools", "",
+            "--allowedTools", CLAUDE_ALLOW,
+            "--permission-mode", "dontAsk",
+            "--permission-prompts", "none",
+            "--setting-sources", "",
+            "--disable-slash-commands"]
     if model in CLAUDE_MODELS:
         argv.extend(["--model", model])
     if effort in CLAUDE_EFFORTS:
@@ -521,6 +534,26 @@ def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""
     env = os.environ.copy()
     env.pop("PARALLAX_VIA", None)
     return argv, env
+
+
+def unexpected_tools(backend, line):
+    """Tools in the CLI's startup manifest that the allow-list should have removed.
+
+    Returns None when the line is not a manifest. A flag a later CLI version ignores
+    fails open, so the turn is stopped before the model runs.
+    """
+    try:
+        obj = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("tools"), list):
+        return None
+    tools = [str(t) for t in obj["tools"]]
+    if backend == "grok" and obj.get("type") == "available_commands":
+        return [t for t in tools if t not in GROK_TOOLS]
+    if backend == "claude" and obj.get("type") == "system" and obj.get("subtype") == "init":
+        return [t for t in tools if not t.startswith(CLAUDE_MCP_PREFIX)]
+    return None
 
 
 def tool_parts(tool_name, raw):
@@ -1181,14 +1214,24 @@ class Bridge:
         stderr_thread = threading.Thread(target=read_stderr, daemon=True)
         stderr_thread.start()
         parser = StreamParser()
+        refused = None
         if proc.stdout:
             for line in proc.stdout:
+                extra = unexpected_tools(backend, line)
+                if extra:
+                    refused = extra
+                    kill_proc(proc)
+                    break
                 for event in parser.feed(line):
                     emit(event)
         code = proc.wait()
         stderr_thread.join(timeout=2)
         with self.lock:
             self.procs.pop(turn_id, None)
+        if refused:
+            names = ", ".join(refused[:8]) + (" …" if len(refused) > 8 else "")
+            emit({"type": "error", "text": f"Stopped: the CLI exposed tools outside the column's allow-list ({names})."})
+            return
         for event in parser.finish(code, "".join(stderr_parts), getattr(proc, "stopped", False)):
             emit(event)
 

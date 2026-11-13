@@ -49,7 +49,9 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert "--verbatim" in argv
     assert argv[argv.index("--output-format") + 1] == "streaming-json"
     assert "--resume" in argv and "sess-1" in argv
-    assert "run_terminal_cmd" in argv[argv.index("--disallowed-tools") + 1]
+    assert argv[argv.index("--tools") + 1] == "use_tool,search_tool"
+    assert "--disallowed-tools" not in argv
+    assert "--disable-web-search" in argv
     assert env["GROK_HOME"] == str(home)
     bare, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd)
     assert "--resume" not in bare
@@ -85,8 +87,12 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert "--mcp-config" in claude and str(mcp) in claude
     assert "--strict-mcp-config" in claude
     assert "--resume" in claude and "sid" in claude
-    assert "Bash" in claude[claude.index("--disallowedTools") + 1]
-    assert "Edit" in claude[claude.index("--disallowedTools") + 1]
+    assert claude[claude.index("--tools") + 1] == ""
+    assert claude[claude.index("--allowedTools") + 1] == "mcp__parallax-panel"
+    assert claude[claude.index("--permission-mode") + 1] == "dontAsk"
+    assert claude[claude.index("--setting-sources") + 1] == ""
+    assert "--disable-slash-commands" in claude
+    assert "bypassPermissions" not in claude and "--disallowedTools" not in claude
     assert "--model" not in claude and "--effort" not in claude
     picked, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "opus", "high")
     assert picked[picked.index("--model") + 1] == "opus"
@@ -96,6 +102,20 @@ def test_argv_and_home_leave_the_user_server_alone():
     if before is not None:
         assert USER_CONFIG.read_bytes() == before
     subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
+
+
+def test_tool_manifest_outside_the_allow_list_is_refused():
+    panel = load_panel()
+    check = panel.unexpected_tools
+    assert check("grok", json.dumps({"type": "available_commands", "tools": ["search_tool", "use_tool"]})) == []
+    assert check("grok", json.dumps({
+        "type": "available_commands", "tools": ["use_tool", "run_terminal_command"]})) == ["run_terminal_command"]
+    ok = {"type": "system", "subtype": "init", "tools": ["mcp__parallax-panel__click"]}
+    assert check("claude", json.dumps(ok)) == []
+    ok["tools"].append("WebFetch")
+    assert check("claude", json.dumps(ok)) == ["WebFetch"]
+    assert check("claude", json.dumps({"type": "assistant", "tools": ["WebFetch"]})) is None
+    assert check("grok", "not json") is None
 
 
 def test_parser_appends_deltas_and_updates_a_tool():
@@ -520,6 +540,7 @@ def test_local_retries_when_tools_are_rejected():
 
 def main():
     test_argv_and_home_leave_the_user_server_alone()
+    test_tool_manifest_outside_the_allow_list_is_refused()
     test_parser_appends_deltas_and_updates_a_tool()
     test_ndjson_turn_delta_and_done()
     test_panel_mcp_asks_the_bridge_to_run_the_tool()
