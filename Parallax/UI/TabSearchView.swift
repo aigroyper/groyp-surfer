@@ -11,7 +11,7 @@ struct HistorySuggestions: View {
                     store.chooseSuggestion(entry)
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "clock")
+                        Image(systemName: store.isBookmarked(entry.url) ? "star.fill" : "clock")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.textTertiary)
                             .frame(width: 16)

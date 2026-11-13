@@ -136,6 +136,10 @@ private struct ContentArea: View {
             if store.isHistoryVisible, let history = store.history {
                 HistoryOverlay(store: store, history: history)
             }
+
+            if store.isBookmarksVisible, let bookmarks = store.bookmarks {
+                BookmarksOverlay(store: store, bookmarks: bookmarks)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
         .animation(.easeOut(duration: 0.15), value: tab.isStartPage)

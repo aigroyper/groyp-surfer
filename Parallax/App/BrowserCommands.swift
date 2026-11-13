@@ -149,6 +149,17 @@ struct BrowserCommands: Commands {
             .disabled(store == nil)
         }
 
+        CommandMenu("Bookmarks") {
+            Button(store?.isBookmarked(tab?.url ?? tab?.displayURL) == true ? "Remove Bookmark" : "Bookmark This Page") {
+                store?.toggleBookmark()
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            .disabled(store?.bookmarks == nil || tab?.isStartPage ?? true)
+            Button("Show All Bookmarks") { store?.showBookmarks() }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+                .disabled(store?.bookmarks == nil)
+        }
+
         CommandGroup(before: .windowList) {
             Button("Search Tabs") { store?.showTabSearch() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])

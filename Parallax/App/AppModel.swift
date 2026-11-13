@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     let settings: BrowserSettings
     private let personalHistory: HistoryStore
     private let workHistory: HistoryStore
+    private let personalBookmarks: BookmarkStore
+    private let workBookmarks: BookmarkStore
     private let personalSites: SiteSettingsStore
     private let workSites: SiteSettingsStore
     private let persistsWindows: Bool
@@ -41,11 +43,14 @@ final class AppModel: ObservableObject {
 
     init(settings: BrowserSettings,
          personalHistory: HistoryStore, workHistory: HistoryStore,
+         personalBookmarks: BookmarkStore? = nil, workBookmarks: BookmarkStore? = nil,
          personalSites: SiteSettingsStore, workSites: SiteSettingsStore,
          document: SessionDocument?, restore: Bool, persistsWindows: Bool) {
         self.settings = settings
         self.personalHistory = personalHistory
         self.workHistory = workHistory
+        self.personalBookmarks = personalBookmarks ?? BookmarkStore()
+        self.workBookmarks = workBookmarks ?? BookmarkStore()
         self.personalSites = personalSites
         self.workSites = workSites
         self.persistsWindows = persistsWindows
@@ -77,6 +82,8 @@ final class AppModel: ObservableObject {
         let model = AppModel(settings: settings,
                               personalHistory: HistoryStore(fileURL: AppSupport.file("history-personal.json")),
                               workHistory: HistoryStore(fileURL: AppSupport.file("history-work.json")),
+                              personalBookmarks: BookmarkStore(fileURL: AppSupport.file("bookmarks-personal.json")),
+                              workBookmarks: BookmarkStore(fileURL: AppSupport.file("bookmarks-work.json")),
                               personalSites: SiteSettingsStore(fileURL: AppSupport.file("sites-personal.json")),
                               workSites: SiteSettingsStore(fileURL: AppSupport.file("sites-work.json")),
                               document: document, restore: settings.restoreTabsOnLaunch, persistsWindows: true)
@@ -219,10 +226,11 @@ final class AppModel: ObservableObject {
 
     private func build(profile: BrowserProfile, snapshot: SessionSnapshot?) -> TabStore {
         let history = profile == .work ? workHistory : personalHistory
+        let bookmarks = profile == .work ? workBookmarks : personalBookmarks
         let sites = profile == .work ? workSites : (profile == .private ? SiteSettingsStore() : personalSites)
         return TabStore(session: nil, prompter: AlertPrompter(), restore: false,
                         settings: settings, profile: profile,
-                        history: history, siteSettings: sites, restored: snapshot)
+                        history: history, bookmarks: bookmarks, siteSettings: sites, restored: snapshot)
     }
 
     private func startAudioPoll() {

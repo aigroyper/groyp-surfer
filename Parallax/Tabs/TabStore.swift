@@ -53,6 +53,7 @@ final class TabStore: ObservableObject, TabHost {
     @Published var isTabSearchVisible = false
     @Published var tabSearchQuery = ""
     @Published var isHistoryVisible = false
+    @Published var isBookmarksVisible = false
     /// White edge glow on the page while an agent is reading or driving it.
     @Published private(set) var agentAttention = false
     private var agentAttentionDepth = 0
@@ -66,6 +67,7 @@ final class TabStore: ObservableObject, TabHost {
     let assistant: AssistantSession
     let pageScripts: PageScriptHost
     let history: HistoryStore?
+    let bookmarks: BookmarkStore?
     let siteSettings: SiteSettingsStore
     /// Set when this window belongs to the multi-window app model.
     weak var app: AppModel?
@@ -93,6 +95,7 @@ final class TabStore: ObservableObject, TabHost {
     init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool,
          settings: BrowserSettings? = nil,
          profile: BrowserProfile = .personal, history: HistoryStore? = nil,
+         bookmarks: BookmarkStore? = nil,
          siteSettings: SiteSettingsStore? = nil, pageScripts: PageScriptHost? = nil,
          restored: SessionSnapshot? = nil) {
         self.session = session
@@ -103,6 +106,7 @@ final class TabStore: ObservableObject, TabHost {
         self.profile = profile
         self.dataStore = profile.makeDataStore()
         self.history = profile.recordsHistory ? history : nil
+        self.bookmarks = profile.recordsHistory ? bookmarks : nil
         self.siteSettings = siteSettings ?? SiteSettingsStore()
         self.assistant = AssistantSession(settings: settings)
         self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
@@ -182,10 +186,47 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     /// The address-bar matches for the text currently in the field.
+    /// Bookmarks come first, then history, without repeating a page.
     func historySuggestions() -> [HistoryEntry] {
-        guard addressFocused, let history else { return [] }
-        return history.suggestions(matching: addressDraft)
+        guard addressFocused else { return [] }
+        let saved = (bookmarks?.suggestions(matching: addressDraft) ?? []).map {
+            HistoryEntry(url: $0.url, title: $0.title, visitCount: 0, lastVisit: $0.added)
+        }
+        let seen = Set(saved.map(\.id))
+        let visited = (history?.suggestions(matching: addressDraft) ?? []).filter { !seen.contains($0.id) }
+        return Array((saved + visited).prefix(8))
     }
+
+    func isBookmarked(_ url: URL?) -> Bool { bookmarks?.contains(url) ?? false }
+
+    /// ⌘D and the star button. Adds the page, or removes it when it is already bookmarked.
+    func toggleBookmark() {
+        guard let bookmarks, let tab = selectedTab, !tab.isStartPage else { return }
+        let url = tab.url ?? tab.displayURL
+        guard SessionStore.sanitize(url) != nil else {
+            post(Notice(text: "Only web pages can be bookmarked", symbol: "star", kind: .error))
+            return
+        }
+        let title = tab.title
+        if bookmarks.toggle(url: url, title: title) {
+            post(Notice(text: "Bookmarked", symbol: "star.fill", kind: .success,
+                        actionTitle: "Undo", action: { [weak bookmarks] in bookmarks?.remove(url: url) }))
+        } else {
+            post(Notice(text: "Bookmark removed", symbol: "star", kind: .info,
+                        actionTitle: "Undo", action: { [weak bookmarks] in bookmarks?.add(url: url, title: title) }))
+        }
+    }
+
+    func showBookmarks() {
+        guard bookmarks != nil else { return }
+        isSettingsVisible = false
+        isTabSearchVisible = false
+        isFindBarVisible = false
+        isHistoryVisible = false
+        isBookmarksVisible = true
+    }
+
+    func hideBookmarks() { isBookmarksVisible = false }
 
     func chooseSuggestion(_ entry: HistoryEntry) {
         addressFocused = false
@@ -274,6 +315,7 @@ final class TabStore: ObservableObject, TabHost {
         isSettingsVisible = false
         isTabSearchVisible = false
         isFindBarVisible = false
+        isBookmarksVisible = false
         isHistoryVisible = true
     }
 

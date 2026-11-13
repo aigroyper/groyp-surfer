@@ -16,6 +16,9 @@ struct ToolbarView: View {
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
+            if let bookmarks = store.bookmarks, !tab.isStartPage {
+                BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
+            }
             if !tab.isStartPage && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
                 PasswordsButton(store: store, tab: tab)
             }
@@ -38,6 +41,22 @@ struct ToolbarView: View {
         .background(Theme.chrome)
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
+        }
+    }
+}
+
+/// Star beside the address bar. Filled when the page is bookmarked.
+private struct BookmarkButton: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var bookmarks: BookmarkStore
+
+    var body: some View {
+        let saved = bookmarks.contains(tab.url ?? tab.displayURL)
+        ChromeButton(symbol: saved ? "star.fill" : "star",
+                     help: saved ? "Remove bookmark (⌘D)" : "Bookmark this page (⌘D)",
+                     isEnabled: SessionStore.sanitize(tab.url ?? tab.displayURL) != nil) {
+            store.toggleBookmark()
         }
     }
 }

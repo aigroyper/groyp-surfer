@@ -293,7 +293,7 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 
 - Multiple windows and Personal / Work / Private profiles are supported. Popups become tabs. No tear-off tabs.
 - Tabs can be dragged to reorder and pinned. No tab groups or tab previews.
-- History (⌘Y) and history-based address-bar suggestions exist. No bookmarks.
+- History (⌘Y) and history-based address-bar suggestions exist. Bookmarks (⌘D to add or remove, ⌥⌘B to browse) are per profile (Personal and Work), stored locally, and rank above history in address-bar suggestions. Private windows have none. No folders, no bookmarks bar, no import or export.
 - Reopening a closed tab restores its URL only, not its back/forward history. Restored session tabs
   also start with empty history.
 - Passwords stay in iCloud Passwords. Parallax does not autofill them and does not keep a copy.
