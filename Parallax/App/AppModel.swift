@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import SwiftUI
 
 /// Owns every browser window. Personal and Work share the assistant settings and nothing else.
@@ -32,9 +33,10 @@ final class AppModel: ObservableObject {
     private var recentIncoming: [(URL, Date)] = []
     private var audioTimer: Timer?
     private var interactionTimer: Timer?
-    /// Profile and optional URL for the next window SwiftUI creates.
-    private var queued: (BrowserProfile, URL?)?
-    var openHandler: ((BrowserProfile) -> Void)?
+    /// Windows asked of SwiftUI and not built yet, keyed by the token in their window value.
+    private var queued: [String: PendingWindow] = [:]
+    /// Asks SwiftUI for a window with this value (see `WindowRequest`).
+    var openHandler: ((String) -> Void)?
 
     @Published private(set) var stores: [TabStore] = []
     /// Bumped when the key window changes so menu commands rebuild.
@@ -93,13 +95,10 @@ final class AppModel: ObservableObject {
         return model
     }
 
-    /// Takes the next saved window, or opens a fresh one for `requested`.
-    func claim(requested: BrowserProfile) -> TabStore {
-        if let queued, queued.0 == requested {
-            let url = queued.1
-            self.queued = nil
-            let store = build(profile: requested, snapshot: nil)
-            if let url { store.selectedTab?.load(url) }
+    /// Takes the window queued under `token`, else the next saved window, else a fresh one for `requested`.
+    func claim(requested: BrowserProfile, token: String? = nil) -> TabStore {
+        if let token, let request = queued.removeValue(forKey: token) {
+            let store = build(request)
             attach(store)
             return store
         }
@@ -117,14 +116,53 @@ final class AppModel: ObservableObject {
     }
 
     func openWindow(profile: BrowserProfile, url: URL? = nil) {
-        if let openHandler {
-            queued = (profile, url)
-            openHandler(profile)
-        } else {
-            let store = build(profile: profile, snapshot: nil)
-            if let url { store.selectedTab?.load(url) }
-            attach(store)
+        open(PendingWindow(profile: profile, url: url))
+    }
+
+    /// Moves a live tab out of `source` into a new window at `frame`. The page keeps running.
+    /// The tab's private session (if any) comes along, so the new window shares it.
+    @discardableResult
+    func detach(_ tab: BrowserTab, from source: TabStore, frame: NSRect?) -> TabStore? {
+        guard source.tabs.count > 1, source.release(tab) else { return nil }
+        return open(PendingWindow(profile: source.profile, adopting: tab, dataStore: source.dataStore, frame: frame))
+    }
+
+    /// Moves a live tab into another window's strip at `index`. A window left with no tabs closes.
+    @discardableResult
+    func transfer(_ tab: BrowserTab, from source: TabStore, to target: TabStore, at index: Int) -> Bool {
+        guard source !== target, Self.canMerge(source, into: target),
+              source.tabs.contains(where: { $0.id == tab.id }), source.release(tab) else { return false }
+        target.adopt(tab, at: index, select: true)
+        target.window?.makeKeyAndOrderFront(nil)
+        if source.tabs.isEmpty {
+            if let window = source.window {
+                window.close()
+            } else {
+                stores.removeAll { $0 === source }
+                if keyStore === source { keyStore = target }
+            }
         }
+        return true
+    }
+
+    /// Tabs move only between windows of one profile. Each private window is its own session,
+    /// so a private tab joins only the window that shares its data store.
+    static func canMerge(_ source: TabStore, into target: TabStore) -> Bool {
+        guard source.profile == target.profile else { return false }
+        return source.profile != .private || source.dataStore === target.dataStore
+    }
+
+    @discardableResult
+    private func open(_ request: PendingWindow) -> TabStore? {
+        if let openHandler {
+            let token = UUID().uuidString
+            queued[token] = request
+            openHandler(WindowRequest(profile: request.profile, token: token).value)
+            return nil
+        }
+        let store = build(request)
+        attach(store)
+        return store
     }
 
     func windowDidBecomeKey(_ store: TabStore) {
@@ -154,7 +192,7 @@ final class AppModel: ObservableObject {
         let extras = pending
         for window in extras {
             let profile = BrowserProfile(rawValue: window.profile) ?? .personal
-            openHandler?(profile)
+            openHandler?(WindowRequest(profile: profile, token: UUID().uuidString).value)
         }
     }
 
@@ -224,13 +262,22 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func build(profile: BrowserProfile, snapshot: SessionSnapshot?) -> TabStore {
+    private func build(_ request: PendingWindow) -> TabStore {
+        let store = build(profile: request.profile, snapshot: nil, adopting: request.adopting, dataStore: request.dataStore)
+        store.pendingFrame = request.frame
+        if let url = request.url { store.selectedTab?.load(url) }
+        return store
+    }
+
+    private func build(profile: BrowserProfile, snapshot: SessionSnapshot?,
+                       adopting: BrowserTab? = nil, dataStore: WKWebsiteDataStore? = nil) -> TabStore {
         let history = profile == .work ? workHistory : personalHistory
         let bookmarks = profile == .work ? workBookmarks : personalBookmarks
         let sites = profile == .work ? workSites : (profile == .private ? SiteSettingsStore() : personalSites)
         return TabStore(session: nil, prompter: AlertPrompter(), restore: false,
                         settings: settings, profile: profile,
-                        history: history, bookmarks: bookmarks, siteSettings: sites, restored: snapshot)
+                        history: history, bookmarks: bookmarks, siteSettings: sites, restored: snapshot,
+                        adopting: adopting, dataStore: dataStore)
     }
 
     private func startAudioPoll() {
@@ -267,9 +314,40 @@ final class AppModel: ObservableObject {
     }
 }
 
+/// A window SwiftUI has not built yet.
+struct PendingWindow {
+    var profile: BrowserProfile
+    var url: URL? = nil
+    /// A live tab torn out of another window.
+    var adopting: BrowserTab? = nil
+    var dataStore: WKWebsiteDataStore? = nil
+    var frame: NSRect? = nil
+}
+
+/// The value a browser window is opened with: `profile#token`. The token makes every request
+/// unique. SwiftUI brings an open window to the front instead of opening a second one for a
+/// value it already shows, so a bare profile name could not open two windows of one profile.
+struct WindowRequest: Equatable {
+    var profile: BrowserProfile
+    var token: String?
+
+    init(profile: BrowserProfile, token: String?) {
+        self.profile = profile
+        self.token = token
+    }
+
+    init(value: String?) {
+        let parts = (value ?? "").split(separator: "#", maxSplits: 1).map(String.init)
+        profile = parts.first.flatMap(BrowserProfile.init(rawValue:)) ?? .personal
+        token = parts.count > 1 ? parts[1] : nil
+    }
+
+    var value: String { token.map { "\(profile.rawValue)#\($0)" } ?? profile.rawValue }
+}
+
 struct WindowHost: View {
     @ObservedObject var app: AppModel
-    var requested: BrowserProfile
+    var request: WindowRequest
     @Environment(\.openWindow) private var openWindow
     @State private var store: TabStore?
     @State private var didStart = false
@@ -281,7 +359,7 @@ struct WindowHost: View {
                     .onAppear { appear(store) }
             } else {
                 Theme.window.onAppear {
-                    if store == nil { store = app.claim(requested: requested) }
+                    if store == nil { store = app.claim(requested: request.profile, token: request.token) }
                 }
             }
         }
@@ -291,8 +369,8 @@ struct WindowHost: View {
     }
 
     private func appear(_ store: TabStore) {
-        app.openHandler = { profile in
-            openWindow(id: "browser", value: profile.rawValue)
+        app.openHandler = { value in
+            openWindow(id: "browser", value: value)
         }
         guard !didStart else { return }
         didStart = true

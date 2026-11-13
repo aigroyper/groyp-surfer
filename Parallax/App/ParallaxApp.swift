@@ -12,7 +12,7 @@ struct ParallaxApp: App {
 
     var body: some Scene {
         WindowGroup(id: "browser", for: String.self) { $value in
-            WindowHost(app: app, requested: BrowserProfile(rawValue: value ?? BrowserProfile.personal.rawValue) ?? .personal)
+            WindowHost(app: app, request: WindowRequest(value: value))
         } defaultValue: {
             BrowserProfile.personal.rawValue
         }

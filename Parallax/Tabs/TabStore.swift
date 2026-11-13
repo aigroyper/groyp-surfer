@@ -56,6 +56,14 @@ final class TabStore: ObservableObject, TabHost {
     @Published var isBookmarksVisible = false
     /// White edge glow on the page while an agent is reading or driving it.
     @Published private(set) var agentAttention = false
+    /// A tab of this strip being dragged: where it is, or that it has left the strip.
+    @Published var stripDrag: StripDrag?
+    /// A tab from another window hovering over this strip, and the gap opened for it.
+    @Published var incomingSlot: IncomingSlot?
+    /// Width of an unpinned tab as last laid out. The drag math works in tab steps.
+    var openTabWidth: CGFloat = TabMetrics.openWidth
+    /// Where this window should appear. Set for a window made from a torn-off tab.
+    var pendingFrame: NSRect?
     private var agentAttentionDepth = 0
     private var agentAttentionGeneration = 0
 
@@ -97,21 +105,28 @@ final class TabStore: ObservableObject, TabHost {
          profile: BrowserProfile = .personal, history: HistoryStore? = nil,
          bookmarks: BookmarkStore? = nil,
          siteSettings: SiteSettingsStore? = nil, pageScripts: PageScriptHost? = nil,
-         restored: SessionSnapshot? = nil) {
+         restored: SessionSnapshot? = nil, adopting: BrowserTab? = nil,
+         dataStore: WKWebsiteDataStore? = nil) {
         self.session = session
         self.prompter = prompter
         self.downloads = downloads ?? DownloadManager()
         let settings = settings ?? BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!)
         self.settings = settings
         self.profile = profile
-        self.dataStore = profile.makeDataStore()
+        // A window made from a torn-off private tab keeps that tab's private session.
+        self.dataStore = dataStore ?? profile.makeDataStore()
         self.history = profile.recordsHistory ? history : nil
         self.bookmarks = profile.recordsHistory ? bookmarks : nil
         self.siteSettings = siteSettings ?? SiteSettingsStore()
         self.assistant = AssistantSession(settings: settings)
         self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
-        self.pageScripts.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
+        // A tab dragged to another window keeps this window's content controller, so look
+        // in every window. This must keep working after this window is gone.
+        self.pageScripts.tabForWebView = { [weak self] wv in
+            if let tab = self?.tabs.first(where: { $0.webView === wv }) { return tab }
+            return AppModel.current?.stores.lazy.flatMap(\.tabs).first { $0.webView === wv }
+        }
         self.pageScripts.post = { [weak self] in self?.post($0) }
         self.pageScripts.notifications.sitePolicy = { [weak self] host in
             self?.sitePolicy(for: host) ?? SitePolicy()
@@ -159,7 +174,9 @@ final class TabStore: ObservableObject, TabHost {
             }
 
         let snap = restored ?? (restore ? session?.load() : nil)
-        if let snap, !snap.tabs.isEmpty {
+        if let adopting {
+            adopt(adopting, at: 0, select: true)
+        } else if let snap, !snap.tabs.isEmpty {
             for saved in snap.tabs {
                 let tab = BrowserTab(pendingURL: saved.url, title: saved.title, pinned: saved.pinned,
                                       trail: saved.trail, trailIndex: saved.trailIndex,
@@ -469,6 +486,42 @@ final class TabStore: ObservableObject, TabHost {
         scheduleSave()
     }
 
+    // MARK: Moving tabs between windows
+
+    /// Takes a live tab out of this window so another window can adopt it. Unlike closing,
+    /// the page keeps running and nothing goes on the reopen stack. The window may be left
+    /// empty; the caller closes it.
+    @discardableResult
+    func release(_ tab: BrowserTab) -> Bool {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return false }
+        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        let wasSelected = tab.id == selectedID
+        tabs.remove(at: index)
+        tab.onSessionRelevantChange = nil
+        tab.onZoomChanged = nil
+        if tab.webView.fullscreenState == .notInFullscreen { tab.webView.removeFromSuperview() }
+        if stripDrag?.tabID == tab.id { stripDrag = nil }
+        if wasSelected {
+            if tabs.isEmpty {
+                selectedID = nil
+            } else {
+                // Same as closing: the tab to the right, else the one to the left.
+                select(tabs[min(index, tabs.count - 1)])
+            }
+        }
+        scheduleSave()
+        return true
+    }
+
+    /// Takes in a live tab released by another window, at `index` within its pin group.
+    func adopt(_ tab: BrowserTab, at index: Int, select shouldSelect: Bool) {
+        guard !tabs.contains(where: { $0.id == tab.id }) else { return }
+        tab.controller.host = self
+        append(tab, at: index)
+        if shouldSelect { select(tab) } else { park(tab) }
+        scheduleSave()
+    }
+
     func toggleMute(_ tab: BrowserTab) {
         guard let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
         let muted = !siteSettings.policy(for: host).audioMuted
@@ -552,6 +605,7 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     private func append(_ tab: BrowserTab, at index: Int) {
+        if tab.scriptHost == nil { tab.scriptHost = pageScripts }
         tab.onSessionRelevantChange = { [weak self] in self?.scheduleSave() }
         tab.onZoomChanged = { [weak self, weak tab] zoom in
             guard let self, let tab, let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
@@ -654,6 +708,8 @@ final class TabStore: ObservableObject, TabHost {
 
     func openPopupTab(configuration: WKWebViewConfiguration, from opener: BrowserTab, initialURL: URL?) -> BrowserTab {
         let tab = BrowserTab(configuration: configuration, host: self)
+        // The popup shares its opener's content controller, which may belong to another window.
+        tab.scriptHost = opener.scriptHost
         tab.markOpenedByPage(url: initialURL)
         let index = (tabs.firstIndex { $0.id == opener.id } ?? tabs.count - 1) + 1
         append(tab, at: index)

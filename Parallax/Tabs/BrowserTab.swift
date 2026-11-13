@@ -76,6 +76,9 @@ final class BrowserTab: ObservableObject, Identifiable {
     private var recoveringFromCrash = false
 
     let controller: TabWebController
+    /// Owner of this page's content controller. Held here because the tab can outlive the
+    /// window that made it (dragged to another window), and the script handlers must stay up.
+    var scriptHost: PageScriptHost?
     private var observations: [NSKeyValueObservation] = []
 
     init(pendingURL: URL? = nil, title: String = "", pinned: Bool = false,

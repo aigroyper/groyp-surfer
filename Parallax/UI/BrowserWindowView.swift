@@ -179,8 +179,15 @@ private struct WindowConfigurator: NSViewRepresentable {
                 window.tabbingMode = .disallowed
                 window.isMovableByWindowBackground = false
                 WindowDragSwizzle.install(on: window)
+                WindowDragSwizzle.lockServerDrag(window)
                 let name = "ParallaxWindow-\(store.profile.rawValue)"
                 if window.frameAutosaveName != name { window.setFrameAutosaveName(name) }
+                // A tab dragged out of another window lands where it was dropped.
+                if let frame = store.pendingFrame {
+                    store.pendingFrame = nil
+                    window.setFrame(frame, display: true)
+                    window.makeKeyAndOrderFront(nil)
+                }
                 self.applyTitle(window, store: store)
                 guard !self.attached else { return }
                 self.attached = true

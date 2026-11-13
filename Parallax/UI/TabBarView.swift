@@ -15,6 +15,11 @@ enum TabMetrics {
     static let newTabWidth: CGFloat = 26
     /// Height of the strip across the top of the window, traffic lights included.
     static let barHeight: CGFloat = 42
+    /// Room left of the first tab for the traffic lights.
+    static let leadingInset: CGFloat = 78
+    /// Gap above and below the tabs inside the strip.
+    static let verticalInset: CGFloat = 6
+    static let tabHeight: CGFloat = 30
 
     static func width(pinned: Bool, open: CGFloat = openWidth) -> CGFloat { pinned ? pinnedWidth : open }
     static func step(pinned: Bool, open: CGFloat = openWidth) -> CGFloat { width(pinned: pinned, open: open) + spacing }
@@ -37,6 +42,55 @@ enum TabMetrics {
 /// Where a dragged tab sits, and how far its neighbors slide to open that slot.
 enum TabDrag {
     static let liftThreshold: CGFloat = 4
+    /// A tab this far outside its strip comes off it.
+    static let detachDistance: CGFloat = 28
+    /// A torn-off tab this close to its strip goes back to reordering. Less than
+    /// `detachDistance`, so the tab doesn't flicker on and off at the boundary.
+    static let reattachDistance: CGFloat = 14
+
+    /// The tab strip across the top of a window frame, in screen coordinates.
+    static func stripBand(of frame: NSRect) -> NSRect {
+        NSRect(x: frame.minX, y: frame.maxY - TabMetrics.barHeight, width: frame.width, height: TabMetrics.barHeight)
+    }
+
+    /// How far `point` is outside `band`, or 0 inside it.
+    static func distance(from point: NSPoint, to band: NSRect) -> CGFloat {
+        let dx = max(band.minX - point.x, 0, point.x - band.maxX)
+        let dy = max(band.minY - point.y, 0, point.y - band.maxY)
+        return max(dx, dy)
+    }
+
+    /// True while a dragged tab belongs to its strip, with hysteresis between leaving and coming back.
+    static func staysInStrip(distance: CGFloat, wasInStrip: Bool) -> Bool {
+        distance <= (wasInStrip ? detachDistance : reattachDistance)
+    }
+
+    /// The slot a tab dropped onto another strip takes: after every tab of its own group
+    /// (pinned or not) whose middle is left of the pointer. `mids` is nil for a tab not on screen.
+    static func insertionIndex(pointerX: CGFloat, pinnedFlags: [Bool], mids: [CGFloat?], pinned: Bool) -> Int {
+        let firstUnpinned = pinnedFlags.firstIndex(of: false) ?? pinnedFlags.count
+        let before = pinnedFlags.indices.filter { index in
+            guard pinnedFlags[index] == pinned, mids.indices.contains(index), let mid = mids[index] else { return false }
+            return mid < pointerX
+        }.count
+        return (pinned ? 0 : firstUnpinned) + before
+    }
+
+    /// Frame for a window made from a torn-off tab: the same size as its old window, placed so
+    /// the tab (first in the new strip) stays under the pointer where it was grabbed. The strip
+    /// stays on `visible` (the screen minus the menu bar and Dock) so the window can be grabbed again.
+    static func windowFrame(pointer: NSPoint, grab: NSPoint, size: NSSize, visible: NSRect?) -> NSRect {
+        var origin = NSPoint(
+            x: pointer.x - TabMetrics.leadingInset - grab.x,
+            y: pointer.y + TabMetrics.verticalInset + grab.y - size.height
+        )
+        if let visible {
+            origin.y = min(origin.y, visible.maxY - size.height)
+            origin.y = max(origin.y, visible.minY + TabMetrics.barHeight - size.height)
+            origin.x = min(max(origin.x, visible.minX - size.width + 120), visible.maxX - 120)
+        }
+        return NSRect(origin: origin, size: size)
+    }
 
     static func targetIndex(from: Int, translation: CGFloat, lower: Int, upper: Int, step: CGFloat) -> Int {
         guard step > 0, upper >= lower else { return from }
@@ -57,9 +111,6 @@ enum TabDrag {
 
 struct TabBarView: View {
     @ObservedObject var store: TabStore
-    @State private var draggingID: UUID?
-    @State private var dragTranslation: CGFloat = 0
-    @State private var dragToken = 0
     @State private var plusHovering = false
     @State private var receivingDrop = false
     /// Width the tabs can use, measured from the strip.
@@ -75,24 +126,32 @@ struct TabBarView: View {
         stripWidth > 0 && TabMetrics.contentWidth(openCount: openCount, pinnedCount: pinnedCount, open: openWidth) > stripWidth + 0.5
     }
 
+    /// Changes whenever a neighbor has to slide: the reorder slot, a tab leaving, or one arriving.
+    private var layoutKey: [Int] {
+        let drag = store.stripDrag
+        return [drag.flatMap { store.reorderTarget(for: $0) } ?? -1, drag?.detached == true ? 1 : 0,
+                store.incomingSlot?.index ?? -1]
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: TabMetrics.spacing) {
                         ForEach(store.tabs) { tab in
+                            let dragged = store.stripDrag?.tabID == tab.id
                             TabPill(
                                 store: store,
                                 tab: tab,
                                 width: TabMetrics.width(pinned: tab.isPinned, open: openWidth),
                                 isSelected: tab.id == store.selectedID,
-                                isDragging: draggingID == tab.id,
-                                onDragChanged: { updateDrag(of: tab, translation: $0) },
-                                onDragEnded: { finishDrag(of: tab.id, translation: $0) }
+                                isDragging: dragged
                             )
-                            .offset(x: slotOffset(for: tab.id))
-                            .animation(draggingID == tab.id ? nil : .easeOut(duration: 0.12), value: draggedSlot)
-                            .zIndex(draggingID == tab.id ? 1 : 0)
+                            .offset(x: store.dragOffset(for: tab.id))
+                            // A tab carried out of the window leaves its slot empty until it comes back.
+                            .opacity(dragged && store.stripDrag?.detached == true ? 0 : 1)
+                            .animation(dragged && store.stripDrag?.detached != true ? nil : .easeOut(duration: 0.12), value: layoutKey)
+                            .zIndex(dragged ? 1 : 0)
                             .id(tab.id)
                         }
                         // Sits right after the last tab and scrolls with the tabs.
@@ -107,11 +166,13 @@ struct TabBarView: View {
                                     .foregroundStyle(plusHovering ? Theme.text : Theme.textSecondary)
                                     .allowsHitTesting(false)
                             }
+                            .offset(x: store.newTabButtonOffset)
+                            .animation(.easeOut(duration: 0.12), value: layoutKey)
                             .id("newTab")
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, TabMetrics.verticalInset)
                 }
-                .scrollDisabled(draggingID != nil)
+                .scrollDisabled(store.stripDrag != nil || store.incomingSlot != nil)
                 // Fade both ends when tabs run past the strip, so it reads as scrollable.
                 .mask {
                     LinearGradient(
@@ -122,12 +183,13 @@ struct TabBarView: View {
                         startPoint: .leading, endPoint: .trailing)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
+                .onChange(of: openWidth, initial: true) { _, width in store.openTabWidth = width }
                 .onChange(of: store.selectedID) { _, id in
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
         }
-        .padding(.leading, 78) // room for the traffic lights
+        .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 10)
         .overlay(alignment: .trailing) {
             if store.profile != .personal {
@@ -145,91 +207,6 @@ struct TabBarView: View {
             }
         }
     }
-
-    private var draggedSlot: Int? {
-        guard let draggingID,
-              let from = store.tabs.firstIndex(where: { $0.id == draggingID }) else { return nil }
-        let pinned = store.tabs[from].isPinned
-        let range = groupRange(pinned: pinned)
-        return TabDrag.targetIndex(
-            from: from,
-            translation: dragTranslation,
-            lower: range.lower,
-            upper: range.upper,
-            step: TabMetrics.step(pinned: pinned, open: openWidth)
-        )
-    }
-
-    private func slotOffset(for id: UUID) -> CGFloat {
-        guard let draggingID,
-              let from = store.tabs.firstIndex(where: { $0.id == draggingID }),
-              let index = store.tabs.firstIndex(where: { $0.id == id }) else { return 0 }
-        let pinned = store.tabs[from].isPinned
-        let range = groupRange(pinned: pinned)
-        return TabDrag.offset(
-            index: index,
-            from: from,
-            translation: dragTranslation,
-            lower: range.lower,
-            upper: range.upper,
-            step: TabMetrics.step(pinned: pinned, open: openWidth)
-        )
-    }
-
-    private func groupRange(pinned: Bool) -> (lower: Int, upper: Int) {
-        let indexes = store.tabs.indices.filter { store.tabs[$0].isPinned == pinned }
-        return (indexes.first ?? 0, indexes.last ?? 0)
-    }
-
-    private func updateDrag(of tab: BrowserTab, translation: CGFloat) {
-        if draggingID != tab.id {
-            dragToken += 1
-            draggingID = tab.id
-            store.select(tab)
-        }
-        dragTranslation = translation
-    }
-
-    /// Slide the dragged tab into its slot, then commit that order with no second animation.
-    private func finishDrag(of id: UUID, translation: CGFloat) {
-        guard draggingID == id,
-              let from = store.tabs.firstIndex(where: { $0.id == id }) else {
-            clearDrag()
-            return
-        }
-        let pinned = store.tabs[from].isPinned
-        let range = groupRange(pinned: pinned)
-        let step = TabMetrics.step(pinned: pinned, open: openWidth)
-        let target = TabDrag.targetIndex(
-            from: from,
-            translation: translation,
-            lower: range.lower,
-            upper: range.upper,
-            step: step
-        )
-        let token = dragToken
-        let shift = target - from
-        // Commit the new order immediately, and keep the same pixels under the pointer
-        // by pulling the drag offset back by the distance the slot just moved.
-        var snap = Transaction()
-        snap.disablesAnimations = true
-        withTransaction(snap) {
-            if shift != 0 { store.moveTab(id, to: target) }
-            dragTranslation = translation - CGFloat(shift) * step
-        }
-        withAnimation(.easeOut(duration: 0.12)) {
-            dragTranslation = 0
-        } completion: {
-            guard token == dragToken else { return }
-            draggingID = nil
-            dragTranslation = 0
-        }
-    }
-
-    private func clearDrag() {
-        draggingID = nil
-        dragTranslation = 0
-    }
 }
 
 private struct TabPill: View {
@@ -238,8 +215,6 @@ private struct TabPill: View {
     let width: CGFloat
     let isSelected: Bool
     let isDragging: Bool
-    var onDragChanged: (CGFloat) -> Void
-    var onDragEnded: (CGFloat) -> Void
     @State private var hovering = false
 
     var body: some View {
@@ -264,10 +239,10 @@ private struct TabPill: View {
                 // click so a drag reorders the tab instead of moving the window.
                 // Close and mute stay outside it, as later siblings.
                 TabDragHandle(
+                    tabID: tab.id,
                     onHover: { hovering = $0 },
                     onPress: { store.select(tab) },
-                    onDrag: onDragChanged,
-                    onEnd: onDragEnded,
+                    onDragEvent: { TabDragSession.route($0, tab: tab, store: store) },
                     onContext: { event, view in
                         let menu = NSMenu()
                         menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
@@ -314,7 +289,7 @@ private struct TabPill: View {
                 .padding(.trailing, tab.isPinned ? 8 : 6)
             }
         }
-        .frame(width: width, height: 30)
+        .frame(width: width, height: TabMetrics.tabHeight)
         .background(
             LinearGradient(colors: [Theme.text.opacity(isSelected ? 0.0 : 0), Theme.text.opacity(isSelected ? 0.07 : (hovering ? 0.035 : 0))],
                            startPoint: .top, endPoint: .bottom)
@@ -369,7 +344,7 @@ private func menuItem(_ title: String, _ run: @escaping () -> Void) -> NSMenuIte
     return item
 }
 
-private struct TabIcon: View {
+struct TabIcon: View {
     @ObservedObject var tab: BrowserTab
 
     var body: some View {

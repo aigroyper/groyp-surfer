@@ -36,6 +36,14 @@ final class WebHostView: NSView {
     /// WebKit's window if the placeholder restore did not land them back here.
     private var pullBack = Set<ObjectIdentifier>()
     private var restoreScheduled = Set<ObjectIdentifier>()
+    /// The host each web view was last placed in. A tab dragged to another window takes its
+    /// web view along; its old window must not pull it back when fullscreen state changes.
+    private static let owners = NSMapTable<WKWebView, WebHostView>.weakToWeakObjects()
+
+    private func ownedElsewhere(_ webView: WKWebView) -> Bool {
+        guard let owner = Self.owners.object(forKey: webView) else { return false }
+        return owner !== self
+    }
 
     override var isFlipped: Bool { true }
 
@@ -104,7 +112,7 @@ final class WebHostView: NSView {
         guard fullscreenObservations[key] == nil else { return }
         fullscreenObservations[key] = webView.observe(\.fullscreenState, options: [.new]) { [weak self] webView, _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, !self.ownedElsewhere(webView) else { return }
                 if webView.fullscreenState == .notInFullscreen {
                     self.pullBack.insert(ObjectIdentifier(webView))
                 }
@@ -121,7 +129,7 @@ final class WebHostView: NSView {
         DispatchQueue.main.async { [weak self, weak webView] in
             guard let self else { return }
             self.restoreScheduled.remove(key)
-            guard let webView else { return }
+            guard let webView, !self.ownedElsewhere(webView) else { return }
             guard self.current === webView, webView.fullscreenState == .notInFullscreen else { return }
             guard webView.superview == nil || self.pullBack.contains(key) else { return }
             self.pullBack.remove(key)
@@ -143,6 +151,7 @@ final class WebHostView: NSView {
             pin(webView)
         }
         current = webView
+        Self.owners.setObject(self, forKey: webView)
         pullBack.remove(ObjectIdentifier(webView))
         if hadFocus { window?.makeFirstResponder(webView) }
     }

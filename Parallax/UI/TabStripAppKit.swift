@@ -119,27 +119,23 @@ struct TitlebarButton: NSViewRepresentable {
 
 /// Grabs left-clicks on the tab title. Buttons stay outside this view so close and mute still click.
 struct TabDragHandle: NSViewRepresentable {
+    var tabID: UUID
     var onHover: (Bool) -> Void
     var onPress: () -> Void
-    var onDrag: (CGFloat) -> Void
-    var onEnd: (CGFloat) -> Void
+    var onDragEvent: (TabDragEvent) -> Void
     var onContext: (NSEvent, NSView) -> Void
 
     func makeNSView(context: Context) -> HandleView {
         let view = HandleView()
-        view.onHover = onHover
-        view.onPress = onPress
-        view.onDrag = onDrag
-        view.onEnd = onEnd
-        view.onContext = onContext
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: HandleView, context: Context) {
+        view.tabID = tabID
         view.onHover = onHover
         view.onPress = onPress
-        view.onDrag = onDrag
-        view.onEnd = onEnd
+        view.onDragEvent = onDragEvent
         view.onContext = onContext
         TabDragGate.shared.register(view)
     }
@@ -154,10 +150,10 @@ struct TabDragHandle: NSViewRepresentable {
 
     final class HandleView: NSView {
         static let identifier = NSUserInterfaceItemIdentifier("TabDragHandle")
+        var tabID: UUID?
         var onHover: ((Bool) -> Void)?
         var onPress: (() -> Void)?
-        var onDrag: ((CGFloat) -> Void)?
-        var onEnd: ((CGFloat) -> Void)?
+        var onDragEvent: ((TabDragEvent) -> Void)?
         var onContext: ((NSEvent, NSView) -> Void)?
 
         override var mouseDownCanMoveWindow: Bool { false }
@@ -231,13 +227,18 @@ final class TabDragGate {
     private var session: Session?
     private var didScheduleMonitorRemoval = false
 
+    private var keyMonitor: Any?
+
     private struct Session {
         let windowNumber: Int
-        let originX: CGFloat
+        /// Pointer at mouse-down, in screen coordinates. Screen space keeps the math right
+        /// while the window itself moves under the pointer (a single tab drags its window).
+        let origin: NSPoint
+        /// Pointer offset from the tab's top-left corner.
+        let grab: NSPoint
         var lifted = false
         var pushedCursor = false
-        let onDrag: ((CGFloat) -> Void)?
-        let onEnd: ((CGFloat) -> Void)?
+        let onEvent: ((TabDragEvent) -> Void)?
     }
 
     func register(_ handle: TabDragHandle.HandleView) {
@@ -277,16 +278,29 @@ final class TabDragGate {
 
     func begin(_ handle: TabDragHandle.HandleView, with event: NSEvent) {
         guard session == nil else { return }
+        let window = handle.window ?? event.window ?? NSApp.window(withWindowNumber: event.windowNumber)
         // The mouse-down never reaches AppKit, so activate the window ourselves.
-        handle.window?.makeKey()
+        window?.makeKey()
+        let local = handle.convert(event.locationInWindow, from: nil)
+        let grab = NSPoint(x: local.x, y: handle.isFlipped ? local.y : handle.bounds.height - local.y)
         session = Session(
             windowNumber: event.windowNumber,
-            originX: event.locationInWindow.x,
-            onDrag: handle.onDrag,
-            onEnd: handle.onEnd
+            origin: window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation,
+            grab: grab,
+            onEvent: handle.onDragEvent
         )
         installDragMonitor()
         handle.onPress?()
+    }
+
+    /// Screen rectangles of the tab titles in `window`, keyed by tab. Each starts at its tab's leading edge.
+    func stripSlots(in window: NSWindow) -> [UUID: NSRect] {
+        var slots: [UUID: NSRect] = [:]
+        for view in handles.allObjects where view.window === window {
+            guard let id = view.tabID, !view.isHiddenOrHasHiddenAncestor else { continue }
+            slots[id] = window.convertToScreen(view.convert(view.bounds, to: nil))
+        }
+        return slots
     }
 
     private func installDownMonitor() {
@@ -351,9 +365,18 @@ final class TabDragGate {
     }
 
     private func installDragMonitor() {
-        guard dragMonitor == nil else { return }
-        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            self?.follow(event) ?? event
+        if dragMonitor == nil {
+            dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                self?.follow(event) ?? event
+            }
+        }
+        if keyMonitor == nil {
+            // Escape puts a lifted tab back where it was.
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                guard let self, event.keyCode == 53, let session = self.session, session.lifted else { return event }
+                self.finish(session, phase: .cancelled, at: NSEvent.mouseLocation)
+                return nil
+            }
         }
     }
 
@@ -427,41 +450,64 @@ final class TabDragGate {
     }
 
     private func follow(_ event: NSEvent) -> NSEvent? {
-        guard var session, event.windowNumber == session.windowNumber else { return event }
-        let dx = event.locationInWindow.x - session.originX
+        guard let session, event.windowNumber == session.windowNumber else { return event }
+        let window = event.window ?? NSApp.window(withWindowNumber: session.windowNumber)
+        let point = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         if event.type == .leftMouseUp {
-            let commit = session.lifted
-            let onEnd = session.onEnd
-            self.session = nil
-            if session.pushedCursor { NSCursor.pop() }
-            if commit { onEnd?(dx) }
-            scheduleMonitorRemoval()
+            finish(session, phase: session.lifted ? .ended : nil, at: point)
             return nil
         }
-        guard abs(dx) >= TabDrag.liftThreshold else { return nil }
+        let dx = point.x - session.origin.x
+        let dy = point.y - session.origin.y
         if !session.lifted {
-            session.lifted = true
+            guard hypot(dx, dy) >= TabDrag.liftThreshold else { return nil }
+            self.session?.lifted = true
             NSCursor.closedHand.push()
-            session.pushedCursor = true
+            self.session?.pushedCursor = true
+            session.onEvent?(TabDragEvent(phase: .lifted, point: point, origin: session.origin, grab: session.grab, window: window))
+            return nil
         }
-        self.session = session
-        session.onDrag?(dx)
+        session.onEvent?(TabDragEvent(phase: .moved, point: point, origin: session.origin, grab: session.grab, window: window))
         return nil
+    }
+
+    /// Ends the press. A press that never lifted was a plain click and reports nothing.
+    private func finish(_ ended: Session, phase: TabDragEvent.Phase?, at point: NSPoint) {
+        session = nil
+        if ended.pushedCursor { NSCursor.pop() }
+        scheduleMonitorRemoval()
+        guard let phase else { return }
+        let window = NSApp.window(withWindowNumber: ended.windowNumber)
+        ended.onEvent?(TabDragEvent(phase: phase, point: point, origin: ended.origin, grab: ended.grab, window: window))
     }
 
     /// Removing a monitor from inside its own callback crashes. Drop it on the next turn.
     private func scheduleMonitorRemoval() {
-        guard dragMonitor != nil, !didScheduleMonitorRemoval else { return }
+        guard dragMonitor != nil || keyMonitor != nil, !didScheduleMonitorRemoval else { return }
         didScheduleMonitorRemoval = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.didScheduleMonitorRemoval = false
-            // A new drag may have started before this turn. Leave that monitor in place.
-            guard self.session == nil, let monitor = self.dragMonitor else { return }
+            // A new drag may have started before this turn. Leave those monitors in place.
+            guard self.session == nil else { return }
+            if let monitor = self.dragMonitor { NSEvent.removeMonitor(monitor) }
+            if let monitor = self.keyMonitor { NSEvent.removeMonitor(monitor) }
             self.dragMonitor = nil
-            NSEvent.removeMonitor(monitor)
+            self.keyMonitor = nil
         }
     }
+}
+
+/// One step of a tab drag, in screen coordinates.
+struct TabDragEvent {
+    enum Phase { case lifted, moved, ended, cancelled }
+    let phase: Phase
+    let point: NSPoint
+    /// Where the press started.
+    let origin: NSPoint
+    /// Pointer offset from the tab's top-left corner.
+    let grab: NSPoint
+    let window: NSWindow?
 }
 
 /// The band along the window border where a click resizes. The strip's window drag
@@ -541,10 +587,38 @@ enum WindowDragSwizzle {
         return unsafeBitCast(window.method(for: selector), to: Frame.self)(window, selector)
     }
 
-    /// Hand the drag to the system, which tracks it until mouse-up.
+    /// Browser windows are not movable by the window server. Left movable, it drags the whole
+    /// title band from the mouse-down itself, before the app sees the click, so a press on a
+    /// tab moved the window instead of the tab. Window moves are started here instead.
+    static func lockServerDrag(_ window: NSWindow) {
+        guard !unlocked.contains(window) else { return }
+        window.isMovable = false
+    }
+
+    /// Windows whose server drag is open for the empty-strip drag in progress.
+    private static var unlocked = NSHashTable<NSWindow>.weakObjects()
+
+    /// Hand the drag to the system, which tracks it until mouse-up, with tiling and snapping.
+    /// The window is movable only while that drag runs.
     static func drag(_ window: NSWindow, with event: NSEvent) {
         guard event.windowNumber == window.windowNumber else { return }
+        let locked = !window.isMovable
+        if locked {
+            unlocked.add(window)
+            window.isMovable = true
+        }
         window.performDrag(with: event)
+        if locked { relockWhenReleased(window) }
+    }
+
+    /// The system drag may outlive `performDrag`. Lock again once the button is up.
+    private static func relockWhenReleased(_ window: NSWindow) {
+        if NSEvent.pressedMouseButtons & 1 == 0 {
+            unlocked.remove(window)
+            window.isMovable = false
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { relockWhenReleased(window) }
     }
 
     private static func swizzle(_ cls: AnyClass) {
