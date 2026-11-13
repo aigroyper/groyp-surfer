@@ -49,7 +49,9 @@ struct TitlebarButton: NSViewRepresentable {
         static let identifier = NSUserInterfaceItemIdentifier("TitlebarButton")
         var onHover: ((Bool) -> Void)?
         var action: (() -> Void)?
-        var enabled = true
+        var enabled = true {
+            didSet { if enabled != oldValue { TitlebarDragExclusion.invalidate(window) } }
+        }
         private var armed = false
 
         override var mouseDownCanMoveWindow: Bool { false }
@@ -57,6 +59,7 @@ struct TitlebarButton: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            TitlebarDragExclusion.invalidate(window)
             if window == nil {
                 TabDragGate.shared.unregister(self)
             } else {
@@ -82,6 +85,17 @@ struct TitlebarButton: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) { onHover?(true) }
         override func mouseExited(with event: NSEvent) { onHover?(false) }
+
+        /// AppKit's hook for carving a view out of the title-bar drag region (see `TitlebarDragExclusion`).
+        @objc func _opaqueRectForWindowMoveWhenInTitlebar() -> NSRect { enabled ? bounds : .zero }
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); TitlebarDragExclusion.invalidate(window) }
+        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); TitlebarDragExclusion.invalidate(window) }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { TitlebarDragExclusion.invalidate(window) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+        override func viewDidHide() { super.viewDidHide(); TitlebarDragExclusion.invalidate(window) }
+        override func viewDidUnhide() { super.viewDidUnhide(); TitlebarDragExclusion.invalidate(window) }
 
         override func mouseDown(with event: NSEvent) {
             armed = enabled
@@ -151,6 +165,7 @@ struct TabDragHandle: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            TitlebarDragExclusion.invalidate(window)
             if window == nil {
                 TabDragGate.shared.unregister(self)
             } else {
@@ -179,6 +194,17 @@ struct TabDragHandle: NSViewRepresentable {
         override func mouseEntered(with event: NSEvent) { onHover?(true) }
         override func mouseExited(with event: NSEvent) { onHover?(false) }
 
+        /// AppKit's hook for carving a view out of the title-bar drag region (see `TitlebarDragExclusion`).
+        @objc func _opaqueRectForWindowMoveWhenInTitlebar() -> NSRect { bounds }
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); TitlebarDragExclusion.invalidate(window) }
+        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); TitlebarDragExclusion.invalidate(window) }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { TitlebarDragExclusion.invalidate(window) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+        override func viewDidHide() { super.viewDidHide(); TitlebarDragExclusion.invalidate(window) }
+        override func viewDidUnhide() { super.viewDidUnhide(); TitlebarDragExclusion.invalidate(window) }
+
         /// Fallback when the event is delivered straight to the view. The gate's monitor
         /// normally starts the drag first and swallows this mouseDown.
         override func mouseDown(with event: NSEvent) {
@@ -192,9 +218,9 @@ struct TabDragHandle: NSViewRepresentable {
 }
 
 /// The title bar starts a window drag from the click itself, before a view-local monitor
-/// can see the move. On macOS 27 that drag is also registered with the window server, so
-/// swallowing the mouse-down does not stop it. This watches left mouse-down for the whole
-/// app: a tab title reorders, and empty space in the top strip moves the window.
+/// can see the move. This watches left mouse-down for the whole app: a tab title reorders,
+/// empty space in the top strip moves the window natively, a double-click there zooms or
+/// minimizes, and the resize border is left to AppKit.
 final class TabDragGate {
     static let shared = TabDragGate()
 
@@ -267,8 +293,15 @@ final class TabDragGate {
         guard downMonitor == nil else { return }
         downMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
             guard let self else { return event }
+            // The window's resize edges and corners belong to AppKit, even where they overlap the strip.
+            if self.inResizeZone(event) { return event }
             // Close, mute, and new-tab take the click. A window drag would keep it.
             if self.button(for: event) != nil { return event }
+            if self.isStripDoubleClick(event) {
+                guard let window = event.window ?? NSApp.window(withWindowNumber: event.windowNumber) else { return event }
+                WindowTitlebarAction.perform(on: window)
+                return nil
+            }
             if let handle = self.handle(for: event) {
                 self.begin(handle, with: event)
                 return nil
@@ -287,13 +320,34 @@ final class TabDragGate {
 
     /// Empty space in the top strip moves the window. Tabs, buttons, and the page do not.
     func shouldMoveWindow(_ event: NSEvent) -> Bool {
-        guard event.type == .leftMouseDown, event.clickCount < 2, event.windowNumber != 0 else { return false }
+        guard event.clickCount < 2 else { return false }
+        return isEmptyStrip(event)
+    }
+
+    /// A double-click on empty strip space zooms or minimizes, per the system setting.
+    func isStripDoubleClick(_ event: NSEvent) -> Bool {
+        event.clickCount == 2 && isEmptyStrip(event)
+    }
+
+    private func isEmptyStrip(_ event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.windowNumber != 0 else { return false }
+        guard !inResizeZone(event) else { return false }
         guard button(for: event) == nil else { return false }
         guard geometricHandle(for: event) == nil else { return false }
         guard let window = event.window ?? NSApp.window(withWindowNumber: event.windowNumber),
               WindowDragSwizzle.manages(window) else { return false }
-        guard event.locationInWindow.y >= window.frame.height - TabMetrics.barHeight else { return false }
+        let point = event.locationInWindow
+        guard point.y >= window.frame.height - TabMetrics.barHeight, point.y <= window.frame.height else { return false }
         return !blocksWindowDrag(event, in: window)
+    }
+
+    /// True when the click lands on the window's resize border, where AppKit must see it.
+    func inResizeZone(_ event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.windowNumber != 0,
+              let window = event.window ?? NSApp.window(withWindowNumber: event.windowNumber),
+              WindowDragSwizzle.manages(window) else { return false }
+        let resizable = window.styleMask.contains(.resizable) && !window.styleMask.contains(.fullScreen)
+        return WindowResizeZone.contains(event.locationInWindow, in: window.frame.size, resizable: resizable)
     }
 
     private func installDragMonitor() {
@@ -305,6 +359,7 @@ final class TabDragGate {
 
     private func handle(for event: NSEvent) -> TabDragHandle.HandleView? {
         guard event.type == .leftMouseDown, event.windowNumber != 0 else { return nil }
+        if inResizeZone(event) { return nil }
         if eventOverControl(event) { return nil }
         return geometricHandle(for: event)
     }
@@ -409,27 +464,63 @@ final class TabDragGate {
     }
 }
 
-/// Where a title-bar drag should leave the window, in screen coordinates.
-enum WindowMotion {
-    static func origin(startOrigin: NSPoint, startMouse: NSPoint, mouse: NSPoint) -> NSPoint {
-        NSPoint(x: startOrigin.x + mouse.x - startMouse.x, y: startOrigin.y + mouse.y - startMouse.y)
+/// The band along the window border where a click resizes. The strip's window drag
+/// covers the top edge, so it has to step aside here or the top can't be resized.
+enum WindowResizeZone {
+    /// Depth of the resize band inside the top, left, and right edges.
+    static let edge: CGFloat = 5
+    /// Size of the square at each top corner that resizes diagonally.
+    static let corner: CGFloat = 12
+
+    /// `point` is in window coordinates (origin bottom-left).
+    static func contains(_ point: NSPoint, in size: NSSize, resizable: Bool) -> Bool {
+        guard resizable else { return false }
+        // AppKit's resize margin reaches a few points outside the frame.
+        if point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height { return true }
+        let fromTop = size.height - point.y
+        if fromTop <= edge || point.x <= edge || size.width - point.x <= edge { return true }
+        if fromTop <= corner && (point.x <= corner || size.width - point.x <= corner) { return true }
+        return false
     }
 }
 
-/// `performWindowDrag` is one way the title bar moves the browser. On macOS 27 the
-/// title bar is also a window-server drag region, and that path ignores a swallowed
-/// mouse-down. Server-side dragging is turned off for browser windows. Empty space
-/// in the top strip is then moved from here. A drag that still arrives on a tab title
-/// reorders the tab instead.
+/// What a double-click on the title bar does, per System Settings ▸ Desktop & Dock.
+enum WindowTitlebarAction {
+    static func perform(on window: NSWindow) {
+        let defaults = UserDefaults.standard
+        switch defaults.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": window.performMiniaturize(nil)
+        case "None": break
+        case nil where defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick"): window.performMiniaturize(nil)
+        default:
+            // "Fill" fills the screen the way the system title bar does. "Maximize" is the classic zoom.
+            let snaps = NSSelectorFromString("_shouldSnapSizeOnDoubleClick")
+            let fill = NSSelectorFromString("_zoomFill:")
+            if window.responds(to: snaps), window.responds(to: fill), flag(window, snaps) {
+                window.perform(fill, with: nil)
+            } else {
+                window.performZoom(nil)
+            }
+        }
+    }
+
+    private static func flag(_ window: NSWindow, _ selector: Selector) -> Bool {
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(window.method(for: selector), to: Getter.self)(window, selector)
+    }
+}
+
+/// Window dragging stays native. SwiftUI keeps its content out of the window server's
+/// title-bar drag region, so the strip never drags by itself. A press on empty strip
+/// space is handed to `performDrag(with:)` instead, which is the system drag, with edge
+/// tiling, snapping, and the menu-bar limit. A drag AppKit still starts on a tab title
+/// is turned into a tab reorder.
 enum WindowDragSwizzle {
     static var installed = Set<ObjectIdentifier>()
     private static var managed = NSHashTable<NSWindow>.weakObjects()
-    private static var updateSwizzled = false
 
     static func install(on window: NSWindow) {
         managed.add(window)
-        suppressServerDrag(on: window)
-        swizzleServerDragUpdate()
         var cls: AnyClass? = object_getClass(window)
         while let current = cls {
             swizzle(current)
@@ -442,49 +533,18 @@ enum WindowDragSwizzle {
         managed.allObjects.contains { $0 === window }
     }
 
-    /// The window-server drag rectangle. Empty after server-side dragging is turned off.
+    /// The window-server drag rectangle (the native title bar band), in window coordinates.
     static func serverDragFrame(of window: NSWindow) -> NSRect {
         let selector = NSSelectorFromString("_draggableFrame")
+        guard window.responds(to: selector) else { return .zero }
         typealias Frame = @convention(c) (AnyObject, Selector) -> NSRect
         return unsafeBitCast(window.method(for: selector), to: Frame.self)(window, selector)
     }
 
-    /// Follow the pointer until mouse-up. `performWindowDrag` returns immediately when
-    /// the window server is not allowed to drag, so the strip tracks the frame itself.
+    /// Hand the drag to the system, which tracks it until mouse-up.
     static func drag(_ window: NSWindow, with event: NSEvent) {
         guard event.windowNumber == window.windowNumber else { return }
-        suppressServerDrag(on: window)
-        let start = NSEvent.mouseLocation
-        let origin = window.frame.origin
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            if next.type == .leftMouseUp { break }
-            let now = NSEvent.mouseLocation
-            window.setFrameOrigin(WindowMotion.origin(startOrigin: origin, startMouse: start, mouse: now))
-        }
-    }
-
-    static func suppressServerDrag(on window: NSWindow) {
-        let disable = NSSelectorFromString("_setModeDisablesServerSideDrag:")
-        guard window.responds(to: disable) else { return }
-        typealias Disable = @convention(c) (AnyObject, Selector, Bool) -> Void
-        unsafeBitCast(window.method(for: disable), to: Disable.self)(window, disable, true)
-        let reset = NSSelectorFromString("_resetDragMargins")
-        if window.responds(to: reset) { window.perform(reset) }
-    }
-
-    /// AppKit rebuilds the server drag region on resize. Turn it back off for our windows.
-    private static func swizzleServerDragUpdate() {
-        guard !updateSwizzled else { return }
-        updateSwizzled = true
-        let selector = NSSelectorFromString("_updateWindowCanServerSideDrag")
-        guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
-        let original = method_getImplementation(method)
-        let block: @convention(block) (NSWindow) -> Void = { window in
-            typealias Update = @convention(c) (AnyObject, Selector) -> Void
-            unsafeBitCast(original, to: Update.self)(window, selector)
-            if manages(window) { suppressServerDrag(on: window) }
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
+        window.performDrag(with: event)
     }
 
     private static func swizzle(_ cls: AnyClass) {
@@ -505,5 +565,17 @@ enum WindowDragSwizzle {
             unsafeBitCast(original, to: Drag.self)(window, selector, event)
         }
         method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+}
+
+/// Keeps a strip view out of the window server's title-bar drag region, the way AppKit
+/// does for an `NSControl`. SwiftUI already blocks the strip's content today. This keeps
+/// tab titles and buttons safe if that ever changes.
+enum TitlebarDragExclusion {
+    /// Ask AppKit to rebuild the window's drag region.
+    static func invalidate(_ window: NSWindow?) {
+        guard let window else { return }
+        let post = NSSelectorFromString("_postWindowNeedsToResetDragMargins")
+        if window.responds(to: post) { window.perform(post) }
     }
 }

@@ -316,12 +316,41 @@ final class TabDragGestureTests: XCTestCase {
             TabDragGate.shared.shouldMoveWindow(mouse(.leftMouseDown, at: closePoint, window: window)),
             "the close button should not drag the window"
         )
+        // Native (window-server) dragging stays on, so the system's tiling and snapping work.
         let dragFrame = WindowDragSwizzle.serverDragFrame(of: window)
-        XCTAssertEqual(dragFrame.width, 0, "server-side titlebar drag is still active: \(dragFrame)")
-        XCTAssertEqual(
-            WindowMotion.origin(startOrigin: NSPoint(x: 10, y: 20), startMouse: NSPoint(x: 3, y: 4), mouse: NSPoint(x: 13, y: 1)),
-            NSPoint(x: 20, y: 17)
-        )
+        XCTAssertGreaterThan(dragFrame.width, 0, "native title-bar drag is off: \(dragFrame)")
+        // Tab titles cut themselves out of the native drag region, the way NSControls do.
+        let opaque = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+        typealias Rect = @convention(c) (AnyObject, Selector) -> NSRect
+        for handle in handles {
+            XCTAssertEqual(unsafeBitCast(handle.method(for: opaque), to: Rect.self)(handle, opaque), handle.bounds)
+        }
+
+        // The top edge, the top corners, and the margin just outside resize instead of moving the window.
+        let topEdge = mouse(.leftMouseDown, at: NSPoint(x: 760, y: window.frame.height - 2), window: window)
+        XCTAssertTrue(TabDragGate.shared.inResizeZone(topEdge))
+        XCTAssertFalse(TabDragGate.shared.shouldMoveWindow(topEdge), "top edge should resize, not move the window")
+        for corner in [NSPoint(x: 3, y: window.frame.height - 3), NSPoint(x: window.frame.width - 3, y: window.frame.height - 3),
+                       NSPoint(x: 400, y: window.frame.height + 2)] {
+            let down = mouse(.leftMouseDown, at: corner, window: window)
+            XCTAssertTrue(TabDragGate.shared.inResizeZone(down), "\(corner) should be a resize zone")
+            XCTAssertFalse(TabDragGate.shared.shouldMoveWindow(down), "\(corner) should resize, not move the window")
+            XCTAssertFalse(TabDragGate.shared.claims(down), "\(corner) should resize, not reorder a tab")
+        }
+        XCTAssertFalse(TabDragGate.shared.inResizeZone(emptyDown))
+        XCTAssertTrue(TabDragGate.shared.isStripDoubleClick(mouse(.leftMouseDown, at: empty, window: window, clickCount: 2)))
+        XCTAssertFalse(TabDragGate.shared.isStripDoubleClick(mouse(.leftMouseDown, at: center, window: window, clickCount: 2)))
+    }
+
+    func testResizeZone() {
+        let size = NSSize(width: 800, height: 600)
+        XCTAssertTrue(WindowResizeZone.contains(NSPoint(x: 400, y: 598), in: size, resizable: true))
+        XCTAssertTrue(WindowResizeZone.contains(NSPoint(x: 8, y: 592), in: size, resizable: true), "top-left corner")
+        XCTAssertTrue(WindowResizeZone.contains(NSPoint(x: 792, y: 592), in: size, resizable: true), "top-right corner")
+        XCTAssertTrue(WindowResizeZone.contains(NSPoint(x: 400, y: 603), in: size, resizable: true), "just above the frame")
+        XCTAssertFalse(WindowResizeZone.contains(NSPoint(x: 400, y: 580), in: size, resizable: true))
+        XCTAssertFalse(WindowResizeZone.contains(NSPoint(x: 20, y: 580), in: size, resizable: true), "traffic lights")
+        XCTAssertFalse(WindowResizeZone.contains(NSPoint(x: 400, y: 598), in: size, resizable: false))
     }
 
     /// The close and new-tab controls sit in the title strip. A single click has to
@@ -397,7 +426,7 @@ final class TabDragGestureTests: XCTestCase {
         view.subviews.flatMap { [$0] + subviews(of: $0) }
     }
 
-    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, window: NSWindow) -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, window: NSWindow, clickCount: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(
             with: type,
             location: point,
@@ -406,7 +435,7 @@ final class TabDragGestureTests: XCTestCase {
             windowNumber: window.windowNumber,
             context: nil,
             eventNumber: 1,
-            clickCount: 1,
+            clickCount: clickCount,
             pressure: 1
         )!
     }
