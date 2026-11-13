@@ -89,7 +89,7 @@ enum AgentActions {
             guard let prompt = args["prompt"] as? String, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return error("Need prompt")
             }
-            return await store.askInPanel(prompt, includePage: false)
+            return await store.askInPanel(prompt)
         case "read_grok":
             store.openGrokPanel()
             return ["ok": true, "text": store.grokPanel.transcript.text]

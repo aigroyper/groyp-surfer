@@ -289,16 +289,65 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(store.grokPanel.transcript.items.isEmpty)
     }
 
-    func testStageTypedDropsAPlacedBrief() {
+    func testStageTypedReplacesAPlacedDraft() {
         let store = makeStore()
-        store.grokPanel.placeDraft("page brief")
+        store.grokPanel.placeDraft("first")
         store.grokPanel.stageTyped("Summarize this tab")
         XCTAssertEqual(store.grokPanel.draft, "Summarize this tab")
     }
 
+    func testAskingDoesNotShareThePage() async {
+        let store = makeStore()
+        store.submitAddress("example.com")
+        let tab = store.tabs[0]
+        await store.askInPanel("what is a monad?")
+        XCTAssertEqual(store.grokPanel.draft, "what is a monad?", "the draft is the question alone, with no page brief")
+        XCTAssertFalse(store.grokPanel.isSharing(tab))
+    }
+
+    func testSharingIsBoundToOneTabAndSite() async {
+        let store = makeStore()
+        store.submitAddress("example.com")
+        let tab = store.tabs[0]
+        await store.askInPanel("What is on this page?", sharePage: true)
+        XCTAssertTrue(store.grokPanel.isSharing(tab))
+
+        store.submitAddress("bank.example.org")
+        XCTAssertFalse(store.grokPanel.isSharing(tab), "a new site in the same tab is not shared without asking")
+
+        store.grokPanel.shareTab(tab)
+        XCTAssertTrue(store.grokPanel.isSharing(tab))
+        store.grokPanel.stopSharing()
+        XCTAssertFalse(store.grokPanel.isSharing(tab))
+    }
+
+    func testNewChatStopsSharing() async {
+        let store = makeStore()
+        store.submitAddress("example.com")
+        let tab = store.tabs[0]
+        store.grokPanel.shareTab(tab)
+        store.grokPanel.briefedTabKey = "x"
+        store.grokPanel.newChat()
+        XCTAssertFalse(store.grokPanel.isSharing(tab))
+        XCTAssertEqual(store.grokPanel.briefedTabKey, "")
+    }
+
+    func testDestinationBadgeNamesTheBackend() {
+        let store = makeStore()
+        store.settings.assistantBackend = "grok"
+        XCTAssertEqual(store.grokPanel.destination?.label, "Cloud: xAI")
+        store.settings.assistantBackend = "claude"
+        XCTAssertEqual(store.grokPanel.destination?.label, "Cloud: Anthropic")
+        store.settings.assistantBackend = "local"
+        XCTAssertEqual(store.grokPanel.destination?.label, "On-device")
+        XCTAssertEqual(store.grokPanel.destination?.onDevice, true)
+        store.settings.assistantBackend = ""
+        XCTAssertNil(store.grokPanel.destination)
+    }
+
     func testAskGrokDraftsURLLookingTextWithoutNavigating() async {
         let store = makeStore()
-        let result = await store.askInPanel("example.com", includePage: false)
+        let result = await store.askInPanel("example.com")
         XCTAssertTrue(store.settings.grokPanelOpen)
         XCTAssertNotEqual(store.tabs[0].displayURL?.host(), "example.com")
         XCTAssertEqual(result["method"] as? String, "composer")

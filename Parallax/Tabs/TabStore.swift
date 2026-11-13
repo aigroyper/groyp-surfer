@@ -539,38 +539,36 @@ final class TabStore: ObservableObject, TabHost {
         return input
     }
 
-    /// Sends text to the signed-in Grok panel, with the current page attached.
+    /// Puts a question in the assistant column. The page goes along only if the person shares it.
     func askGrok(_ prompt: String) {
         Task { await askInPanel(prompt) }
     }
 
-    /// The question History → Send Page to Grok sends.
+    /// History → Send Page to Grok. Choosing this menu item is the person sharing the tab.
     func sendPageToGrok() {
-        Task { await askInPanel("What is on this page?") }
+        Task { await askInPanel("What is on this page?", sharePage: true) }
     }
 
     /// Puts the question in the assistant column and does not send it.
-    /// The page text, selection, and control ids are included unless this is a bare `ask_grok`
-    /// tool call, which already has its own prompt. A start page sends the question alone.
-    /// The first Send of a chat also attaches a screenshot.
+    /// `sharePage` is for an explicit "send this page" action. Otherwise nothing about the tab is
+    /// added unless the person turns sharing on in the composer before sending.
     @discardableResult
-    func askInPanel(_ question: String, includePage: Bool = true) async -> [String: Any] {
+    func askInPanel(_ question: String, sharePage: Bool = false) async -> [String: Any] {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ["ok": false, "error": "Need prompt"] }
         openGrokPanel()
-        let message = await composedPrompt(trimmed, includePage: includePage)
-        grokPanel.placeDraft(message)
+        if sharePage, let tab = selectedTab { grokPanel.shareTab(tab) }
+        grokPanel.placeDraft(trimmed)
         return ["ok": true, "method": "composer", "sent": false]
     }
 
-    /// Sends the column composer. A hand-typed question is wrapped in the page brief here.
-    /// A draft from the address bar, the new-tab field, or Send Page to Grok is already that brief.
+    /// Sends the column composer. Shared page content is added in `sendToPanel`.
     func sendPanelDraft() {
         guard !grokPanel.busy else { return }
         guard !grokPanel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let taken = grokPanel.takeDraft()
-        guard !taken.text.isEmpty else { return }
-        sendToPanel(question: taken.text, verbatim: taken.verbatim)
+        let text = grokPanel.takeDraft()
+        guard !text.isEmpty else { return }
+        sendToPanel(question: text, verbatim: false)
     }
 
     /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
@@ -587,21 +585,44 @@ final class TabStore: ObservableObject, TabHost {
         return tab.quotedSelection
     }
 
+    /// Page text, controls, and a screenshot go out only when the person shares this tab, and the
+    /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
+    /// A verbatim turn (from a chat saved before this rule) is resent as written.
     private func sendToPanel(question: String, verbatim: Bool) {
         let first = settings.assistantSessionID.isEmpty
         let template = settings.assistantPreamble
-        let context = AssistantPreamble.Context(
-            tabTitle: selectedTab?.displayTitle ?? "New Tab",
-            tabURL: selectedTab?.displayURL?.absoluteString ?? "",
-            startPage: selectedTab?.isStartPage ?? true
-        )
+        let backend = settings.assistantBackend
+        let tab = selectedTab
+        let shared = tab.map { grokPanel.isSharing($0) } ?? false
+        let context = shared
+            ? AssistantPreamble.Context(
+                tabTitle: tab?.displayTitle ?? "New Tab",
+                tabURL: tab?.displayURL?.absoluteString ?? "",
+                startPage: false)
+            : AssistantPreamble.Context(tabTitle: "Not shared", tabURL: "", startPage: tab?.isStartPage ?? true)
+        if first {
+            grokPanel.briefedTabKey = ""
+            grokPanel.briefedSelection = ""
+        }
         Task {
-            let body = verbatim ? question : await composedPrompt(question, includePage: true)
-            var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
+            var body = question
             var image = ""
-            if first, let tab = selectedTab, !tab.isStartPage {
-                image = await AgentActions.pageJPEG(tab) ?? ""
+            if !verbatim, shared, let tab {
+                let key = "\(tab.id.uuidString)|\(tab.displayURL?.absoluteString ?? "")"
+                let fresh = grokPanel.briefedTabKey != key
+                body = await composedPrompt(question, tab: tab, full: fresh)
+                if fresh {
+                    grokPanel.briefedTabKey = key
+                    if backend == "grok" || backend == "local" {
+                        image = await AgentActions.pageJPEG(tab) ?? ""
+                    }
+                }
+            } else if !verbatim, !shared, !grokPanel.briefedTabKey.isEmpty {
+                body += "\n\n(The person stopped sharing the tab. Do not read it unless they share it again.)"
+                grokPanel.briefedTabKey = ""
+                grokPanel.briefedSelection = ""
             }
+            var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
             if !image.isEmpty {
                 outbound += "\n\nA screenshot of this tab is attached."
             }
@@ -609,25 +630,25 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
-    private func composedPrompt(_ question: String, includePage: Bool) async -> String {
-        var title: String?
-        var pageURL: String?
-        var pageText = ""
-        var selection = ""
-        var controls: [GrokPrompt.Control] = []
-        if includePage, let tab = selectedTab, !tab.isStartPage {
+    /// The question with the shared tab. `full` adds page text and controls. Otherwise only a
+    /// selection the model has not seen yet is added, and an unchanged page sends the question alone.
+    private func composedPrompt(_ question: String, tab: BrowserTab, full: Bool) async -> String {
+        let live = await AgentActions.selectedText(tab)
+        if !live.isEmpty { tab.noteQuote(live) }
+        let selection = tab.quotedSelection.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newSelection = selection != grokPanel.briefedSelection
+        grokPanel.briefedSelection = selection
+        if full {
             let brief = await AgentActions.brief(tab)
-            title = brief.title
-            pageURL = brief.url
-            pageText = brief.pageText
-            controls = brief.controls
-            let live = await AgentActions.selectedText(tab)
-            if !live.isEmpty { tab.noteQuote(live) }
-            selection = tab.quotedSelection
+            return GrokPrompt.message(
+                question: question, title: brief.title, pageURL: brief.url, pageText: brief.pageText,
+                selection: selection, controls: brief.controls
+            )
         }
+        guard newSelection, !selection.isEmpty else { return question }
         return GrokPrompt.message(
-            question: question, title: title, pageURL: pageURL, pageText: pageText,
-            selection: selection, controls: controls
+            question: question, title: tab.displayTitle, pageURL: tab.displayURL?.absoluteString,
+            selection: selection, controls: []
         )
     }
 

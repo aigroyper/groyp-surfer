@@ -626,7 +626,7 @@ private struct ComposerBox: View {
     }
 
     private var placeholder: String {
-        tab.isStartPage ? "Message" : "Ask about this page"
+        shared ? "Ask about this page" : "Message"
     }
 
     var body: some View {
@@ -676,40 +676,102 @@ private struct ComposerBox: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Theme.stroke)
         )
-    }
-
-    private var sharing: some View {
-        HStack(spacing: 8) {
-            Image(systemName: tab.isStartPage ? "macwindow" : "globe")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.textSecondary)
-            Text(sharingTitle)
-                .font(.ui(13))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-            if !quotedSnippet.isEmpty {
-                Button(action: tab.clearQuotedSelection) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Remove selection")
-                .accessibilityLabel("Remove selection")
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.chrome))
         .task(id: tab.id) { _ = await store.pageSelection() }
         .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
         .onChange(of: store.settings.grokPanelOpen) { _, open in
             if open { Task { _ = await store.pageSelection() } }
+        }
+    }
+
+    private var shared: Bool { panel.isSharing(tab) }
+
+    /// The context chip and where messages go. Page content is sent only while the chip is on.
+    private var sharing: some View {
+        HStack(spacing: 6) {
+            if !tab.isStartPage {
+                if shared { sharedChip } else { shareButton }
+            }
+            Spacer(minLength: 0)
+            destinationBadge
+        }
+    }
+
+    private var shareButton: some View {
+        Button { panel.shareTab(tab) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                Text("Share “\(tab.displayTitle)”")
+                    .font(.ui(12.5))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Send this page’s text, selection, and a screenshot with your next message")
+        .accessibilityLabel("Share this tab with the assistant")
+    }
+
+    private var sharedChip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "globe")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+            Text(sharingTitle)
+                .font(.ui(12.5))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if !quotedSnippet.isEmpty {
+                chipButton(symbol: "text.badge.xmark", help: "Remove selection", action: tab.clearQuotedSelection)
+            }
+            chipButton(symbol: "xmark", help: "Stop sharing this tab", action: panel.stopSharing)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.chrome))
+    }
+
+    private func chipButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    @ViewBuilder
+    private var destinationBadge: some View {
+        if let destination = panel.destination {
+            HStack(spacing: 4) {
+                Image(systemName: destination.onDevice ? "lock.laptopcomputer" : "cloud")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(destination.label)
+                    .font(.ui(11.5, .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(destination.onDevice ? Theme.success : Theme.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(Theme.chrome))
+            .fixedSize()
+            .help(destination.onDevice
+                  ? "Messages go to the model server on this Mac."
+                  : "Messages, and any page you share, are sent to \(destination.label.replacingOccurrences(of: "Cloud: ", with: "")).")
         }
     }
 

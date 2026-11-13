@@ -440,10 +440,16 @@ final class GrokPanelSession: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = PanelLinkStatus()
     @Published private(set) var composerFocusToken = 0
+    /// The tab the person chose to share, as `tabID|host`. Empty means no page content goes out.
+    /// Bound to one tab on one site, so switching tabs or sites never shares the new page silently.
+    @Published private(set) var sharedTabKey = ""
+
+    /// The tab and URL whose full brief the current CLI session already has. Cleared with the session.
+    var briefedTabKey = ""
+    /// The last selection sent, so an unchanged highlight is not resent each turn.
+    var briefedSelection = ""
 
     private let settings: BrowserSettings
-    /// A draft placed by the address bar is already the message. A typed draft is wrapped on Send.
-    private var verbatimDraft = false
     private var activeTurn: String?
     private var probeID = ""
     private var linkPort: Int?
@@ -469,6 +475,35 @@ final class GrokPanelSession: ObservableObject {
         case "local": "Local"
         default: ""
         }
+    }
+
+    /// Where messages go for the connected backend. Local is held to a loopback address by the bridge.
+    var destination: (label: String, onDevice: Bool)? {
+        switch settings.assistantBackend {
+        case "grok": ("Cloud: xAI", false)
+        case "claude": ("Cloud: Anthropic", false)
+        case "local": ("On-device", true)
+        default: nil
+        }
+    }
+
+    static func shareKey(for tab: BrowserTab) -> String? {
+        guard !tab.isStartPage, let host = tab.displayURL?.host(), !host.isEmpty else { return nil }
+        return "\(tab.id.uuidString)|\(host.lowercased())"
+    }
+
+    func isSharing(_ tab: BrowserTab) -> Bool {
+        guard let key = Self.shareKey(for: tab) else { return false }
+        return key == sharedTabKey
+    }
+
+    func shareTab(_ tab: BrowserTab) {
+        guard let key = Self.shareKey(for: tab) else { return }
+        sharedTabKey = key
+    }
+
+    func stopSharing() {
+        sharedTabKey = ""
     }
 
     /// Check reached this address and key, and a model name is set.
@@ -503,24 +538,28 @@ final class GrokPanelSession: ObservableObject {
         return "An OpenAI-compatible server on this Mac"
     }
 
+    /// Puts a question in the composer and focuses it. Page content is added on Send, and only when shared.
     func placeDraft(_ text: String) {
-        verbatimDraft = true
         draft = text
         composerFocusToken += 1
     }
 
-    /// Replaces the composer with a hand-typed question. Drops a placed page brief so Send wraps this once.
+    /// Replaces the composer with a hand-typed question.
     func stageTyped(_ text: String) {
-        verbatimDraft = false
         draft = text
     }
 
-    func takeDraft() -> (text: String, verbatim: Bool) {
+    func takeDraft() -> String {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let verbatim = verbatimDraft
         draft = ""
-        verbatimDraft = false
-        return (text, verbatim)
+        return text
+    }
+
+    /// A new chat starts with nothing shared and nothing briefed.
+    private func resetSharing() {
+        sharedTabKey = ""
+        briefedTabKey = ""
+        briefedSelection = ""
     }
 
     func connect(_ backend: String) {
@@ -539,6 +578,7 @@ final class GrokPanelSession: ObservableObject {
             transcript = PanelTranscript()
             activeTurn = nil
             busy = false
+            resetSharing()
         }
         settings.assistantBackend = backend
     }
@@ -634,7 +674,7 @@ final class GrokPanelSession: ObservableObject {
         settings.assistantSessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
         draft = ""
-        verbatimDraft = false
+        resetSharing()
     }
 
     private var sessionModel: String {
@@ -671,9 +711,11 @@ final class GrokPanelSession: ObservableObject {
         busy = false
         transcript = PanelTranscript()
         settings.assistantSessionID = ""
+        briefedTabKey = ""
+        briefedSelection = ""
         if !keepDraft {
             draft = ""
-            verbatimDraft = false
+            sharedTabKey = ""
         }
     }
 
