@@ -2,14 +2,41 @@ import Foundation
 
 /// Extra checks around a file the person saves from a page.
 enum DownloadSafety {
-    /// Installers, scripts, and saved pages. Cancel is the default in the second confirm.
+    /// Installers, disk images, archives that can hold an app, scripts, configuration profiles,
+    /// shortcut files, and saved pages. Cancel is the default in the second confirm.
     static let dangerousExtensions: Set<String> = [
-        "dmg", "pkg", "app", "command", "terminal", "tool", "js", "sh", "html", "htm",
+        // Installers, apps and disk images
+        "dmg", "pkg", "mpkg", "app", "xip", "iso", "img", "zip",
+        // Scripts and things Finder or Terminal will run
+        "command", "terminal", "tool", "sh", "py", "jar", "js", "scpt", "applescript", "workflow",
+        // Profiles and shortcut files that open another URL or app
+        "mobileconfig", "webloc", "inetloc",
+        // Saved pages and SVG, which run script when opened in a browser
+        "html", "htm", "xhtml", "svg",
     ]
 
     static func isDangerous(filename: String) -> Bool {
         let ext = (filename as NSString).pathExtension.lowercased()
         return dangerousExtensions.contains(ext)
+    }
+
+    /// Longest file name `safeFilename` returns, in characters.
+    static let maxFilenameLength = 120
+
+    /// A file name a page suggested, made safe to offer in a save panel: no path separators,
+    /// no leading dots, no control characters, and a bounded length that keeps the extension.
+    static func safeFilename(_ raw: String, fallback: String = "download") -> String {
+        let banned = CharacterSet(charactersIn: "/\\:").union(.controlCharacters).union(.newlines)
+        var name = String(raw.unicodeScalars.map { banned.contains($0) ? "_" : Character($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") { name.removeFirst() }
+        if name.isEmpty { return fallback }
+        if name.count > maxFilenameLength {
+            let ext = (name as NSString).pathExtension
+            let keep = ext.isEmpty || ext.count > 10 ? "" : "." + ext
+            name = String(name.prefix(maxFilenameLength - keep.count)) + keep
+        }
+        return name
     }
 
     /// Host of the page that started the download. The sandbox rewrites

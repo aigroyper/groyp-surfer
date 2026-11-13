@@ -1,7 +1,7 @@
 import WebKit
 
 /// Removes cookies and website data for one site from a profile’s data store.
-/// Saved passwords live in the vault and are not touched.
+/// Parallax stores no passwords, so there is nothing else to clear; logins stay in the Passwords app.
 enum SiteDataWiper {
     @MainActor
     static func wipe(host: String, store: WKWebsiteDataStore, completion: @escaping (Bool) -> Void) {

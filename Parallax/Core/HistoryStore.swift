@@ -82,6 +82,9 @@ enum HistoryRank {
 /// Visit log for one profile. Private windows do not get one.
 @MainActor
 final class HistoryStore: ObservableObject {
+    /// Quiet period before visits are written to disk.
+    static let saveDelay: TimeInterval = 0.6
+
     @Published private(set) var entries: [HistoryEntry]
     private let fileURL: URL?
     private var saveWork: DispatchWorkItem?
@@ -148,7 +151,7 @@ final class HistoryStore: ObservableObject {
             MainActor.assumeIsolated { self?.saveNow() }
         }
         saveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
     }
 
     func saveNow() {

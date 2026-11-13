@@ -57,6 +57,9 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// This tab's first page was opened from the new-tab page. That page is not a WebKit
     /// history item, so Back from the first site has to return there itself.
     private var canReturnToNewTab = false
+    /// The page that was hidden under the new-tab page when an address was typed there. It stays in
+    /// WebKit's history, but Back from the new page shows the new-tab page instead of this one.
+    private weak var parkedItem: WKBackForwardListItem?
     /// The new-tab page is showing over a page that Forward can reveal again.
     @Published private(set) var coveringWithStartPage = false
     /// Playback was suspended only so the covered page stays quiet under the new tab.
@@ -111,7 +114,17 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     /// Set when this document had a password field, so session restore does not keep that page's form state.
-    var sawPasswordField = false
+    var sawPasswordField = false {
+        didSet {
+            guard sawPasswordField else { return }
+            // WebKit's blob covers the whole back/forward list, so a login page's form state would
+            // still be inside it after an SPA route change. Once a tab has shown a password field,
+            // its blob is never saved again; the address trail still is.
+            withholdInteraction = true
+            cachedInteraction = nil
+        }
+    }
+    private var withholdInteraction = false
 
     /// What the address bar shows when not editing.
     var displayURL: URL? {
@@ -145,13 +158,12 @@ final class BrowserTab: ObservableObject, Identifiable {
         if !recoveringFromCrash { webContentRecoveryUsed = false }
         mainFramePainted = false
         loadRequestCount += 1
-        if replaceParkedPage && hasFrame {
-            loadWhenFramed = nil
-            handedLoadToWebKit = true
-            replaceCurrentPage(with: url)
-        } else {
-            deliver(url)
+        if replaceParkedPage {
+            // A plain load, not `location.replace` from the hidden page, so that page is not the
+            // referrer or initiator of an address the person typed.
+            parkedItem = webView.backForwardList.currentItem
         }
+        deliver(url)
         refreshHistoryButtons()
         onSessionRelevantChange?()
     }
@@ -176,7 +188,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             dropQuotedSelection()
             return
         }
-        let capped = String(trimmed.prefix(GrokPrompt.selectionLimit))
+        let capped = String(trimmed.prefix(AssistantBrief.selectionLimit))
         if capped != quotedSelection { quotedSelection = capped }
     }
 
@@ -240,20 +252,22 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.load(URLRequest(url: url))
     }
 
-    /// The new-tab page was covering a committed page. Replace that entry so Back returns
-    /// to the new tab instead of the page that was hidden.
-    private func replaceCurrentPage(with url: URL) {
-        guard let data = try? JSONEncoder().encode(url.absoluteString),
-              let literal = String(data: data, encoding: .utf8) else {
-            webView.load(URLRequest(url: url))
-            return
+    /// True when a Back step would land on the page that was hidden under the new tab.
+    private var backLandsOnParkedPage: Bool {
+        guard let parked = parkedItem else { return false }
+        return webView.backForwardList.backItem === parked
+    }
+
+    /// A back/forward navigation WebKit started itself (a swipe). When it would reveal the parked
+    /// page, the new-tab page is shown instead and the caller cancels the navigation.
+    func coversInsteadOfGoingBack(to url: URL?) -> Bool {
+        guard !coveringWithStartPage, backLandsOnParkedPage,
+              let url, url == parkedItem?.url else { return false }
+        // Deferred: the caller is still inside WebKit's policy decision, where stopLoading is unsafe.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.presentNewTab() }
         }
-        webView.evaluateJavaScript("location.replace(\(literal))") { [weak self] _, error in
-            MainActor.assumeIsolated {
-                guard let self, error != nil else { return }
-                self.webView.load(URLRequest(url: url))
-            }
-        }
+        return true
     }
 
     /// For popup tabs: WebKit performs the load itself; we only record what it's opening so
@@ -336,6 +350,10 @@ final class BrowserTab: ObservableObject, Identifiable {
             return
         }
         // WebKit has nothing behind the first page opened from the new tab.
+        if delta < 0, fallbackTrail == nil, backLandsOnParkedPage {
+            presentNewTab()
+            return
+        }
         let webKitHasBack = fallbackTrail == nil && webView.canGoBack
         if delta < 0, canReturnToNewTab, !webKitHasBack, hasPageBehindNewTab {
             presentNewTab()
@@ -448,6 +466,7 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     /// Reads WebKit's session blob once. Fast saves reuse `cachedInteraction`.
     func rememberInteraction() {
+        guard !withholdInteraction else { return }
         if let data = InteractionArchive.capture(webView) {
             cachedInteraction = data
         }
@@ -462,21 +481,22 @@ final class BrowserTab: ObservableObject, Identifiable {
         if let trail = fallbackTrail, !trail.isEmpty {
             return SessionSnapshot.Tab(url: url, title: savedTitle, pinned: isPinned,
                                         trail: trail, trailIndex: fallbackIndex,
-                                        interaction: sawPasswordField ? nil : cachedInteraction)
+                                        interaction: withholdInteraction ? nil : cachedInteraction)
         }
         let list = webView.backForwardList
         let map: (WKBackForwardListItem) -> SessionSnapshot.Entry? = { item in
             guard let url = SessionStore.sanitize(item.url) else { return nil }
             return SessionSnapshot.Entry(url: url, title: item.title ?? "")
         }
-        let back = list.backList.compactMap(map)
+        // The page that was hidden under the new tab is not part of this tab's visible history.
+        let back = list.backList.filter { $0 !== parkedItem }.compactMap(map)
         let forward = list.forwardList.compactMap(map)
         guard let currentURL = SessionStore.sanitize(list.currentItem?.url ?? url) else { return nil }
         let current = SessionSnapshot.Entry(url: currentURL, title: list.currentItem?.title ?? savedTitle)
         let entries = back + [current] + forward
         return SessionSnapshot.Tab(url: currentURL, title: savedTitle, pinned: isPinned,
                                     trail: entries, trailIndex: back.count,
-                                    interaction: sawPasswordField ? nil : cachedInteraction)
+                                    interaction: withholdInteraction ? nil : cachedInteraction)
     }
 
     func applySavedZoom(for host: String, zoom: Double) {
@@ -576,6 +596,9 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     /// Checks for a password field now and again shortly after, since many sites
     /// render their login form with JavaScript after the load finishes.
+    /// Second look for a login form that a script renders after the load finishes.
+    static let loginFormRecheckDelay: TimeInterval = 1.5
+
     func refreshLoginFormState() {
         let check = { [weak self] in
             guard let self else { return }
@@ -586,7 +609,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             }
         }
         check()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { check() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.loginFormRecheckDelay) { MainActor.assumeIsolated { check() } }
     }
 
     func refreshFavicon() {

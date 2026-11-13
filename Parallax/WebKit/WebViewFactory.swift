@@ -9,7 +9,7 @@ import WebKit
 /// returns an "older version of your browser" page. The product name stays out of the
 /// string: an unknown token makes some sites treat this as an embedded web view and
 /// refuse to load. No certificate handling, no disabled fraud warnings. Page scripts
-/// are installed by `PasswordBridge`: viewport, link, selection quote, and paint scripts, plus the YouTube
+/// are installed by `PageScriptHost`: viewport, link, selection quote, and paint scripts, plus the YouTube
 /// and Prime Video ad blockers (page world, those sites only). There is no password script.
 @MainActor
 enum WebViewFactory {

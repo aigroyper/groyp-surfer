@@ -20,12 +20,13 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab)
             }
             DownloadsButton(downloads: downloads)
-            ChromeButton(grokMark: true,
-                         help: store.settings.grokPanelOpen ? "Collapse Grok (⌥⌘G)" : "Grok panel (⌥⌘G)") {
-                store.toggleGrokPanel()
+            // A neutral mark: the column may be Grok Build, Claude Code, or a local model.
+            ChromeButton(symbol: "sparkles",
+                         help: store.settings.assistantPanelOpen ? "Collapse assistant (⌥⌘G)" : "Assistant (⌥⌘G)") {
+                store.toggleAssistantPanel()
             }
             .overlay(alignment: .bottom) {
-                if store.settings.grokPanelOpen {
+                if store.settings.assistantPanelOpen {
                     Rectangle().fill(Theme.glow).frame(width: 14, height: 2)
                 }
             }
@@ -51,7 +52,7 @@ private struct LoadingLine: View {
             Rectangle()
                 .fill(Theme.glow)
                 .frame(width: max(0, geo.size.width * progress), height: 2)
-                .shadow(color: Theme.glowCyan.opacity(0.4), radius: 3)
+                .shadow(color: Theme.accentInkMuted.opacity(0.4), radius: 3)
                 .opacity(isLoading ? 1 : 0)
                 .animation(.easeOut(duration: 0.25), value: progress)
                 .animation(.easeOut(duration: 0.4).delay(isLoading ? 0 : 0.2), value: isLoading)
@@ -77,7 +78,7 @@ struct AddressBar: View {
             }
             TextField("Enter an address", text: $text)
                 .textFieldStyle(.plain)
-                .font(.dataMono(12.5))
+                .font(.dataMono(TypeScale.footnote))
                 .foregroundStyle(Theme.text)
                 .focused($focused)
                 .onSubmit(submit)
@@ -91,7 +92,7 @@ struct AddressBar: View {
                 .autocorrectionDisabled()
             if focused, let hint = submitHint {
                 Text(hint)
-                    .font(.display(10.5))
+                    .font(.ui(TypeScale.caption, .semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 7).padding(.vertical, 3)
@@ -109,7 +110,7 @@ struct AddressBar: View {
             Rectangle()
                 .strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.stroke), lineWidth: focused ? 1.2 : 1)
         )
-        .shadow(color: focused ? Theme.glowViolet.opacity(0.12) : .clear, radius: 6)
+        .shadow(color: focused ? Theme.accentInk.opacity(0.12) : .clear, radius: 6)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .onAppear { text = displayText }
@@ -172,7 +173,7 @@ struct AddressBar: View {
         guard text != displayText else { return nil }
         switch classification {
         case .navigate: return "↩ Open"
-        case .prompt: return "↩ Draft in Grok"
+        case .prompt: return "↩ Ask the assistant"
         case .rejected: return "Blocked"
         case .empty: return nil
         }

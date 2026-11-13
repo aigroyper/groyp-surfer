@@ -1,14 +1,15 @@
 import AppKit
 import WebKit
 
-/// Owns the shared content controller used by every tab.
+/// Owns the shared content controller used by every tab: page scripts, their message
+/// handlers, and the content-rule lists.
 ///
 /// Page scripts installed here are the viewport metrics, link menu, selection quote,
 /// paint signal, and the YouTube and Prime Video ad blockers. Parallax does not install
 /// a password script and does not read or store logins. Filling from the clipboard is
 /// `PasswordHelper`, on demand.
 @MainActor
-final class PasswordBridge: NSObject, WKScriptMessageHandler {
+final class PageScriptHost: NSObject, WKScriptMessageHandler {
     /// Shared by every tab's configuration (popups inherit it from their opener), so
     /// turning a feature on or off applies to every page on its next load.
     let contentController = WKUserContentController()
@@ -27,7 +28,8 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: SelectionQuote.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
-        contentController.addScriptMessageHandler(notifications, contentWorld: .page, name: WebNotificationBridge.handlerName)
+        // The notification bridge's page shim is not installed, so its handler is not registered
+        // either. A page-world handler with no shim would let any frame raise a permission sheet.
         applySettings()
     }
 
@@ -56,8 +58,8 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
         adBlockRules.update(identifier: PrimeVideoAdBlock.ruleIdentifier,
                             json: settings.blockPrimeVideoAds ? PrimeVideoAdBlock.rulesJSON : nil,
                             controller: contentController)
-        adBlockRules.update(identifier: TrackerBlock.ruleIdentifier,
-                            json: settings.blockTrackers ? TrackerBlock.rulesJSON : nil,
+        adBlockRules.update(identifier: WebAdBlock.ruleIdentifier,
+                            json: settings.blockTrackers ? WebAdBlock.rulesJSON : nil,
                             controller: contentController)
     }
 

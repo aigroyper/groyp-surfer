@@ -1,0 +1,213 @@
+import AppKit
+import WebKit
+
+/// The assistant column and the agent permission gate, split out of TabStore.
+/// Sharing a tab, building what is sent, and asking before a tool touches a page live here.
+extension TabStore {
+    /// Puts a question in the assistant column. The page goes along only if the person shares it.
+    func askAssistant(_ prompt: String) {
+        Task { await askInPanel(prompt) }
+    }
+
+    /// History → Send Page to Grok. Choosing this menu item is the person sharing the tab.
+    func sendPageToAssistant() {
+        Task { await askInPanel("What is on this page?", sharePage: true) }
+    }
+
+    /// Puts the question in the assistant column and does not send it.
+    /// `sharePage` is for an explicit "send this page" action. Otherwise nothing about the tab is
+    /// added unless the person turns sharing on in the composer before sending.
+    @discardableResult
+    func askInPanel(_ question: String, sharePage: Bool = false) async -> [String: Any] {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ["ok": false, "error": "Need prompt"] }
+        openAssistantPanel()
+        if sharePage, let tab = selectedTab { assistant.shareTab(tab) }
+        assistant.placeDraft(trimmed)
+        return ["ok": true, "method": "composer", "sent": false]
+    }
+
+    /// Sends the column composer. Shared page content is added in `sendToPanel`.
+    func sendPanelDraft() {
+        guard !assistant.busy else { return }
+        guard !assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let text = assistant.takeDraft()
+        guard !text.isEmpty else { return }
+        sendToPanel(question: text, verbatim: false)
+    }
+
+    /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
+    func rerunPanel(_ turnID: String, model: String, effort: String) {
+        guard let prepared = assistant.prepareRerun(turnID: turnID, model: model, effort: effort) else { return }
+        sendToPanel(question: prepared.text, verbatim: prepared.verbatim)
+    }
+
+    /// Highlighted text on the selected tab, including a highlight kept after the page loses focus.
+    func pageSelection() async -> String {
+        guard let tab = selectedTab, !tab.isStartPage else { return "" }
+        let live = await AgentActions.selectedText(tab)
+        if !live.isEmpty { tab.noteQuote(live) }
+        return tab.quotedSelection
+    }
+
+    /// Page text, controls, and a screenshot go out only when the person shares this tab, and the
+    /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
+    /// A verbatim turn (from a chat saved before this rule) is resent as written.
+    private func sendToPanel(question: String, verbatim: Bool) {
+        let first = settings.assistantSessionID.isEmpty
+        let template = settings.assistantPreamble
+        let backend = settings.assistantBackend
+        let tab = selectedTab
+        let shared = tab.map { assistant.isSharing($0) } ?? false
+        let context = shared
+            ? AssistantPreamble.Context(
+                tabTitle: tab?.displayTitle ?? "New Tab",
+                tabURL: tab?.displayURL?.absoluteString ?? "",
+                startPage: false)
+            : AssistantPreamble.Context(tabTitle: "Not shared", tabURL: "", startPage: tab?.isStartPage ?? true)
+        if first {
+            assistant.briefedTabKey = ""
+            assistant.briefedSelection = ""
+        }
+        Task {
+            var body = question
+            var image = ""
+            if !verbatim, shared, let tab {
+                let key = "\(tab.id.uuidString)|\(tab.displayURL?.absoluteString ?? "")"
+                let fresh = assistant.briefedTabKey != key
+                body = await composedPrompt(question, tab: tab, full: fresh)
+                if fresh {
+                    assistant.briefedTabKey = key
+                    if backend == "grok" || backend == "local" {
+                        image = await AgentActions.pageJPEG(tab) ?? ""
+                    }
+                }
+            } else if !verbatim, !shared, !assistant.briefedTabKey.isEmpty {
+                body += "\n\n(The person stopped sharing the tab. Do not read it unless they share it again.)"
+                assistant.briefedTabKey = ""
+                assistant.briefedSelection = ""
+            }
+            var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
+            if !image.isEmpty {
+                outbound += "\n\nA screenshot of this tab is attached."
+            }
+            assistant.beginTurn(display: question, outbound: outbound, verbatim: verbatim, image: image)
+        }
+    }
+
+    /// The question with the shared tab. `full` adds page text and controls. Otherwise only a
+    /// selection the model has not seen yet is added, and an unchanged page sends the question alone.
+    private func composedPrompt(_ question: String, tab: BrowserTab, full: Bool) async -> String {
+        let live = await AgentActions.selectedText(tab)
+        if !live.isEmpty { tab.noteQuote(live) }
+        let selection = tab.quotedSelection.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newSelection = selection != assistant.briefedSelection
+        assistant.briefedSelection = selection
+        if full {
+            let brief = await AgentActions.brief(tab)
+            return AssistantBrief.message(
+                question: question, title: brief.title, pageURL: brief.url, pageText: brief.pageText,
+                selection: selection, controls: brief.controls
+            )
+        }
+        guard newSelection, !selection.isEmpty else { return question }
+        return AssistantBrief.message(
+            question: question, title: tab.displayTitle, pageURL: tab.displayURL?.absoluteString,
+            selection: selection, controls: []
+        )
+    }
+
+    /// Asks before an assistant reads or changes a page. Deny is the default; no answer in 90 s is `.timedOut`.
+    func askAgent(tool: String, detail: String, host: String, caller: AgentCaller = .panel) async -> AgentAnswer {
+        let title = "\(agentName(for: caller)) wants to \(verb(tool))"
+        var options = ["Deny", "Allow once"]
+        if !host.isEmpty {
+            options.append(AgentPermission.grantKind(for: tool) == .read ? "Always allow reading \(host)" : "Always allow \(host)")
+        }
+        let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
+            var finished = false
+            let finish: (Int) -> Void = { choice in
+                guard !finished else { return }
+                finished = true
+                cont.resume(returning: choice)
+            }
+            prompter.choose(title: title, message: detail, options: options) { choice in
+                Task { @MainActor in finish(choice) }
+            }
+            let wait: UInt64 = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? 200_000_000 : 90_000_000_000
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: wait)
+                if !finished { prompter.withdrawChoice(title: title) }
+                finish(-1)
+            }
+        }
+        switch index {
+        case 1: return .once
+        case 2: return .always
+        case -1: return .timedOut
+        default: return .deny
+        }
+    }
+
+    /// Who is asking, by the backend actually connected. A loopback MCP client is not the column.
+    func agentName(for caller: AgentCaller) -> String {
+        guard caller == .panel else { return "A terminal assistant" }
+        switch settings.assistantBackend {
+        case "grok": return "Grok Build"
+        case "claude": return "Claude Code"
+        case "local": return "The local model"
+        default: return "The assistant"
+        }
+    }
+
+    private func verb(_ tool: String) -> String {
+        switch tool {
+        case "click": "click"
+        case "type_text": "type"
+        case "press_key": "press a key"
+        case "scroll": "scroll a page"
+        case "wait": "wait on a page"
+        case "navigate", "new_tab": "open a page"
+        case "close_tab": "close a tab"
+        case "back", "forward": "move through history"
+        case "reload": "reload a page"
+        case "read_page": "read a page"
+        case "screenshot": "take a screenshot"
+        case "list_tabs": "see your tabs"
+        case "read_grok": "read the assistant chat"
+        case "ask_grok": "write in the assistant chat"
+        default: "change a page"
+        }
+    }
+
+    func toggleAssistantPanel() { setAssistantPanelOpen(!settings.assistantPanelOpen) }
+
+    func openAssistantPanel() {
+        setAssistantPanelOpen(true)
+    }
+
+    /// Shows or hides the assistant column. Hiding it ends the chat, same as New chat.
+    func setAssistantPanelOpen(_ open: Bool) {
+        guard settings.assistantPanelOpen != open else { return }
+        settings.assistantPanelOpen = open
+        if !open { endAssistantConversations() }
+    }
+
+    /// Stops the current turn and drops the transcript so the next send is a new conversation.
+    func endAssistantConversations() {
+        if let app {
+            app.endAssistantConversations()
+            if !app.stores.contains(where: { $0 === self }) { assistant.newChat() }
+        } else {
+            assistant.newChat()
+        }
+    }
+
+    /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.
+    func startAgent() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-NGAutomation") { return }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        AgentServer.shared.start(store: self)
+    }
+}

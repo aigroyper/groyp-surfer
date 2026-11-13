@@ -1,13 +1,40 @@
 import WebKit
 
+/// Builds Safari content-blocker JSON with `JSONSerialization`, so no rule is hand-escaped.
+enum ContentRules {
+    typealias Rule = [String: Any]
+
+    /// Blocks URLs matching `filter` (a regular expression) on pages of the listed domains.
+    static func block(_ filter: String, ifDomain domains: [String]) -> Rule {
+        ["trigger": ["url-filter": filter, "if-domain": domains], "action": ["type": "block"]]
+    }
+
+    /// Blocks URLs matching `filter` when the top-level page URL matches one of `topURLs`.
+    static func block(_ filter: String, ifTopURL topURLs: [String]) -> Rule {
+        ["trigger": ["url-filter": filter, "if-top-url": topURLs], "action": ["type": "block"]]
+    }
+
+    /// `text` with its dots escaped, the only metacharacter these host and path strings contain.
+    /// WebKit's content-blocker regex is a small subset, so nothing else is escaped.
+    static func literal(_ text: String) -> String {
+        text.replacingOccurrences(of: ".", with: "\\.")
+    }
+
+    static func json(_ rules: [Rule]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys])) ?? Data("[]".utf8)
+        return String(data: data, encoding: .utf8) ?? "[]"
+    }
+}
+
 /// Compiles Safari content-rule lists and installs the ones that are turned on.
-/// One installer owns the controller's rule lists, so YouTube and Prime Video don't wipe each other.
+/// One installer owns a controller's rule lists, so YouTube and Prime Video don't wipe each other.
+/// Compiled lists are shared by every window, so each list is compiled once per process.
 @MainActor
 final class AdBlockRules {
     private weak var controller: WKUserContentController?
     private var wanted: [String: String] = [:]
-    private var compiled: [String: WKContentRuleList] = [:]
-    private var compiling: Set<String> = []
+    private static var compiled: [String: WKContentRuleList] = [:]
+    private static var compiling: [String: [AdBlockRules]] = [:]
 
     /// `json == nil` removes that list. Compiles each list once per process.
     func update(identifier: String, json: String?, controller: WKUserContentController) {
@@ -20,22 +47,25 @@ final class AdBlockRules {
     private func install() {
         guard let controller else { return }
         controller.removeAllContentRuleLists()
-        for (identifier, list) in compiled where wanted[identifier] != nil {
+        for (identifier, list) in Self.compiled where wanted[identifier] != nil {
             controller.add(list)
         }
     }
 
     private func compile(identifier: String, json: String) {
-        guard compiled[identifier] == nil, !compiling.contains(identifier),
-              let store = WKContentRuleListStore.default() else { return }
-        compiling.insert(identifier)
-        store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { [weak self] list, _ in
+        guard Self.compiled[identifier] == nil else { return }
+        if Self.compiling[identifier] != nil {
+            Self.compiling[identifier]?.append(self)
+            return
+        }
+        guard let store = WKContentRuleListStore.default() else { return }
+        Self.compiling[identifier] = [self]
+        store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
             Task { @MainActor in
-                guard let self else { return }
-                self.compiling.remove(identifier)
+                let waiting = Self.compiling.removeValue(forKey: identifier) ?? []
                 guard let list else { return }
-                self.compiled[identifier] = list
-                self.install()
+                Self.compiled[identifier] = list
+                waiting.forEach { $0.install() }
             }
         }
     }

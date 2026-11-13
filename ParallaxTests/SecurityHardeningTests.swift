@@ -62,12 +62,12 @@ final class SecurityHardeningTests: XCTestCase {
     }
 
     func testTrackerListIsJSONAndSkipsTwitter() throws {
-        let data = Data(TrackerBlock.rulesJSON.utf8)
+        let data = Data(WebAdBlock.rulesJSON.utf8)
         let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         XCTAssertGreaterThan(rows?.count ?? 0, 50)
-        XCTAssertFalse(TrackerBlock.rulesJSON.lowercased().contains("twitter"))
-        XCTAssertFalse(TrackerBlock.rulesJSON.contains("ads.twitter"))
-        XCTAssertEqual(TrackerBlock.ruleIdentifier, "parallax.trackers")
+        XCTAssertFalse(WebAdBlock.rulesJSON.lowercased().contains("twitter"))
+        XCTAssertFalse(WebAdBlock.rulesJSON.contains("ads.twitter"))
+        XCTAssertEqual(WebAdBlock.ruleIdentifier, "parallax.trackers")
     }
 
     @MainActor

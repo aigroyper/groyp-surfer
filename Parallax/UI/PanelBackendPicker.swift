@@ -1,0 +1,122 @@
+import SwiftUI
+
+/// Shown in the assistant column until a backend is connected: Grok Build, Claude Code, or a local server.
+/// Each card says where messages would go, so the cloud/local difference is visible before connecting.
+struct PanelBackendPicker: View {
+    @ObservedObject var panel: AssistantSession
+    @ObservedObject var settings: BrowserSettings
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if panel.status.hookMissing {
+                    Text(panel.status.detail)
+                        .font(.ui(TypeScale.body))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                backendCard(name: "Grok Build", where: "Cloud: xAI", backend: "grok", path: panel.status.grokPath)
+                backendCard(name: "Claude Code", where: "Cloud: Anthropic", backend: "claude", path: panel.status.claudePath)
+                localCard
+            }
+            .padding(Theme.Space.l)
+        }
+    }
+
+    private func backendCard(name: String, where destination: String, backend: String, path: String) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.ui(TypeScale.callout, .medium)).foregroundStyle(Theme.text)
+                    HStack(spacing: Theme.Space.xs) {
+                        Text(path.isEmpty ? "Not found" : "Found")
+                            .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
+                        Text("·").foregroundStyle(Theme.textTertiary)
+                        Label(destination, systemImage: "cloud")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .font(.ui(TypeScale.footnote))
+                }
+                Spacer(minLength: Theme.Space.s)
+                Button("Connect") { panel.connect(backend) }
+                    .buttonStyle(PanelPillStyle(filled: !path.isEmpty))
+                    .disabled(path.isEmpty)
+            }
+            if !path.isEmpty {
+                Text(shortPath(path))
+                    .font(.dataMono(TypeScale.caption))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
+    }
+
+    private var localCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Local model").font(.ui(TypeScale.callout, .medium)).foregroundStyle(Theme.text)
+                    Text(panel.localChecked && !panel.localFound ? panel.localStatusText : panel.localBadge)
+                        .font(.ui(TypeScale.footnote))
+                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                        .lineLimit(2)
+                    Label("On-device", systemImage: "lock.laptopcomputer")
+                        .font(.ui(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Spacer(minLength: Theme.Space.s)
+                Button("Check") { panel.checkLocal() }
+                    .buttonStyle(PanelPillStyle(filled: true))
+                Button("Connect") { panel.connect("local") }
+                    .buttonStyle(PanelPillStyle(filled: panel.localReady))
+                    .disabled(!panel.localReady)
+            }
+            localField("http://127.0.0.1:11434/v1", text: $settings.assistantLocalURL, mono: true)
+            localField("Model name", text: $settings.assistantLocalModel, mono: true)
+            localField("API key, if the server asks", text: $settings.assistantLocalKey, secure: true)
+            if panel.localFound && !panel.status.localModels.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(panel.status.localModels, id: \.self) { name in
+                            Button(name) { settings.assistantLocalModel = name }
+                                .buttonStyle(.plain)
+                                .font(.dataMono(TypeScale.caption))
+                                .foregroundStyle(settings.assistantLocalModel == name ? Theme.text : Theme.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surfaceRaised))
+    }
+
+    private func localField(_ placeholder: String, text: Binding<String>, mono: Bool = false, secure: Bool = false) -> some View {
+        Group {
+            if secure {
+                SecureField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+            } else {
+                TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(mono ? .dataMono(TypeScale.footnote) : .ui(TypeScale.body))
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.window))
+        .accessibilityLabel(placeholder)
+    }
+
+    private func shortPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+}

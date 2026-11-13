@@ -87,16 +87,24 @@ final class AgentServer {
         if let port { writeStatus(port: port) }
     }
 
+    /// Constant-time comparison, so response timing says nothing about how much of a guess was right.
+    nonisolated static func tokenMatches(_ sent: String?, _ expected: String) -> Bool {
+        guard let sent, !expected.isEmpty else { return false }
+        let a = Array(sent.utf8), b = Array(expected.utf8)
+        var diff = UInt8(a.count == b.count ? 0 : 1)
+        for i in 0..<b.count { diff |= b[i] ^ (i < a.count ? a[i] : 0) }
+        return diff == 0
+    }
+
     private func respond(_ connection: NWConnection, request: HTTPRequest) async {
         let result: [String: Any]
-        if request.token != token {
+        if !Self.tokenMatches(request.token, token) {
             result = ["ok": false, "error": "Unauthorized"]
         } else if request.path != "/v1/call" {
             result = ["ok": false, "error": "Not found"]
         } else if let store = app?.keyStore ?? store {
-            // The via header is not a credential. Loopback callers are the terminal assistant.
-            _ = request.via
-            let caller = AgentCaller.fromHTTP(via: request.via)
+            // Everything on this listener is a terminal client. No header can claim to be the column.
+            let caller = AgentCaller.local
             let name = request.json["tool"] as? String ?? ""
             let args = request.json["arguments"] as? [String: Any] ?? [:]
             result = await AgentActions.perform(name, args, store: store, caller: caller)
@@ -104,7 +112,7 @@ final class AgentServer {
             result = ["ok": false, "error": "Browser window is gone"]
         }
         let body = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
-        var header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var bytes = Data(header.utf8)
         bytes.append(body)
         connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
@@ -114,7 +122,6 @@ final class AgentServer {
 private struct HTTPRequest {
     var path: String
     var token: String?
-    var via: String?
     var json: [String: Any]
 
     init?(_ data: Data) {
@@ -133,8 +140,10 @@ private struct HTTPRequest {
                 guard let value = Int(parts[1]), value >= 0, value <= 2_000_000 else { return nil }
                 length = value
             }
-            if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame { token = parts[1].replacingOccurrences(of: "Bearer ", with: "") }
-            if parts[0].caseInsensitiveCompare("X-Parallax-Via") == .orderedSame { via = parts[1] }
+            if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame {
+                let value = parts[1]
+                token = value.hasPrefix("Bearer ") ? String(value.dropFirst("Bearer ".count)) : value
+            }
         }
         let bodyStart = headerEnd.upperBound
         guard data.count >= bodyStart + length else { return nil }

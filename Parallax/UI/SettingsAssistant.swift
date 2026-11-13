@@ -1,0 +1,162 @@
+import SwiftUI
+
+/// Grok Build, Claude Code, or a local model for the assistant column.
+struct AssistantSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var panel: AssistantSession
+    /// Local copy so typing does not rebuild the editor from the published value.
+    @State private var preamble: String
+    @State private var audit: [AgentAudit.Entry] = []
+
+    init(store: TabStore, panel: AssistantSession) {
+        self.store = store
+        self.settings = store.settings
+        self.panel = panel
+        _preamble = State(initialValue: store.settings.assistantPreamble)
+    }
+
+    var body: some View {
+        SettingsCard(title: "Assistant",
+                     footer: "The column chats with Grok Build (cloud: xAI), Claude Code (cloud: Anthropic), or an OpenAI-compatible model server on this Mac (on-device). The two CLIs run here but send your messages, and any tab you share, to their company's servers. Connect is available when that program is installed, or after Check reaches the local server. Run scripts/install.sh once if the column asks for it.") {
+            backendRow(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
+            RowDivider()
+            backendRow(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
+            RowDivider()
+            localBackend
+            if panel.status.hookMissing {
+                Text(panel.status.detail)
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+        }
+        SettingsCard(title: "Assistant access",
+                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Scripts in the page stay off.") {
+            if !store.settings.agentAllowedHosts.isEmpty {
+                ForEach(store.settings.agentAllowedHosts, id: \.self) { host in
+                    HStack {
+                        Text(host).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        Button("Remove") { store.settings.revokeAgent(host: host) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                RowDivider()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(audit.suffix(8)) { entry in
+                    Text("\(entry.decision) \(entry.tool) \(entry.host)")
+                        .font(.dataMono(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+                HStack {
+                    Button("Refresh") { audit = AgentAudit.load() }
+                        .buttonStyle(SettingsButtonStyle())
+                    Button("Clear log") {
+                        AgentAudit.clear()
+                        audit = []
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(audit.isEmpty)
+                }
+            }
+            .padding(16)
+        }
+        .onAppear { audit = AgentAudit.load() }
+        SettingsCard(title: "First message",
+                     footer: "Parallax adds this ahead of the first message in a chat. The column still shows only what you typed. A new chat picks up edits. {{tab_title}}, {{tab_url}}, and {{start_page}} fill in from the tab in the Sharing row. Clear the box to send nothing extra.") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextEditor(text: $preamble)
+                    .font(.ui(TypeScale.body))
+                    .foregroundStyle(Theme.text)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(height: 280)
+                    .clipped()
+                    .background(Rectangle().fill(Theme.window))
+                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                HStack {
+                    Spacer()
+                    Button("Reset") { preamble = AssistantPreamble.defaultText }
+                        .buttonStyle(SettingsButtonStyle())
+                        .disabled(preamble == AssistantPreamble.defaultText)
+                }
+            }
+            .padding(16)
+        }
+        .onAppear { panel.setSettingsWatch(true) }
+        .onDisappear { if !store.isSettingsVisible { panel.setSettingsWatch(false) } }
+        .onChange(of: preamble) { _, newValue in
+            guard store.settings.assistantPreamble != newValue else { return }
+            store.settings.assistantPreamble = newValue
+        }
+    }
+
+    private var localBackend: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: "Local model", detail: panel.localStatusText) {
+                HStack(spacing: 8) {
+                    Text(panel.localBadge)
+                        .font(.ui(TypeScale.caption, .semibold))
+                        .textCase(.uppercase)
+                        .tracking(0.6)
+                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                    Button("Check") { panel.checkLocal() }
+                        .buttonStyle(SettingsButtonStyle())
+                    Button(store.settings.assistantBackend == "local" ? "Connected" : "Connect") {
+                        panel.connect("local")
+                    }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .disabled(!panel.localReady || store.settings.assistantBackend == "local")
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsField(placeholder: "http://127.0.0.1:11434/v1", text: $settings.assistantLocalURL, mono: true)
+                SettingsField(placeholder: "Model name", text: $settings.assistantLocalModel, mono: true)
+                SettingsField(placeholder: "API key, if the server asks", text: $settings.assistantLocalKey, secure: true)
+                if panel.localFound && !panel.status.localModels.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(panel.status.localModels, id: \.self) { name in
+                                Button(name) { store.settings.assistantLocalModel = name }
+                                    .buttonStyle(.plain)
+                                    .font(.dataMono(TypeScale.caption))
+                                    .foregroundStyle(store.settings.assistantLocalModel == name ? Theme.text : Theme.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private func backendRow(name: String, backend: String, path: String) -> some View {
+        SettingsRow(title: name, detail: path.isEmpty ? "Not found" : shortPath(path)) {
+            HStack(spacing: 8) {
+                Text(path.isEmpty ? "Not found" : "Found")
+                    .font(.ui(TypeScale.caption, .semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
+                Button(store.settings.assistantBackend == backend ? "Connected" : "Connect") {
+                    panel.connect(backend)
+                }
+                .buttonStyle(SettingsButtonStyle(kind: .primary))
+                .disabled(path.isEmpty || store.settings.assistantBackend == backend)
+            }
+        }
+    }
+
+    private func shortPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+}

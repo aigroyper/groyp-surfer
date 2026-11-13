@@ -129,19 +129,26 @@ enum InteractionArchive {
     /// Blobs larger than this are dropped. The address trail is still saved.
     static let maxBytes = 512 * 1024
 
+    /// WebKit's `interactionState` is an opaque `NSData` on macOS. It is archived with secure
+    /// coding, so restoring a session file can only ever produce `NSData`, never another class.
+    /// Any other state type is not saved.
     static func capture(_ webView: WKWebView) -> Data? {
         guard webView.backForwardList.currentItem != nil,
-              let state = webView.interactionState,
-              let data = try? NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: false),
+              let state = webView.interactionState as? NSData,
+              let data = try? NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true),
               data.count <= maxBytes else { return nil }
         return data
     }
 
+    /// The `NSData` inside a saved blob, or nil when the blob is oversized or holds anything else.
+    static func decode(_ data: Data) -> NSData? {
+        guard data.count <= maxBytes else { return nil }
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSData.self, from: data)
+    }
+
     @discardableResult
     static func restore(_ data: Data, into webView: WKWebView) -> Bool {
-        guard let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { return false }
-        unarchiver.requiresSecureCoding = false
-        guard let state = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) else { return false }
+        guard let state = decode(data) else { return false }
         webView.interactionState = state
         return true
     }

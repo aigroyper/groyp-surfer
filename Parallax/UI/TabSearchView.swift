@@ -17,7 +17,7 @@ struct HistorySuggestions: View {
                             .frame(width: 16)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entry.title.isEmpty ? entry.url.host() ?? entry.url.absoluteString : entry.title)
-                                .font(.ui(12.5, .medium))
+                                .font(.ui(TypeScale.footnote, .medium))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                             Text(entry.url.absoluteString)
@@ -37,7 +37,7 @@ struct HistorySuggestions: View {
         }
         .background(Theme.surface)
         .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+        .themeShadow(Theme.shadowSmall)
     }
 }
 
@@ -49,7 +49,7 @@ struct TabSearchOverlay: View {
     var body: some View {
         let hits = store.tabSearchHits()
         ZStack {
-            Color.black.opacity(0.35)
+            Theme.scrim
                 .onTapGesture { store.isTabSearchVisible = false }
             VStack(spacing: 0) {
                 TextField("Search tabs", text: $store.tabSearchQuery)
@@ -67,7 +67,7 @@ struct TabSearchOverlay: View {
                     VStack(spacing: 0) {
                         if hits.isEmpty {
                             Text("No matching tabs")
-                                .font(.ui(12.5))
+                                .font(.ui(TypeScale.footnote))
                                 .foregroundStyle(Theme.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
@@ -84,7 +84,7 @@ struct TabSearchOverlay: View {
                                     Spacer(minLength: 8)
                                     if hit.profile != .personal {
                                         Text(hit.profile.label)
-                                            .font(.display(10))
+                                            .font(.ui(TypeScale.caption, .semibold))
                                             .foregroundStyle(Theme.textTertiary)
                                     }
                                 }
@@ -102,7 +102,7 @@ struct TabSearchOverlay: View {
             .frame(maxWidth: 460)
             .background(Theme.surface)
             .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+            .themeShadow()
             .padding(.horizontal, 16)
         }
         .onAppear { focused = true }

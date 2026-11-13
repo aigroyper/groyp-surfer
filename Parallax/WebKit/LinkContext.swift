@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import WebKit
 
 /// Right-click: link, image, selected text, or a video.
@@ -157,9 +158,11 @@ private final class LinkMenuActions: NSObject {
 
     @objc func copyImage(_ sender: Any?) {
         guard let url = hit.image else { return }
-        PageImage.load(url) { [weak self] data in
-            guard let data, let image = NSImage(data: data) else {
-                self?.host?.post(Notice(text: "Couldn’t copy that image", symbol: "photo", kind: .error))
+        // Strong capture: the menu releases this object when it closes, before the load finishes.
+        let host = self.host
+        PageImage.load(url) { data in
+            guard let data, let image = PageImage.decode(data) else {
+                host?.post(Notice(text: "Couldn’t copy that image", symbol: "photo", kind: .error))
                 return
             }
             NSPasteboard.general.clearContents()
@@ -173,19 +176,37 @@ private final class LinkMenuActions: NSObject {
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = PageImage.filename(for: url)
         let window = opener.webView.window
-        let write: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+        let source = url.host() ?? "image"
+        // Strong captures: the menu releases this object when it closes, before the save finishes.
+        let host = self.host
+        let prompter = host?.prompter
+        let write: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let destination = panel.url else { return }
-            PageImage.load(url) { [weak self] data in
-                guard let data else {
-                    self?.host?.post(Notice(text: "Couldn’t download that image", symbol: "photo", kind: .error))
-                    return
+            let save = {
+                PageImage.load(url) { data in
+                    guard let data else {
+                        host?.post(Notice(text: "Couldn’t download that image", symbol: "photo", kind: .error))
+                        return
+                    }
+                    do {
+                        try data.write(to: destination, options: .atomic)
+                        DownloadSafety.applyQuarantine(to: destination, host: source)
+                        host?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: "photo", kind: .success))
+                    } catch {
+                        host?.post(Notice(text: "Couldn’t save that image", symbol: "photo", kind: .error))
+                    }
                 }
-                do {
-                    try data.write(to: destination, options: .atomic)
-                    self?.host?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: "photo", kind: .success))
-                } catch {
-                    self?.host?.post(Notice(text: "Couldn’t save that image", symbol: "photo", kind: .error))
-                }
+            }
+            // An "image" saved as .svg or .html runs script when opened. Ask, Cancel first, like downloads.
+            guard DownloadSafety.isDangerous(filename: destination.lastPathComponent), let prompter else {
+                save(); return
+            }
+            prompter.choose(
+                title: "Save “\(destination.lastPathComponent)”?",
+                message: "This kind of file can run code when opened. Only keep it if you trust \(source).",
+                options: ["Cancel", "Save"]
+            ) { index in
+                if index == 1 { save() }
             }
         }
         if let window {
@@ -213,22 +234,55 @@ private final class LinkMenuActions: NSObject {
 }
 
 enum PageImage {
+    /// Largest image Copy or Save Image will fetch.
+    static let maxBytes = 25_000_000
+
     static func filename(for url: URL) -> String {
         if url.scheme == "data" { return "image.png" }
         let name = url.lastPathComponent
         if name.isEmpty || name == "/" { return "image" }
-        return name
+        return DownloadSafety.safeFilename(name, fallback: "image")
     }
 
+    /// Cookie-less, cache-less session, so a Private window's image fetch leaves nothing behind and a
+    /// page can't make the app send another profile's cookies.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        return URLSession(configuration: config)
+    }()
+
     static func load(_ url: URL, completion: @escaping (Data?) -> Void) {
-        if url.scheme?.lowercased() == "data" {
+        let scheme = url.scheme?.lowercased()
+        if scheme == "data" {
             let data = try? Data(contentsOf: url)
             DispatchQueue.main.async { completion(data) }
             return
         }
-        URLSession.shared.dataTask(with: url) { data, response, _ in
+        guard scheme == "http" || scheme == "https" else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        session.dataTask(with: url) { data, response, _ in
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            DispatchQueue.main.async { completion(ok ? data : nil) }
+            let sized = (data?.count ?? 0) <= maxBytes
+            DispatchQueue.main.async { completion(ok && sized ? data : nil) }
         }.resume()
+    }
+
+    /// Decodes page bytes with ImageIO under a pixel cap instead of handing them to NSImage whole.
+    static func decode(_ data: Data, maxPixels: Int = 8192) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 }

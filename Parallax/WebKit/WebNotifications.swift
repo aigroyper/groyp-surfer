@@ -4,6 +4,9 @@ import WebKit
 
 /// Page notifications for sites whose WebKit build has no Notification object.
 ///
+/// Not active: the page shim and its message handler are not installed (see `PageScriptHost`).
+/// Before turning it back on, accept only main-frame requests that follow a user gesture.
+///
 /// Push (a closed tab waking up for Gmail or Slack) is not available from WKWebView.
 /// A page that calls `new Notification` while it is open is shown as a banner, and
 /// Parallax asks before the first one. The script runs in the page world. The site
@@ -26,6 +29,11 @@ final class WebNotificationBridge: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        // Only the top-level page may ask or post. A third-party iframe must not raise a sheet.
+        guard message.frameInfo.isMainFrame else {
+            replyHandler(["permission": "denied"], nil)
+            return
+        }
         let origin = message.frameInfo.securityOrigin
         let host = SiteHost.stripWWW(origin.host)
         guard !host.isEmpty, origin.protocol == "https" || origin.host == "localhost" else {
@@ -96,41 +104,6 @@ final class WebNotificationBridge: NSObject, WKScriptMessageHandlerWithReply {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if text.count <= max { return text }
         return String(text.prefix(max))
-    }
-
-    static let pageSource = """
-    (() => {
-      if (window.__pxNotify || typeof Notification !== "undefined") return;
-      window.__pxNotify = true;
-      var permission = "default";
-      function post(body) {
-        try { return webkit.messageHandlers.parallaxNotify.postMessage(body); }
-        catch (e) { return Promise.resolve({permission: "denied"}); }
-      }
-      post({type: "sync"}).then(function (answer) {
-        if (answer && answer.permission) permission = answer.permission;
-      });
-      function ParallaxNotification(title, options) {
-        if (permission !== "granted") return;
-        var body = options && options.body ? String(options.body) : "";
-        post({type: "show", title: String(title || ""), body: body});
-      }
-      ParallaxNotification.requestPermission = function (callback) {
-        var pending = post({type: "request"}).then(function (answer) {
-          permission = (answer && answer.permission) || "denied";
-          return permission;
-        });
-        if (typeof callback === "function") pending.then(callback);
-        return pending;
-      };
-      Object.defineProperty(ParallaxNotification, "permission", { get: function () { return permission; } });
-      ParallaxNotification.maxActions = 0;
-      window.Notification = ParallaxNotification;
-    })();
-    """
-
-    static var pageScript: WKUserScript {
-        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
     }
 }
 

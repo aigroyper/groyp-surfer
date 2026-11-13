@@ -3,8 +3,10 @@
 
 The sandboxed app cannot exec grok or claude. scripts/install.sh installs
 start-panel-bridge, and that hook runs this process outside the sandbox.
-It binds 127.0.0.1, writes panel.json (port and the agent bearer token) next
-to agent.json, and speaks newline-delimited JSON.
+It binds 127.0.0.1, writes panel.json (port, a bearer token of its own, CLI paths,
+and the Grok model ids `grok models` lists) next to agent.json, and speaks
+newline-delimited JSON. The token is not the app's agent.json token, so one leaked
+file does not open both listeners.
 
 App to bridge: turn (id, backend, session, text, token), stop (id, token),
 probe (id, endpoint, key, token). A local turn also carries endpoint, model, and key.
@@ -28,10 +30,13 @@ Argv that worked against grok 1.0.77 and claude 2.1.319 is recorded in
 scripts/panel-cli-spike.md.
 """
 
+import hmac
 import http.client
 import importlib.util
 import json
 import os
+import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -92,11 +97,48 @@ def cli_root():
     return CLI_ROOT_DEFAULT
 
 
-def load_token(directory):
+def new_token():
+    """A fresh bearer token for this bridge run. Never the app's agent.json token."""
+    return secrets.token_hex(32)
+
+
+def token_ok(sent, expected):
+    """Constant-time check. An empty expected token refuses everything."""
+    if not expected or not isinstance(sent, str):
+        return False
+    return hmac.compare_digest(sent.encode(), expected.encode())
+
+
+_GROK_MODEL_LINE = re.compile(r"^\s*[*-]\s+(grok-[A-Za-z0-9._-]+)")
+
+
+def parse_grok_models(text):
+    """Model ids from `grok models` output (lines like "  * grok-4.7 (default)")."""
+    found = []
+    for line in (text or "").splitlines():
+        match = _GROK_MODEL_LINE.match(line)
+        if match and match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def discover_grok_models(binary, timeout=10):
+    if not binary:
+        return []
     try:
-        return json.loads((directory / "agent.json").read_text()).get("token") or ""
-    except (OSError, json.JSONDecodeError):
-        return ""
+        out = subprocess.run([binary, "models"], capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return parse_grok_models(out.stdout)
+
+
+# Ids the running Grok CLI listed. Empty until discovery finishes; GROK_MODELS is the fallback.
+DISCOVERED_GROK_MODELS = []
+
+
+def grok_model_ok(model):
+    return model in GROK_MODELS or model in DISCOVERED_GROK_MODELS
 
 
 def executable(path):
@@ -221,7 +263,7 @@ def grok_command(binary, prompt, session, home, cwd, model="", effort="", image=
             "--always-approve",
             "--no-subagents",
             "--cwd", str(cwd)]
-    if model in GROK_MODELS:
+    if grok_model_ok(model):
         argv.extend(["--model", model])
     if effort in GROK_EFFORTS:
         argv.extend(["--reasoning-effort", effort])
@@ -571,7 +613,6 @@ def tool_parts(tool_name, raw):
         "new_tab": "New tab",
         "close_tab": "Close tab",
         "screenshot": "Screenshot",
-        "eval": "Run script",
         "list_tabs": "List tabs",
         "back": "Back",
         "forward": "Forward",
@@ -798,14 +839,22 @@ class Bridge:
             "token": self.token,
             "grok": grok_bin(),
             "claude": claude_bin(),
+            "grok_models": list(DISCOVERED_GROK_MODELS),
         }
         path = directory / "panel.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(body, indent=2) + "\n")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        # Created 0600 before the token is written, then moved into place, so it is never world-readable.
+        temp = path.with_name(f".panel.{os.getpid()}.json")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(body, indent=2) + "\n")
+        os.replace(temp, path)
+
+    def _discover_models(self, directory, port):
+        found = discover_grok_models(grok_bin())
+        if found:
+            DISCOVERED_GROK_MODELS[:] = found
+            self.write_status(directory, port)
 
     def _stop_children(self):
         try:
@@ -821,13 +870,15 @@ class Bridge:
         lifecycle.install(self._stop_children)
         directory = status_dir()
         directory.mkdir(parents=True, exist_ok=True)
-        self.token = load_token(directory)
+        self.token = new_token()
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", 0))
         sock.listen(8)
         port = sock.getsockname()[1]
         self.write_status(directory, port)
+        if not os.environ.get("PARALLAX_PANEL_DIR"):
+            threading.Thread(target=self._discover_models, args=(directory, port), daemon=True).start()
         while True:
             conn, _ = sock.accept()
             threading.Thread(target=self.client, args=(conn,), daemon=True).start()
@@ -861,7 +912,7 @@ class Bridge:
                         continue
                     if not isinstance(msg, dict):
                         continue
-                    if msg.get("token") != self.token or not self.token:
+                    if not token_ok(msg.get("token"), self.token):
                         send({"type": "error", "id": msg.get("id") or "", "text": "Unauthorized"})
                         continue
                     kind = msg.get("type")

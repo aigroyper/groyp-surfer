@@ -91,6 +91,7 @@ struct StartShortcut: Codable, Identifiable, Equatable {
 @MainActor
 final class BrowserSettings: ObservableObject {
     private let defaults: UserDefaults
+    private let secrets: AssistantSecretStore
 
     @Published var restoreTabsOnLaunch: Bool { didSet { defaults.set(restoreTabsOnLaunch, forKey: Keys.restore) } }
     /// Strip and block ads on YouTube. Other sites are unchanged.
@@ -99,17 +100,25 @@ final class BrowserSettings: ObservableObject {
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
     /// Block a built-in list of third-party tracker hosts. The list is in the app.
     @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
-    /// Sites an assistant may read or change without asking again.
-    @Published var agentAllowedHosts: [String] {
-        didSet { defaults.set(agentAllowedHosts, forKey: Keys.allowedHosts) }
+    /// Sites an assistant may read, or read and change, without asking again. One set per
+    /// persisted profile (`personal`, `work`); Private windows never store a grant.
+    @Published private(set) var agentGrants: [String: AgentGrants] {
+        didSet {
+            if let data = try? JSONEncoder().encode(agentGrants) { defaults.set(data, forKey: Keys.agentGrants) }
+        }
+    }
+
+    /// Every site with a grant in any profile, for the Settings list.
+    var agentAllowedHosts: [String] {
+        agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
     }
 
     /// Light, dark, or follow macOS.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
-    /// Show the "Ask Grok" prompt on the new-tab page.
-    @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
+    /// Show the assistant prompt on the new-tab page.
+    @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
     /// Collapsible assistant column.
-    @Published var grokPanelOpen: Bool { didSet { defaults.set(grokPanelOpen, forKey: Keys.grokPanel) } }
+    @Published var assistantPanelOpen: Bool { didSet { defaults.set(assistantPanelOpen, forKey: Keys.panelOpen) } }
     /// Width of the assistant card, set by dragging its left edge. Clamped to `assistantPanelWidths`.
     @Published var assistantPanelWidth: Double {
         didSet { defaults.set(assistantPanelWidth, forKey: Keys.assistantPanelWidth) }
@@ -131,7 +140,14 @@ final class BrowserSettings: ObservableObject {
     /// Model id sent to the local server.
     @Published var assistantLocalModel: String { didSet { defaults.set(assistantLocalModel, forKey: Keys.assistantLocalModel) } }
     /// Optional bearer token for the local server. Sent only to that loopback address.
-    @Published var assistantLocalKey: String { didSet { defaults.set(assistantLocalKey, forKey: Keys.assistantLocalKey) } }
+    /// Kept in the keychain; defaults only records whether one is saved.
+    @Published var assistantLocalKey: String {
+        didSet {
+            guard assistantLocalKey != oldValue else { return }
+            secrets.write(assistantLocalKey)
+            defaults.set(!assistantLocalKey.isEmpty, forKey: Keys.assistantLocalKeySaved)
+        }
+    }
     /// CLI session for the panel that is open now. Empty starts a new conversation.
     /// Kept in memory only, so quitting the app does not resume the last chat.
     @Published var assistantSessionID = ""
@@ -150,8 +166,8 @@ final class BrowserSettings: ObservableObject {
     enum Keys {
         static let restore = "settings.restoreTabsOnLaunch"
         static let appearance = "settings.appearance"
-        static let showGrok = "settings.newTab.showGrokPrompt"
-        static let grokPanel = "settings.grokPanelOpen"
+        static let showGrok = "settings.newTab.showGrokPrompt"  // stored key kept from before the rename
+        static let panelOpen = "settings.grokPanelOpen"  // stored key kept from before the rename
         static let assistantPanelWidth = "settings.assistant.panelWidth"
         static let assistantBackend = "settings.assistant.backend"
         static let assistantGrokModel = "settings.assistant.grokModel"
@@ -160,7 +176,9 @@ final class BrowserSettings: ObservableObject {
         static let assistantClaudeEffort = "settings.assistant.claudeEffort"
         static let assistantLocalURL = "settings.assistant.localURL"
         static let assistantLocalModel = "settings.assistant.localModel"
+        /// Old plaintext location of the local key. Read once, moved to the keychain, deleted.
         static let assistantLocalKey = "settings.assistant.localKey"
+        static let assistantLocalKeySaved = "settings.assistant.localKeySaved"
         static let assistantPreamble = "settings.assistant.preamble"
         static let assistantChats = "settings.assistant.chats"
         static let shortcuts = "settings.newTab.shortcuts"
@@ -168,16 +186,20 @@ final class BrowserSettings: ObservableObject {
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let blockTrackers = "settings.trackers.block"
+        /// Old single list shared by every profile. Migrated into `agentGrants`.
         static let allowedHosts = "settings.agent.allowedHosts"
+        static let agentGrants = "settings.agent.grants"
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, secrets: AssistantSecretStore? = nil) {
         self.defaults = defaults
+        self.secrets = secrets ?? (defaults === UserDefaults.standard
+            ? KeychainAssistantSecrets() : EphemeralAssistantSecrets(owner: defaults))
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         restoreTabsOnLaunch = bool(Keys.restore, true)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
-        showGrokPrompt = bool(Keys.showGrok, true)
-        grokPanelOpen = bool(Keys.grokPanel, false)
+        showAssistantPrompt = bool(Keys.showGrok, true)
+        assistantPanelOpen = bool(Keys.panelOpen, false)
         let savedWidth = defaults.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
         assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
         assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
@@ -187,7 +209,17 @@ final class BrowserSettings: ObservableObject {
         assistantClaudeEffort = ClaudeLaunch.effort(defaults.string(forKey: Keys.assistantClaudeEffort) ?? "") ?? ""
         assistantLocalURL = defaults.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
         assistantLocalModel = defaults.string(forKey: Keys.assistantLocalModel) ?? ""
-        assistantLocalKey = defaults.string(forKey: Keys.assistantLocalKey) ?? ""
+        if let legacy = defaults.string(forKey: Keys.assistantLocalKey) {
+            // Plaintext from older builds: move it into the keychain.
+            assistantLocalKey = legacy
+            self.secrets.write(legacy)
+            defaults.set(!legacy.isEmpty, forKey: Keys.assistantLocalKeySaved)
+            defaults.removeObject(forKey: Keys.assistantLocalKey)
+        } else if defaults.bool(forKey: Keys.assistantLocalKeySaved) {
+            assistantLocalKey = self.secrets.read() ?? ""
+        } else {
+            assistantLocalKey = ""
+        }
         // Older builds saved the CLI session here. Drop it so a relaunch starts a new chat.
         defaults.removeObject(forKey: "settings.assistant.session")
         if defaults.object(forKey: Keys.assistantPreamble) != nil {
@@ -199,7 +231,19 @@ final class BrowserSettings: ObservableObject {
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
         defaults.removeObject(forKey: "settings.agent.paused")
-        agentAllowedHosts = defaults.stringArray(forKey: Keys.allowedHosts) ?? []
+        if let data = defaults.data(forKey: Keys.agentGrants),
+           let saved = try? JSONDecoder().decode([String: AgentGrants].self, from: data) {
+            agentGrants = saved
+        } else {
+            // Older builds kept one list that let a site be read and changed in every profile.
+            // Those entries keep exactly that: full grants in Personal and Work.
+            let legacy = Set((defaults.stringArray(forKey: Keys.allowedHosts) ?? []).map { $0.lowercased() })
+            agentGrants = legacy.isEmpty ? [:] : [
+                BrowserProfile.personal.rawValue: AgentGrants(acts: legacy),
+                BrowserProfile.work.rawValue: AgentGrants(acts: legacy),
+            ]
+        }
+        defaults.removeObject(forKey: Keys.allowedHosts)
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
@@ -240,14 +284,26 @@ final class BrowserSettings: ObservableObject {
 
     func restoreDefaultShortcuts() { startShortcuts = StartShortcut.defaults }
 
-    func allowAgent(host: String) {
-        let key = host.lowercased()
-        guard !key.isEmpty, !agentAllowedHosts.contains(key) else { return }
-        agentAllowedHosts.append(key)
+    func agentGrants(for profile: BrowserProfile) -> AgentGrants {
+        agentGrants[profile.rawValue] ?? AgentGrants()
     }
 
+    /// Records "Always allow". Private windows keep nothing.
+    func allowAgent(host: String, kind: AgentGrantKind, profile: BrowserProfile) {
+        guard profile.persistsSession, !host.isEmpty else { return }
+        var grants = agentGrants(for: profile)
+        grants.grant(kind, host: host)
+        agentGrants[profile.rawValue] = grants
+    }
+
+    /// Removes the site from every profile.
     func revokeAgent(host: String) {
-        agentAllowedHosts.removeAll { $0.caseInsensitiveCompare(host) == .orderedSame }
+        var next = agentGrants
+        for (profile, var grants) in next {
+            grants.revoke(host: host)
+            next[profile] = grants.isEmpty ? nil : grants
+        }
+        agentGrants = next
     }
 }
 
@@ -256,4 +312,6 @@ enum AgentAnswer: Equatable {
     case once
     case always
     case deny
+    /// Nobody answered in time. Treated as a denial, and said so.
+    case timedOut
 }

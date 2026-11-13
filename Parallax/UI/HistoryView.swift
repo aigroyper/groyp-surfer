@@ -10,7 +10,7 @@ struct HistoryOverlay: View {
     var body: some View {
         let entries = history.browse(matching: query)
         ZStack {
-            Color.black.opacity(0.45)
+            Theme.scrim
                 .onTapGesture { store.hideHistory() }
             VStack(spacing: 0) {
                 HStack {
@@ -21,7 +21,7 @@ struct HistoryOverlay: View {
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Text(store.profile.label)
-                        .font(.display(10))
+                        .font(.ui(TypeScale.caption, .semibold))
                         .textCase(.uppercase)
                         .tracking(1)
                         .foregroundStyle(Theme.textTertiary)
@@ -49,7 +49,7 @@ struct HistoryOverlay: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(sections(entries), id: \.title) { section in
                                 Text(section.title)
-                                    .font(.display(11))
+                                    .font(.ui(TypeScale.caption, .semibold))
                                     .textCase(.uppercase)
                                     .tracking(1.1)
                                     .foregroundStyle(Theme.textTertiary)

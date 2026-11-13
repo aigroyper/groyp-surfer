@@ -53,6 +53,25 @@ enum NavigationPolicy {
         }
     }
 
+    /// True for loopback, link-local, private-range and `.local` hosts. Used to keep a public page
+    /// from making the app process fetch something on this Mac or the LAN.
+    static func isLocalNetworkHost(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
+        if host.contains(":") {
+            return host == "::1" || host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd")
+        }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4, host.split(separator: ".").count == 4 else { return false }
+        switch (octets[0], octets[1]) {
+        case (127, _), (10, _), (0, _): return true
+        case (169, 254), (192, 168): return true
+        case (172, 16...31): return true
+        case (100, 64...127): return true
+        default: return false
+        }
+    }
+
     /// Drops known click-tracking parameters. Returns nil when nothing changed.
     static func droppingTrackers(from url: URL) -> URL? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -68,7 +87,8 @@ enum NavigationPolicy {
     }
 }
 
-/// What the address bar shows for a host. Mixed-script labels are punycode.
+/// What the address bar shows for a host. Mixed-script labels are punycode, and so is a label
+/// written entirely in Cyrillic, Greek or Armenian letters that look like Latin ones (`аррӏе`).
 enum HostDisplay {
     static func string(for url: URL) -> String {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -90,7 +110,31 @@ enum HostDisplay {
     }
 
     static func shouldShowPunycode(_ host: String) -> Bool {
-        host.split(separator: ".").contains { labelIsMixed(String($0)) }
+        host.split(separator: ".").contains { labelIsMixed(String($0)) || labelIsLatinLookalike(String($0)) }
+    }
+
+    /// Lowercase Cyrillic, Greek and Armenian letters that render like Latin letters in common fonts.
+    /// Hosts are lowercased before this check, so uppercase lookalikes don't matter.
+    static let latinConfusables: Set<Unicode.Scalar> = Set(
+        "аеорсухіјѕԁһӏԛԝҽѵѡցոսοινρϲϳ".unicodeScalars
+    )
+
+    /// A label made only of non-Latin letters that all look Latin, so the whole label could pass
+    /// for an ASCII name. Digits and hyphens are ignored. A label with any other letter is left alone,
+    /// so ordinary Russian or Greek names stay in Unicode.
+    static func labelIsLatinLookalike(_ label: String) -> Bool {
+        if label.hasPrefix("xn--") { return false }
+        var letters = 0
+        for scalar in label.unicodeScalars {
+            if scalar.isASCII {
+                if CharacterSet.letters.contains(scalar) { return false }
+                continue
+            }
+            guard CharacterSet.letters.contains(scalar) else { continue }
+            guard latinConfusables.contains(scalar) else { return false }
+            letters += 1
+        }
+        return letters > 0
     }
 
     static func labelIsMixed(_ label: String) -> Bool {

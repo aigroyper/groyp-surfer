@@ -24,7 +24,6 @@ enum AssistantPreamble {
     - type_text and press_key take those ids. press_key target page blurs the composer first, then sends the key. PageDown, Space, Home, and End on target page also scroll the feed.
     - wait for ready, text, ref, or url.
     - screenshot
-    - eval is off. Do not call it. Scrolling does not need it.
     - status
 
     Reads, screenshots, navigating, clicking, typing, and pressing keys ask the person first. If nobody answers, that action is denied. Do not pass target grok. That names this column, not a page.

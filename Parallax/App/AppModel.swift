@@ -5,6 +5,15 @@ import SwiftUI
 /// Private windows are left out of the saved session.
 @MainActor
 final class AppModel: ObservableObject {
+    enum Timing {
+        /// Quiet period after a tab change before the session file is written.
+        static let saveDelay: TimeInterval = 0.75
+        /// How often tabs are asked whether they are playing audio.
+        static let audioPoll: TimeInterval = 2
+        /// How often WebKit's per-tab interaction blobs are refreshed for the next save.
+        static let interactionSnapshot: TimeInterval = 180
+    }
+
     static weak var current: AppModel?
 
     let settings: BrowserSettings
@@ -118,12 +127,12 @@ final class AppModel: ObservableObject {
 
     /// Ends the assistant chat in every window. The next message starts a new conversation.
     func endAssistantConversations() {
-        for store in stores { store.grokPanel.newChat() }
+        for store in stores { store.assistant.newChat() }
     }
 
     func windowWillClose(_ store: TabStore) {
-        store.grokPanel.setPanelWatch(false)
-        store.grokPanel.setSettingsWatch(false)
+        store.assistant.setPanelWatch(false)
+        store.assistant.setSettingsWatch(false)
         store.rememberInteractions()
         saveNow()
         stores.removeAll { $0 === store }
@@ -173,7 +182,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { self?.saveNow() }
         }
         saveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Timing.saveDelay, execute: work)
     }
 
     private func attach(_ store: TabStore) {
@@ -217,7 +226,7 @@ final class AppModel: ObservableObject {
     }
 
     private func startAudioPoll() {
-        audioTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        audioTimer = Timer.scheduledTimer(withTimeInterval: Timing.audioPoll, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 for store in self?.stores ?? [] { store.sampleVisibleAudio() }
             }
@@ -226,7 +235,7 @@ final class AppModel: ObservableObject {
 
     /// Interaction blobs are large and wake web processes. A few minutes is enough between captures.
     private func startInteractionSnapshots() {
-        interactionTimer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in
+        interactionTimer = Timer.scheduledTimer(withTimeInterval: Timing.interactionSnapshot, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 for store in self?.stores ?? [] { store.rememberInteractions() }
             }

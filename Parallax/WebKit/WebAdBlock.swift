@@ -4,9 +4,10 @@ import Foundation
 ///
 /// The list is built in, not downloaded. Each rule blocks requests to one known ad server
 /// when the page is a different site, so a site’s own files still load. YouTube and Prime
-/// Video keep their own rules on top of this.
+/// Video keep their own rules on top of this. Settings calls this "Block trackers".
 enum WebAdBlock {
-    static let ruleIdentifier = "parallax.web-ads"
+    /// Kept as `parallax.trackers` so a list WebKit already compiled under that name is reused.
+    static let ruleIdentifier = "parallax.trackers"
 
     /// Hosts that serve ads or ad tracking. Not full publisher domains.
     static let domains: [String] = [
@@ -434,8 +435,9 @@ enum WebAdBlock {
         "zeotap.com",
     ]
 
-    static var rulesJSON: String {
-        var rules: [[String: Any]] = uniqueDomains.map { host in
+    /// Built once per process.
+    static let rulesJSON: String = {
+        var rules: [ContentRules.Rule] = uniqueDomains.map { host in
             [
                 "trigger": [
                     "url-filter": filter(for: host),
@@ -452,14 +454,14 @@ enum WebAdBlock {
                 "selector": "ins.adsbygoogle, iframe[src*=\"doubleclick.net\"], iframe[src*=\"googlesyndication.com\"]",
             ],
         ])
-        let data = (try? JSONSerialization.data(withJSONObject: rules)) ?? Data("[]".utf8)
-        return String(data: data, encoding: .utf8) ?? "[]"
-    }
+        return ContentRules.json(rules)
+    }()
 
-    /// One host, anchored so `doubleclick.net` does not match `doubleclick.net.evil.com`.
+    /// One host or any subdomain of it, anchored so `doubleclick.net` does not match
+    /// `doubleclick.net.evil.com` or `notdoubleclick.net`. WebKit's content-blocker regex has no
+    /// alternation (`|`) and no `$`, so the host must be followed by `/` or a `:port`.
     static func filter(for host: String) -> String {
-        let escaped = host.lowercased().replacingOccurrences(of: ".", with: "\\.")
-        return "^https?://([a-z0-9-]+\\.)?" + escaped + "([/?#]|$)"
+        "^[^:]+://+([^:/]+\\.)?" + ContentRules.literal(host.lowercased()) + "[:/]"
     }
 
     private static var uniqueDomains: [String] {

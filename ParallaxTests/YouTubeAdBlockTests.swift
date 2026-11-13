@@ -73,8 +73,8 @@ final class YouTubeAdBlockTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = true
         settings.blockPrimeVideoAds = true
-        let bridge = PasswordBridge(settings: settings)
-        settings.grokPanelOpen = true
+        let bridge = PageScriptHost(settings: settings)
+        settings.assistantPanelOpen = true
         bridge.applySettings()
         settings.blockYouTubeAds = false
         bridge.applySettings()

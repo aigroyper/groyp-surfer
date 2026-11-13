@@ -27,6 +27,8 @@ enum AgentCredential {
 }
 
 /// Local log of assistant tool decisions. Nothing here is uploaded.
+/// Entries are kept in memory after the first load, so a decision costs one write, not a read too.
+@MainActor
 enum AgentAudit {
     struct Entry: Codable, Equatable, Identifiable {
         var id: String
@@ -43,27 +45,33 @@ enum AgentAudit {
                 .appendingPathComponent("parallax-audit-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         }
         return AppSupport.directory
-    }()
+    }() {
+        didSet { cache = nil }
+    }
 
     private static var file: URL { directory.appendingPathComponent("agent-audit.json") }
     private static let cap = 500
+    private static let stamp = ISO8601DateFormatter()
+    private static var cache: [Entry]?
 
     static func record(tool: String, host: String, caller: AgentCaller, decision: String) {
         var entries = load()
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        entries.append(Entry(id: UUID().uuidString, time: stamp, tool: tool, host: host,
+        entries.append(Entry(id: UUID().uuidString, time: stamp.string(from: Date()), tool: tool, host: host,
                               caller: caller == .panel ? "panel" : "local", decision: decision))
         if entries.count > cap { entries.removeFirst(entries.count - cap) }
+        cache = entries
         save(entries)
     }
 
     static func load() -> [Entry] {
-        guard let data = try? Data(contentsOf: file),
-              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        if let cache { return cache }
+        let entries = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        cache = entries
         return entries
     }
 
     static func clear() {
+        cache = []
         try? FileManager.default.removeItem(at: file)
     }
 
@@ -78,50 +86,15 @@ enum AgentAudit {
 /// Who is calling the browser tools.
 /// `.local` is the loopback MCP used by a terminal assistant.
 /// `.panel` is the in-app column. The bridge asks Parallax to run the tool.
-/// A header on the HTTP request is not a credential and never selects a caller.
+/// Nothing on an HTTP request selects a caller: everything on the loopback listener is `.local`.
 enum AgentCaller: Equatable {
     case local
     case panel
-
-    static func fromHTTP(via: String?) -> AgentCaller {
-        _ = via
-        return .local
-    }
-}
-
-enum AgentChoice: Equatable {
-    case allow
-    case deny
-    case ask
-}
-
-/// What an assistant may do before the person is asked. Every caller uses this gate.
-enum AgentPermission {
-    /// Tools that read or change a page. Allowed hosts skip the ask. `eval` never does.
-    static let gated: Set<String> = [
-        "read_page", "screenshot",
-        "navigate", "back", "forward", "reload", "new_tab", "close_tab",
-        "click", "type_text", "press_key", "scroll", "wait",
-    ]
-
-    static func host(of url: URL?) -> String {
-        guard var host = url?.host()?.lowercased(), !host.isEmpty else { return "" }
-        if host.hasPrefix("www.") { host = String(host.dropFirst(4)) }
-        return host
-    }
-
-    static func decide(tool: String, host: String, allowedHosts: Set<String>) -> AgentChoice {
-        if tool == "eval" { return .deny }
-        guard gated.contains(tool) else { return .allow }
-        let key = host.lowercased()
-        if !key.isEmpty, allowedHosts.contains(key) { return .allow }
-        return .ask
-    }
 }
 
 /// The text placed in the signed-in Grok composer. The page rides along with the question.
-/// Text, the selection, and control ids. A screenshot is attached separately on the first send.
-enum GrokPrompt {
+/// Text, the selection, and control ids. A screenshot may ride along separately (Grok Build and local models only).
+enum AssistantBrief {
     struct Control: Equatable {
         var id: String
         var kind: String

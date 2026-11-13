@@ -12,6 +12,13 @@ protocol UserPrompting: AnyObject {
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void)
     /// HTTP login. Nil username means Cancel.
     func credentials(title: String, message: String, username: String, completion: @escaping (String?, String?) -> Void)
+    /// Withdraws pending `choose` questions with this title, shown or queued, after the asker gave up
+    /// waiting. Their completion is not called again. The default does nothing.
+    func withdrawChoice(title: String)
+}
+
+extension UserPrompting {
+    func withdrawChoice(title: String) {}
 }
 
 /// NSAlert-backed prompts, shown as sheets on the browser window. Requests queue so that
@@ -20,6 +27,20 @@ protocol UserPrompting: AnyObject {
 final class AlertPrompter: UserPrompting {
     private var queue: [(NSWindow?) -> Void] = []
     private var isShowing = false
+    /// The browser window these prompts belong to. Set by the window that owns the tab store, so a
+    /// background window's sheet doesn't land on whichever window is in front. Falls back to the key window.
+    weak var window: NSWindow?
+    /// Titles of `choose` questions withdrawn before they were answered.
+    private var withdrawn: Set<String> = []
+    /// The `choose` sheet on screen, so a withdrawal can take it down.
+    private var shownChoice: (title: String, alert: NSAlert)?
+
+    func withdrawChoice(title: String) {
+        withdrawn.insert(title)
+        if let shown = shownChoice, shown.title == title, let sheet = shown.alert.window.sheetParent {
+            sheet.endSheet(shown.alert.window, returnCode: .abort)
+        }
+    }
 
     private func enqueue(_ show: @escaping (NSWindow?, @escaping () -> Void) -> Void) {
         queue.append { [weak self] window in
@@ -32,7 +53,7 @@ final class AlertPrompter: UserPrompting {
         guard !isShowing, !queue.isEmpty else { return }
         isShowing = true
         let next = queue.removeFirst()
-        next(NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })
+        next(window ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })
     }
 
     private func run(_ alert: NSAlert, on window: NSWindow?, done: @escaping (NSApplication.ModalResponse) -> Void) {
@@ -99,13 +120,23 @@ final class AlertPrompter: UserPrompting {
     }
 
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
+        withdrawn.remove(title)
         enqueue { [weak self] window, finished in
+            // Withdrawn while it waited in the queue: never show a question nobody is waiting on.
+            if let self, self.withdrawn.remove(title) != nil {
+                finished()
+                return
+            }
             let a = NSAlert()
             a.alertStyle = .warning
             a.messageText = title
             a.informativeText = message
             for option in options.prefix(3) { a.addButton(withTitle: option) }
+            self?.shownChoice = (title, a)
             self?.run(a, on: window) { resp in
+                self?.shownChoice = nil
+                self?.withdrawn.remove(title)
+                guard resp != .abort else { finished(); return }
                 let index: Int
                 switch resp {
                 case .alertSecondButtonReturn: index = 1

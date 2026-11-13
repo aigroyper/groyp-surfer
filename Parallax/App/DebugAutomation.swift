@@ -48,12 +48,12 @@ enum DebugAutomation {
                     for t in store.tabs.dropFirst() { store.closeTab(t) }
                     if let first = store.tabs.first { store.closeTab(first) }
                 case "type": store.submitAddress(arg)
-                case "grok": store.askGrok(arg)
+                case "grok": store.askAssistant(arg)
                 case "shortcut":
                     if let s = store.settings.startShortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }
                 case "appearance":
                     if let a = AppAppearance(rawValue: arg) { store.settings.appearance = a }
-                case "grokbar": store.settings.showGrokPrompt = arg != "off"
+                case "grokbar": store.settings.showAssistantPrompt = arg != "off"
                 case "addshortcut": store.settings.addShortcut(title: "", address: arg)
                 case "rmshortcut": store.settings.removeShortcut(id: arg)
                 case "newtab": store.newTab()

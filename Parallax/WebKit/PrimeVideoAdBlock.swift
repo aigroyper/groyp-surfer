@@ -420,14 +420,20 @@ enum PrimeVideoAdBlock {
 
     /// Display and pause-ad hosts only. The playback CDN stays open, and `getVideoAds` is left
     /// to the page script so the player gets an empty ad list instead of a failed request.
-    static let rulesJSON = """
-    [
-      {"trigger":{"url-filter":"amazon-adsystem\\\\.com","if-domain":["*primevideo.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"PAUSE_ADS","if-domain":["*primevideo.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"amazon-adsystem\\\\.com","if-top-url":["^https://[^/]*amazon\\\\.[^/]+/gp/video","^https://[^/]*amazon\\\\.[^/]+/Amazon-Video","^https://[^/]*amazon\\\\.[^/]+/amazon-video","^https://[^/]*amazon\\\\.[^/]+/primevideo"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"PAUSE_ADS","if-top-url":["^https://[^/]*amazon\\\\.[^/]+/gp/video","^https://[^/]*amazon\\\\.[^/]+/Amazon-Video","^https://[^/]*amazon\\\\.[^/]+/amazon-video","^https://[^/]*amazon\\\\.[^/]+/primevideo"]},"action":{"type":"block"}}
-    ]
-    """
+    /// `amazon-adsystem.com` is also in the tracker list; it is repeated so this switch works alone.
+    static let rulesJSON: String = {
+        let prime = ["*primevideo.com"]
+        let amazonVideo = ["/gp/video", "/Amazon-Video", "/amazon-video", "/primevideo"].map {
+            "^https://[^/]*amazon\\.[^/]+" + $0
+        }
+        let adSystem = ContentRules.literal("amazon-adsystem.com")
+        return ContentRules.json([
+            ContentRules.block(adSystem, ifDomain: prime),
+            ContentRules.block("PAUSE_ADS", ifDomain: prime),
+            ContentRules.block(adSystem, ifTopURL: amazonVideo),
+            ContentRules.block("PAUSE_ADS", ifTopURL: amazonVideo),
+        ])
+    }()
 
     /// A new script each call. Adding one `WKUserScript` instance twice crashes WebKit.
     /// The source returns immediately off Prime Video.

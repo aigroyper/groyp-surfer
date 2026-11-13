@@ -1,22 +1,26 @@
 import AppKit
 import WebKit
 
-/// What Grok (through the connector) and the local bot can do in this window.
+/// What the assistant column and a loopback terminal client can do in this window.
+/// Which tools exist, and what each touches, is declared once in `AgentTool.all`.
 @MainActor
 enum AgentActions {
     private static let world = WKContentWorld.world(name: "parallax.agent")
 
     static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
         if let rejected = rejectColumnTarget(name, args) { return rejected }
+        if let id = args["tab"] as? String, matchingTabs(id, store: store).count > 1 {
+            return error("That tab id matches more than one tab. Use more of the id, or the index.")
+        }
         if let denied = await gate(name, args, store: store, caller: caller) { return denied }
-        let watching = watchesWindow(name)
+        let watching = AgentTool.named(name)?.watchesWindow ?? false
         if watching { store.beginAgentAttention() }
         defer { if watching { store.endAgentAttention() } }
         switch name {
         case "status":
             return [
                 "ok": true,
-                "grokPanel": store.settings.grokPanelOpen,
+                "assistantPanelOpen": store.settings.assistantPanelOpen,
                 "tabs": store.tabs.count,
                 "selected": store.selectedTab?.id.uuidString ?? "",
             ]
@@ -73,40 +77,37 @@ enum AgentActions {
             return await press(args, on: surface(args, store: store))
         case "wait":
             return await wait(args, on: surface(args, store: store))
-        case "eval":
-            guard let script = args["script"] as? String, !script.isEmpty else { return error("Need script") }
-            return await eval(script, on: surface(args, store: store))
         case "screenshot":
             return await shot(surface(args, store: store))
         case "grok_panel":
             switch (args["state"] as? String)?.lowercased() {
-            case "open": store.openGrokPanel()
-            case "collapse", "close": store.setGrokPanelOpen(false)
-            default: store.toggleGrokPanel(); if store.settings.grokPanelOpen { store.openGrokPanel() }
+            case "open": store.openAssistantPanel()
+            case "collapse", "close": store.setAssistantPanelOpen(false)
+            default: store.toggleAssistantPanel(); if store.settings.assistantPanelOpen { store.openAssistantPanel() }
             }
-            return ["ok": true, "open": store.settings.grokPanelOpen]
+            return ["ok": true, "open": store.settings.assistantPanelOpen]
         case "ask_grok":
             guard let prompt = args["prompt"] as? String, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return error("Need prompt")
             }
             return await store.askInPanel(prompt)
         case "read_grok":
-            store.openGrokPanel()
-            return ["ok": true, "text": store.grokPanel.transcript.text]
+            store.openAssistantPanel()
+            return ["ok": true, "text": store.assistant.transcript.text]
         default:
             return error("Unknown tool \(name)")
         }
     }
 
     /// Title, URL, page text, and control ids for the tab the user is looking at.
-    static func brief(_ tab: BrowserTab) async -> (title: String, url: String, pageText: String, controls: [GrokPrompt.Control]) {
+    static func brief(_ tab: BrowserTab) async -> (title: String, url: String, pageText: String, controls: [AssistantBrief.Control]) {
         let snapshot = await read(.tab(tab))
         let title = (snapshot["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
         let url = (snapshot["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayURL?.absoluteString ?? ""
         let pageText = snapshot["text"] as? String ?? ""
-        let controls = (snapshot["elements"] as? [[String: Any]] ?? []).compactMap { item -> GrokPrompt.Control? in
+        let controls = (snapshot["elements"] as? [[String: Any]] ?? []).compactMap { item -> AssistantBrief.Control? in
             guard let id = item["id"] as? String else { return nil }
-            return GrokPrompt.Control(id: id, kind: item["kind"] as? String ?? "control", label: item["label"] as? String ?? "")
+            return AssistantBrief.Control(id: id, kind: item["kind"] as? String ?? "control", label: item["label"] as? String ?? "")
         }
         return (title, url, pageText, controls)
     }
@@ -116,7 +117,7 @@ enum AgentActions {
         guard !tab.isStartPage else { return "" }
         let js = "(function(){ try { return String(window.getSelection ? window.getSelection().toString() : '').replace(/\\s+/g, ' ').trim().slice(0, 2000); } catch (e) { return ''; } })()"
         let raw = await evalRaw(js, webView: tab.webView, isolated: false) ?? ""
-        return String(raw.prefix(GrokPrompt.selectionLimit))
+        return String(raw.prefix(AssistantBrief.selectionLimit))
     }
 
     /// A JPEG of the tab small enough to ride along on a Grok launch. Nil when the page cannot be snapshotted.
@@ -146,26 +147,17 @@ enum AgentActions {
 
     // MARK: Permission gate
 
-    /// Page tools that read or change the window. Listing tabs and the assistant column do not.
-    private static func watchesWindow(_ name: String) -> Bool {
-        [
-            "new_tab", "select_tab", "close_tab",
-            "navigate", "back", "forward", "reload", "stop",
-            "read_page", "scroll", "click", "type_text", "press_key", "wait", "eval", "screenshot",
-        ].contains(name)
-    }
-
     /// The assistant column is not a web page. Click, type, and screenshot cannot target it.
     private static func rejectColumnTarget(_ name: String, _ args: [String: Any]) -> [String: Any]? {
-        let pageTools: Set<String> = ["read_page", "scroll", "click", "type_text", "press_key", "wait", "eval", "screenshot"]
-        guard pageTools.contains(name), (args["target"] as? String)?.lowercased() == "grok" else { return nil }
+        guard AgentTool.named(name)?.pageTool == true, (args["target"] as? String)?.lowercased() == "grok" else { return nil }
         return error("The assistant column is not a web page.")
     }
 
     /// Nil when the action may proceed. An error dictionary when it must not.
     private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
         let host = actionHost(name, args, store: store)
-        switch AgentPermission.decide(tool: name, host: host, allowedHosts: Set(store.settings.agentAllowedHosts)) {
+        let grants = store.settings.agentGrants(for: store.profile)
+        switch AgentPermission.decide(tool: name, host: host, caller: caller, grants: grants) {
         case .allow:
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow")
             return nil
@@ -173,23 +165,34 @@ enum AgentActions {
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
             return error("Scripts are off")
         case .ask:
-            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host), host: host, caller: caller)
+            // "Always allow" is only offered when there is a site to remember and a kind to grant.
+            let kind = host.isEmpty ? nil : AgentPermission.grantKind(for: name)
+            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host),
+                                              host: kind == nil ? "" : host, caller: caller)
             switch choice {
             case .once:
                 AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow once")
                 return nil
             case .always:
-                if store.profile != .private { store.settings.allowAgent(host: host) }
-                AgentAudit.record(tool: name, host: host, caller: caller, decision: store.profile == .private ? "allow once" : "always")
+                let remembered = kind != nil && store.profile.persistsSession
+                if remembered, let kind { store.settings.allowAgent(host: host, kind: kind, profile: store.profile) }
+                let label = kind == .read ? "always (read)" : "always"
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: remembered ? label : "allow once")
                 return nil
             case .deny:
                 AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
                 return error("You denied this action")
+            case .timedOut:
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny (no answer)")
+                // "denied this action" is what the bridge looks for to mark the tool line denied.
+                return error("Nobody answered in time, so Parallax denied this action")
             }
         }
     }
 
     private static func actionHost(_ name: String, _ args: [String: Any], store: TabStore) -> String {
+        // Listing tabs and the chat are not about one site, so there is nothing to always-allow.
+        if let access = AgentTool.named(name)?.access, access == .listing || access == .column { return "" }
         if name == "navigate" || name == "new_tab" {
             if let raw = args["url"] as? String, let url = httpURL(raw) { return AgentPermission.host(of: url) }
         }
@@ -217,7 +220,9 @@ enum AgentActions {
         case "press_key": return "Press \(args["key"] as? String ?? "a key") on \(site)"
         case "scroll": return "Scroll \(site)"
         case "wait": return "Wait on \(site)"
-        case "eval": return "Run a script on \(site)"
+        case "list_tabs": return "See the title and address of every tab in this window"
+        case "read_grok": return "Read the assistant chat"
+        case "ask_grok": return "Put a message in the assistant chat"
         default: return "Change \(site)"
         }
     }
@@ -244,9 +249,25 @@ enum AgentActions {
         resolve(args, store: store, fallbackSelected: true)
     }
 
+    /// Tabs whose id is `id` or starts with it. An exact id wins over prefixes.
+    static func matchingTabs(_ id: String, store: TabStore) -> [BrowserTab] {
+        let hits = Set(matchingIDs(id, in: store.tabs.map(\.id.uuidString)))
+        return store.tabs.filter { hits.contains($0.id.uuidString) }
+    }
+
+    /// Pure part of `matchingTabs`: ids equal to `id` (case-insensitive), else ids that start with it.
+    nonisolated static func matchingIDs(_ id: String, in ids: [String]) -> [String] {
+        guard !id.isEmpty else { return [] }
+        let needle = id.uppercased()
+        if ids.contains(needle) { return [needle] }
+        return ids.filter { $0.hasPrefix(needle) }
+    }
+
+    /// A tab id (or a prefix that names exactly one tab), a 1-based index, or the selected tab.
     static func resolve(_ args: [String: Any], store: TabStore, fallbackSelected: Bool) -> BrowserTab? {
         if let id = args["tab"] as? String, !id.isEmpty {
-            return store.tabs.first { $0.id.uuidString == id || $0.id.uuidString.hasPrefix(id) }
+            let found = matchingTabs(id, store: store)
+            return found.count == 1 ? found[0] : nil
         }
         if let index = int(args["index"]) {
             let i = index - 1
@@ -433,13 +454,6 @@ enum AgentActions {
             }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-    }
-
-    private static func eval(_ script: String, on surface: Surface?) async -> [String: Any] {
-        guard let surface else { return error("No tab") }
-        guard script.count < 100_000 else { return error("Script too long") }
-        let wrapped = "(() => { try { const v = (\(script)); return JSON.stringify({ok:true, value: v === undefined ? null : v}); } catch (e) { return JSON.stringify({ok:false, error: String(e)}); } })()"
-        return await jsonResult(wrapped, webView: surface.webView, isolated: false)
     }
 
     private static func shot(_ surface: Surface?) async -> [String: Any] {

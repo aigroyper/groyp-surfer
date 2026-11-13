@@ -8,7 +8,12 @@ enum VaultRemoval {
     static let keychainService = "Parallax Password Vault"
     static let keychainAccount = "vault-key"
 
-    static func removeLeftovers() {
+    /// Set after the first clean-up, so later launches skip the file and keychain lookups.
+    static let doneKey = "parallax.vaultRemoval.done"
+
+    static func removeLeftovers(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: doneKey) else { return }
+        defer { defaults.set(true, forKey: doneKey) }
         let url = AppSupport.file("passwords.vault")
         if FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.removeItem(at: url)

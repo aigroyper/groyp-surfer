@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// The local new-tab page: an optional Grok prompt and the user's shortcut tiles
+/// The local new-tab page: an optional assistant prompt and the user's shortcut tiles
 /// (Settings ▸ New Tab). Rendered natively, no web content.
 struct StartPageView: View {
     @ObservedObject var store: TabStore
@@ -22,17 +22,17 @@ struct StartPageView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            if settings.showGrokPrompt {
+                            if settings.showAssistantPrompt {
                                 promptField
                                     .frame(maxWidth: 640)
                                     .padding(.horizontal, 32)
-                                Text("Opens in the Grok panel · Press ⌘L to use the address bar")
-                                    .font(.ui(11.5))
+                                Text("Opens in the assistant column · Press ⌘L to use the address bar")
+                                    .font(.ui(TypeScale.footnote))
                                     .foregroundStyle(Theme.textTertiary)
                                     .padding(.top, 12)
                             } else {
                                 Text("Press ⌘L to search or enter an address")
-                                    .font(.ui(11.5))
+                                    .font(.ui(TypeScale.footnote))
                                     .foregroundStyle(Theme.textTertiary)
                             }
                             if !settings.startShortcuts.isEmpty {
@@ -63,12 +63,18 @@ struct StartPageView: View {
             .foregroundStyle(Theme.text)
     }
 
+    /// Names the connected backend ("Ask Claude…"); generic until one is connected.
+    private var promptPlaceholder: String {
+        let name = store.assistant.connectedName
+        return name.isEmpty ? "Ask the assistant anything…" : "Ask \(name) anything…"
+    }
+
     private var promptField: some View {
         HStack(spacing: 12) {
             Image(systemName: "sparkle")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.glowDiagonal)
-            TextField("Ask Grok anything…", text: $prompt)
+            TextField(promptPlaceholder, text: $prompt)
                 .textFieldStyle(.plain)
                 .font(.ui(17))
                 .foregroundStyle(Theme.text)
@@ -83,7 +89,7 @@ struct StartPageView: View {
             }
             .buttonStyle(.plain)
             .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Draft in Grok")
+            .help("Ask the assistant")
         }
         .padding(.leading, 20)
         .padding(.trailing, 10)
@@ -93,7 +99,7 @@ struct StartPageView: View {
             Rectangle()
                 .strokeBorder(promptFocused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.strokeStrong), lineWidth: promptFocused ? 1.4 : 1)
         )
-        .shadow(color: Theme.glowViolet.opacity(promptFocused ? 0.10 : 0), radius: promptFocused ? 16 : 0)
+        .shadow(color: Theme.accentInk.opacity(promptFocused ? 0.10 : 0), radius: promptFocused ? 16 : 0)
         .contentShape(Rectangle())
         .onTapGesture { promptFocused = true }
         .animation(.easeOut(duration: 0.18), value: promptFocused)
@@ -150,7 +156,7 @@ struct StartPageView: View {
         let text = prompt
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         prompt = ""
-        store.askGrok(text)
+        store.askAssistant(text)
     }
 }
 

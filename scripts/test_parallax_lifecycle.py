@@ -111,5 +111,15 @@ def main():
     print("ok")
 
 
+def load_tests(loader, tests, pattern):
+    """Lets `python3 -m unittest discover -s scripts` run these plain test functions."""
+    import unittest
+    suite = unittest.TestSuite()
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            suite.addTest(unittest.FunctionTestCase(fn, description=name))
+    return suite
+
+
 if __name__ == "__main__":
     main()

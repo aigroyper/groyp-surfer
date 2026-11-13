@@ -22,12 +22,14 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(transcript.items.last?.text, "Done")
     }
 
-    func testDoneStoresTheSessionAndErrorBecomesAMessage() {
+    func testDoneStoresTheSessionAndErrorIsItsOwnRole() {
         var transcript = PanelTranscript()
         transcript.apply(.done(id: "1", sessionID: "sess"))
         XCTAssertEqual(transcript.sessionID, "sess")
         transcript.apply(.error(id: "2", text: "not logged in"))
-        XCTAssertEqual(transcript.items.last?.role, .assistant)
+        XCTAssertEqual(transcript.items.last?.role, .error)
+        XCTAssertEqual(transcript.turns().last?.errors.map(\.text), ["not logged in"])
+        XCTAssertEqual(transcript.turns().last?.responseText, "", "an error is not the reply")
         XCTAssertEqual(transcript.items.last?.text, "not logged in")
         XCTAssertEqual(transcript.text.contains("not logged in"), true)
     }
@@ -77,7 +79,7 @@ final class PanelTranscriptTests: XCTestCase {
 
         settings.assistantBackend = "grok"
         settings.assistantSessionID = "sess"
-        let session = GrokPanelSession(settings: settings)
+        let session = AssistantSession(settings: settings)
         session.transcript.appendUser("hi", turn: "1")
         session.stageTyped("keep me")
         session.setGrokModel("nope")
@@ -110,7 +112,7 @@ final class PanelTranscriptTests: XCTestCase {
 
         settings.assistantBackend = "claude"
         settings.assistantSessionID = "sess"
-        let session = GrokPanelSession(settings: settings)
+        let session = AssistantSession(settings: settings)
         session.transcript.appendUser("hi", turn: "1", model: "opus", effort: "high")
         XCTAssertEqual(session.transcript.turns()[0].launchLabel, "Opus · High")
         session.setModel("nope")
@@ -142,7 +144,7 @@ final class PanelTranscriptTests: XCTestCase {
         settings.assistantGrokModel = "grok-4.7"
         settings.assistantGrokEffort = "low"
         settings.assistantSessionID = "sess"
-        let session = GrokPanelSession(settings: settings)
+        let session = AssistantSession(settings: settings)
         session.transcript.appendUser("What is this?", turn: "1", model: "grok-4.7", effort: "low")
         session.transcript.apply(.text(id: "1", delta: "A page."))
         session.transcript.apply(.done(id: "1", sessionID: "sess"))
@@ -303,5 +305,23 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(bullet.string, "•\tTake a screenshot")
         let literal = PanelMarkdown.rendered("keep **stars**", size: 14.5, color: .labelColor, markdown: false)
         XCTAssertEqual(literal.string, "keep **stars**")
+    }
+
+    func testDoneClosesOnlyItsOwnTurn() {
+        var transcript = PanelTranscript()
+        transcript.appendUser("one", turn: "1")
+        transcript.appendUser("two", turn: "2")
+        transcript.apply(.text(id: "1", delta: "a"))
+        transcript.apply(.text(id: "2", delta: "b"))
+        transcript.apply(.done(id: "1", sessionID: ""))
+        XCTAssertFalse(transcript.items.first { $0.turnID == "1" && $0.role == .assistant }?.open ?? true)
+        XCTAssertTrue(transcript.items.first { $0.turnID == "2" && $0.role == .assistant }?.open ?? false)
+    }
+
+    func testGrokModelsFromTheBridge() {
+        let choices = GrokLaunch.choices(fromIDs: ["grok-4.7", "grok-5", "evil; rm", "grok-5"])
+        XCTAssertEqual(choices.map(\.id), ["grok-4.7", "grok-5"])
+        XCTAssertEqual(choices.first?.label, "4.7")
+        XCTAssertFalse(GrokLaunch.isWellFormed("evil; rm"))
     }
 }

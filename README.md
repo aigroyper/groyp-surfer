@@ -38,8 +38,11 @@ xcodebuild -project Parallax.xcodeproj -scheme Parallax -configuration Release \
   -derivedDataPath build/dd build
 open build/dd/Build/Products/Release/Parallax.app
 
-# Tests (about 170 unit tests: address classification, policies, session, tabs, agent gate, panel, passwords)
+# Tests (about 200 unit tests: address classification, policies, session, tabs, agent gate, panel, passwords)
 xcodebuild test -project Parallax.xcodeproj -scheme Parallax -derivedDataPath build/dd
+
+# Panel bridge tests (Python)
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 ### Install to /Applications and update from the app
@@ -61,7 +64,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 
 | Action | Keys |
 |---|---|
-| Focus address bar | ⌘L (also ⌘K "Ask Grok…") |
+| Focus address bar | ⌘L (also ⌘K "Ask the Assistant…") |
 | New tab / close tab / reopen closed tab | ⌘T / ⌘W / ⇧⌘T |
 | Reload / stop | ⌘R / ⌘. |
 | Back / forward | ⌘[ / ⌘] (plus two-finger swipe) |
@@ -99,8 +102,7 @@ Parallax/
     PasswordHelper.swift    login-field detection + fill-from-clipboard (isolated world),
                             opening the Passwords app
     UserPrompter.swift      NSAlert sheets behind a protocol (scripted double for tests)
-  Passwords/ Despite the folder name, no password code and no saved logins.
-    PasswordBridge.swift    content controller and message router for the page scripts
+    PageScriptHost.swift    content controller and message router for the page scripts
   UI/        SwiftUI views (tab bar, toolbar/address bar, start page, error page, find bar,
              downloads popover, notices, theme)
   App/       App entry, menu commands, DEBUG-only automation hook
@@ -116,7 +118,7 @@ this with a per-tab load counter. Restored tabs load lazily the first time they'
 Classification is deterministic and lives in `InputClassifier.classify`. Rules are applied in order.
 Input classified as a **prompt** (i.e. not a URL) opens the assistant column and puts the text in
 its composer. It does not send. Nothing about the current tab goes with it unless you press
-**Share** in the composer (or use *Send Page to Grok*, which shares the tab). The start page's
+**Share** in the composer (or use *Send Page to Assistant*, which shares the tab). The start page's
 field does the same. The current tab stays where it is.
 
 | # | Input | Result |
@@ -149,9 +151,9 @@ The header badge says where messages go: **Cloud: xAI** (Grok Build), **Cloud: A
 
 While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the terminal assistant can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` is refused: the column is not a web page. Permission sheets from this client say "A terminal assistant wants to…".
 
-The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first, unless that host is on the always-allow list. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
+The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first. *Always allow* is per site, per kind (reading vs. acting; an act grant also covers reads), and per profile (Personal and Work; Private never remembers). From this loopback client, `list_tabs`, `read_grok` and `ask_grok` also ask every time. A prompt nobody answers in 90 seconds is withdrawn and the action is denied. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1`. Each CLI gets an allow-list containing only the Parallax tools: Claude runs with `--tools ""`, `--allowedTools mcp__parallax-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
+The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and writes its own random token to `panel.json` (mode 0600), separate from the `agent.json` token. A local server's optional API key is kept in the login keychain, not in preferences. The Grok Build model menu comes from `grok models` when the bridge can run it. Each CLI gets an allow-list containing only the Parallax tools: Claude runs with `--tools ""`, `--allowedTools mcp__parallax-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
 
 Because the hook runs outside the sandbox, the App Sandbox does not contain the assistant path. Update from Source also builds whatever is in this checkout, including uncommitted changes.
 
@@ -174,7 +176,7 @@ Limitations:
 ## Passwords
 
 Parallax does not save passwords. Logins stay in the Passwords app and iCloud Keychain. On launch, a leftover
-`passwords.vault` file and its login-keychain key are deleted.
+`passwords.vault` file and its login-keychain key are deleted (checked once, then skipped).
 
 ### Apple Passwords helpers
 
@@ -206,9 +208,10 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
   (⌥⌘P) and the assistant's page tools run in isolated content worlds that the page's scripts can't
   see. Fill values are passed as script arguments and never spliced into source text. Some scripts
   do run in the page's own world: viewport metrics, the YouTube and Prime Video ad scripts (every
-  frame), Picture in Picture, the assistant's read of the selected text, and the `location.replace`
-  used when a typed address replaces the new-tab page. Three content-rule lists are installed (trackers,
-  YouTube, Prime Video).
+  frame), Picture in Picture, and the assistant's read of the selected text. Three content-rule lists
+  are installed (trackers, YouTube, Prime Video), built with `JSONSerialization` and compiled once per
+  launch. Before this build the tracker list used regex WebKit rejects, so tracker blocking was not
+  actually on; a test now compiles all three lists.
 - **App Sandbox + Hardened Runtime** on. Entitlements: outgoing network, user-selected files
   (downloads/uploads), camera, microphone, location, and a loopback `network.server` for the local
   agent listener. Sites can ask for location; each request shows a sheet.
@@ -232,12 +235,12 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
   ephemeral, cookie-less `URLSession` in the app process (not inside WebKit's sandbox).
 - **Appearance**: *Settings ▸ General ▸ Appearance* switches the chrome between Dark (default),
   Light, or following macOS. Web views follow your system appearance and are never recolored.
-- **New-tab page**: *Settings ▸ New Tab* turns the "Ask Grok" prompt on or off and adds, removes,
+- **New-tab page**: *Settings ▸ New Tab* turns the assistant prompt on or off and adds, removes,
   reorders or resets the shortcut tiles (up to 12, http/https only). Stored in UserDefaults.
 
 ## What was verified
 
-Unit tests (`xcodebuild test`, about 170 tests):
+Unit tests (`xcodebuild test`, about 200 tests):
 - Passwords helper rules: search-term derivation, HTTPS/localhost-only filling, clipboard validation.
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.

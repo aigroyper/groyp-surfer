@@ -25,7 +25,7 @@ final class AgentScrollTests: XCTestCase {
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = false
         settings.blockPrimeVideoAds = false
-        settings.allowAgent(host: "example.test")
+        settings.allowAgent(host: "example.test", kind: .act, profile: .personal)
         let prompter = ScriptedPrompter()
         prompter.choice = 1
         let store = TabStore(session: nil, prompter: prompter, restore: false, settings: settings)

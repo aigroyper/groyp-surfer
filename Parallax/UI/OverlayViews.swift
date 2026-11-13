@@ -20,14 +20,14 @@ struct ErrorPageView: View {
                     .foregroundStyle(Theme.text)
                     .multilineTextAlignment(.center)
                 Text(error.message)
-                    .font(.ui(13.5))
+                    .font(.ui(TypeScale.callout))
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
                     .fixedSize(horizontal: false, vertical: true)
                 if let url = error.failingURL {
                     Text(url.absoluteString)
-                        .font(.dataMono(11.5))
+                        .font(.dataMono(TypeScale.footnote))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(2)
                         .truncationMode(.middle)
@@ -47,7 +47,7 @@ struct ErrorPageView: View {
                 }
                 .padding(.top, 8)
                 Text(verbatim: "Error \(error.code)")
-                    .font(.ui(10.5))
+                    .font(.ui(TypeScale.caption))
                     .foregroundStyle(Theme.textTertiary.opacity(0.7))
                     .padding(.top, 4)
             }
@@ -102,7 +102,7 @@ struct FindBarView: View {
         .frame(height: 38)
         .background(Rectangle().fill(Theme.surfaceRaised))
         .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
-        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+        .themeShadow()
         .onAppear { query = store.findQuery; focused = true }
         .onChange(of: store.findFocusToken) { _, _ in focused = true }
         .onChange(of: query) { _, q in
@@ -129,14 +129,14 @@ struct NoticeView: View {
                     Image(systemName: n.symbol)
                         .foregroundStyle(color(n.kind))
                     Text(n.text)
-                        .font(.ui(12.5, .medium))
+                        .font(.ui(TypeScale.footnote, .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
                     if let title = n.actionTitle, let action = n.action {
                         Button(title) { action(); store.notice = nil }
                             .buttonStyle(.plain)
-                            .font(.display(12.5))
-                            .foregroundStyle(Theme.glowCyan)
+                            .font(.ui(TypeScale.footnote, .semibold))
+                            .foregroundStyle(Theme.accentInkMuted)
                     }
                     Button { store.notice = nil } label: {
                         Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
@@ -145,7 +145,7 @@ struct NoticeView: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(Rectangle().fill(Theme.surfaceRaised))
                 .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
-                .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+                .themeShadow()
                 .frame(maxWidth: 560)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(n.id)
@@ -174,8 +174,8 @@ struct DownloadsButton: View {
                      help: "Downloads") { showing.toggle() }
             .overlay(alignment: .topTrailing) {
                 if downloads.activeCount > 0 {
-                    Rectangle().fill(Theme.glowCyan).frame(width: 7, height: 7)
-                        .shadow(color: Theme.glowCyan, radius: 3)
+                    Rectangle().fill(Theme.accentInkMuted).frame(width: 7, height: 7)
+                        .shadow(color: Theme.accentInkMuted, radius: 3)
                         .offset(x: -3, y: 3)
                 }
             }
@@ -195,7 +195,7 @@ private struct DownloadsList: View {
                 Spacer()
                 if downloads.items.contains(where: { !$0.isActive }) {
                     Button("Clear") { downloads.clearFinished() }
-                        .buttonStyle(.plain).font(.ui(12)).foregroundStyle(Theme.glowCyan)
+                        .buttonStyle(.plain).font(.ui(12)).foregroundStyle(Theme.accentInkMuted)
                 }
             }
             .padding(14)
@@ -226,10 +226,10 @@ private struct DownloadRow: View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundStyle(tint).font(.system(size: 16)).frame(width: 22)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.filename).font(.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                Text(item.filename).font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
                 if item.state == .downloading {
-                    ProgressView(value: item.fraction).progressViewStyle(.linear).tint(Theme.glowCyan)
+                    ProgressView(value: item.fraction).progressViewStyle(.linear).tint(Theme.accentInkMuted)
                 }
                 Text(status).font(.ui(11)).foregroundStyle(Theme.textSecondary).lineLimit(2)
             }
@@ -257,7 +257,7 @@ private struct DownloadRow: View {
         case .finished: return Theme.success
         case .failed: return Theme.danger
         case .cancelled: return Theme.textTertiary
-        default: return Theme.glowCyan
+        default: return Theme.accentInkMuted
         }
     }
 

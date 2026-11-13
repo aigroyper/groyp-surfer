@@ -63,13 +63,16 @@ final class TabStore: ObservableObject, TabHost {
     let settings: BrowserSettings
     let profile: BrowserProfile
     let dataStore: WKWebsiteDataStore
-    let grokPanel: GrokPanelSession
-    let passwordBridge: PasswordBridge
+    let assistant: AssistantSession
+    let pageScripts: PageScriptHost
     let history: HistoryStore?
     let siteSettings: SiteSettingsStore
     /// Set when this window belongs to the multi-window app model.
     weak var app: AppModel?
-    weak var window: NSWindow?
+    weak var window: NSWindow? {
+        // Prompts for this window's tabs attach to it, not to whichever window is in front.
+        didSet { (prompter as? AlertPrompter)?.window = window }
+    }
     private var settingsObserver: AnyCancellable?
     private var youtubeAdsObserver: AnyCancellable?
     private var primeVideoAdsObserver: AnyCancellable?
@@ -90,7 +93,7 @@ final class TabStore: ObservableObject, TabHost {
     init(session: SessionStore?, prompter: UserPrompting, downloads: DownloadManager? = nil, restore: Bool,
          settings: BrowserSettings? = nil,
          profile: BrowserProfile = .personal, history: HistoryStore? = nil,
-         siteSettings: SiteSettingsStore? = nil, passwordBridge: PasswordBridge? = nil,
+         siteSettings: SiteSettingsStore? = nil, pageScripts: PageScriptHost? = nil,
          restored: SessionSnapshot? = nil) {
         self.session = session
         self.prompter = prompter
@@ -101,19 +104,19 @@ final class TabStore: ObservableObject, TabHost {
         self.dataStore = profile.makeDataStore()
         self.history = profile.recordsHistory ? history : nil
         self.siteSettings = siteSettings ?? SiteSettingsStore()
-        self.grokPanel = GrokPanelSession(settings: settings)
-        self.passwordBridge = passwordBridge ?? PasswordBridge(settings: settings)
+        self.assistant = AssistantSession(settings: settings)
+        self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
-        self.passwordBridge.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
-        self.passwordBridge.post = { [weak self] in self?.post($0) }
-        self.passwordBridge.notifications.sitePolicy = { [weak self] host in
+        self.pageScripts.tabForWebView = { [weak self] wv in self?.tabs.first { $0.webView === wv } }
+        self.pageScripts.post = { [weak self] in self?.post($0) }
+        self.pageScripts.notifications.sitePolicy = { [weak self] host in
             self?.sitePolicy(for: host) ?? SitePolicy()
         }
-        self.passwordBridge.notifications.remember = { [weak self] choice, host in
+        self.pageScripts.notifications.remember = { [weak self] choice, host in
             self?.rememberSite(choice, kind: .notifications, host: host)
         }
-        self.passwordBridge.notifications.prompter = prompter
-        self.passwordBridge.notifications.post = { [weak self] text in
+        self.pageScripts.notifications.prompter = prompter
+        self.pageScripts.notifications.post = { [weak self] text in
             self?.post(Notice(text: text, symbol: "bell", kind: .info))
         }
         settingsObserver = settings.objectWillChange
@@ -121,7 +124,7 @@ final class TabStore: ObservableObject, TabHost {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.objectWillChange.send()
-                self.passwordBridge.applySettings()
+                self.pageScripts.applySettings()
             }
         // The content script only runs on the next document, so reload YouTube tabs when the
         // setting flips. dropFirst ignores the value published on subscribe.
@@ -168,9 +171,11 @@ final class TabStore: ObservableObject, TabHost {
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveNow() }
+            // In the app, AppDelegate saves every window once through AppModel. Only a store
+            // without an app (tests, automation) saves itself here.
+            MainActor.assumeIsolated { if self?.app == nil { self?.saveNow() } }
         }
-        grokPanel.performTool = { [weak self] name, args in
+        assistant.performTool = { [weak self] name, args in
             guard let self else { return ["ok": false, "error": "Browser window is gone"] }
             return await AgentActions.perform(name, args, store: self, caller: .panel)
         }
@@ -390,11 +395,9 @@ final class TabStore: ObservableObject, TabHost {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         tab.setPinned(!tab.isPinned)
         tabs.removeAll { $0.id == tab.id }
-        if tab.isPinned {
-            tabs.insert(tab, at: firstUnpinnedIndex)
-        } else {
-            tabs.insert(tab, at: firstUnpinnedIndex)
-        }
+        // A new pin goes last among the pins; an unpinned tab goes first among the rest.
+        // Both are the boundary between the two groups.
+        tabs.insert(tab, at: firstUnpinnedIndex)
         scheduleSave()
     }
 
@@ -539,194 +542,6 @@ final class TabStore: ObservableObject, TabHost {
         return input
     }
 
-    /// Puts a question in the assistant column. The page goes along only if the person shares it.
-    func askGrok(_ prompt: String) {
-        Task { await askInPanel(prompt) }
-    }
-
-    /// History → Send Page to Grok. Choosing this menu item is the person sharing the tab.
-    func sendPageToGrok() {
-        Task { await askInPanel("What is on this page?", sharePage: true) }
-    }
-
-    /// Puts the question in the assistant column and does not send it.
-    /// `sharePage` is for an explicit "send this page" action. Otherwise nothing about the tab is
-    /// added unless the person turns sharing on in the composer before sending.
-    @discardableResult
-    func askInPanel(_ question: String, sharePage: Bool = false) async -> [String: Any] {
-        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return ["ok": false, "error": "Need prompt"] }
-        openGrokPanel()
-        if sharePage, let tab = selectedTab { grokPanel.shareTab(tab) }
-        grokPanel.placeDraft(trimmed)
-        return ["ok": true, "method": "composer", "sent": false]
-    }
-
-    /// Sends the column composer. Shared page content is added in `sendToPanel`.
-    func sendPanelDraft() {
-        guard !grokPanel.busy else { return }
-        guard !grokPanel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let text = grokPanel.takeDraft()
-        guard !text.isEmpty else { return }
-        sendToPanel(question: text, verbatim: false)
-    }
-
-    /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
-    func rerunPanel(_ turnID: String, model: String, effort: String) {
-        guard let prepared = grokPanel.prepareRerun(turnID: turnID, model: model, effort: effort) else { return }
-        sendToPanel(question: prepared.text, verbatim: prepared.verbatim)
-    }
-
-    /// Highlighted text on the selected tab, including a highlight kept after the page loses focus.
-    func pageSelection() async -> String {
-        guard let tab = selectedTab, !tab.isStartPage else { return "" }
-        let live = await AgentActions.selectedText(tab)
-        if !live.isEmpty { tab.noteQuote(live) }
-        return tab.quotedSelection
-    }
-
-    /// Page text, controls, and a screenshot go out only when the person shares this tab, and the
-    /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
-    /// A verbatim turn (from a chat saved before this rule) is resent as written.
-    private func sendToPanel(question: String, verbatim: Bool) {
-        let first = settings.assistantSessionID.isEmpty
-        let template = settings.assistantPreamble
-        let backend = settings.assistantBackend
-        let tab = selectedTab
-        let shared = tab.map { grokPanel.isSharing($0) } ?? false
-        let context = shared
-            ? AssistantPreamble.Context(
-                tabTitle: tab?.displayTitle ?? "New Tab",
-                tabURL: tab?.displayURL?.absoluteString ?? "",
-                startPage: false)
-            : AssistantPreamble.Context(tabTitle: "Not shared", tabURL: "", startPage: tab?.isStartPage ?? true)
-        if first {
-            grokPanel.briefedTabKey = ""
-            grokPanel.briefedSelection = ""
-        }
-        Task {
-            var body = question
-            var image = ""
-            if !verbatim, shared, let tab {
-                let key = "\(tab.id.uuidString)|\(tab.displayURL?.absoluteString ?? "")"
-                let fresh = grokPanel.briefedTabKey != key
-                body = await composedPrompt(question, tab: tab, full: fresh)
-                if fresh {
-                    grokPanel.briefedTabKey = key
-                    if backend == "grok" || backend == "local" {
-                        image = await AgentActions.pageJPEG(tab) ?? ""
-                    }
-                }
-            } else if !verbatim, !shared, !grokPanel.briefedTabKey.isEmpty {
-                body += "\n\n(The person stopped sharing the tab. Do not read it unless they share it again.)"
-                grokPanel.briefedTabKey = ""
-                grokPanel.briefedSelection = ""
-            }
-            var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
-            if !image.isEmpty {
-                outbound += "\n\nA screenshot of this tab is attached."
-            }
-            grokPanel.beginTurn(display: question, outbound: outbound, verbatim: verbatim, image: image)
-        }
-    }
-
-    /// The question with the shared tab. `full` adds page text and controls. Otherwise only a
-    /// selection the model has not seen yet is added, and an unchanged page sends the question alone.
-    private func composedPrompt(_ question: String, tab: BrowserTab, full: Bool) async -> String {
-        let live = await AgentActions.selectedText(tab)
-        if !live.isEmpty { tab.noteQuote(live) }
-        let selection = tab.quotedSelection.trimmingCharacters(in: .whitespacesAndNewlines)
-        let newSelection = selection != grokPanel.briefedSelection
-        grokPanel.briefedSelection = selection
-        if full {
-            let brief = await AgentActions.brief(tab)
-            return GrokPrompt.message(
-                question: question, title: brief.title, pageURL: brief.url, pageText: brief.pageText,
-                selection: selection, controls: brief.controls
-            )
-        }
-        guard newSelection, !selection.isEmpty else { return question }
-        return GrokPrompt.message(
-            question: question, title: tab.displayTitle, pageURL: tab.displayURL?.absoluteString,
-            selection: selection, controls: []
-        )
-    }
-
-    /// Lights the page edge. Nested tools share one glow, and it stays up briefly after the last one.
-    func beginAgentAttention() {
-        agentAttentionDepth += 1
-        agentAttentionGeneration += 1
-        agentAttention = true
-    }
-
-    func endAgentAttention() {
-        agentAttentionDepth = max(0, agentAttentionDepth - 1)
-        guard agentAttentionDepth == 0 else { return }
-        let generation = agentAttentionGeneration
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard generation == self.agentAttentionGeneration, self.agentAttentionDepth == 0 else { return }
-            self.agentAttention = false
-        }
-    }
-
-    /// Asks before a connector action changes a page. Deny is the default if nobody answers.
-    func askAgent(tool: String, detail: String, host: String, caller: AgentCaller = .panel) async -> AgentAnswer {
-        let title = "\(agentName(for: caller)) wants to \(verb(tool))"
-        var options = ["Deny", "Allow once"]
-        if !host.isEmpty { options.append("Always allow \(host)") }
-        let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
-            var finished = false
-            let finish: (Int) -> Void = { choice in
-                guard !finished else { return }
-                finished = true
-                cont.resume(returning: choice)
-            }
-            prompter.choose(title: title, message: detail, options: options) { choice in
-                Task { @MainActor in finish(choice) }
-            }
-            let wait: UInt64 = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? 200_000_000 : 90_000_000_000
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: wait)
-                finish(0)
-            }
-        }
-        switch index {
-        case 1: return .once
-        case 2: return .always
-        default: return .deny
-        }
-    }
-
-    /// Who is asking, by the backend actually connected. A loopback MCP client is not the column.
-    func agentName(for caller: AgentCaller) -> String {
-        guard caller == .panel else { return "A terminal assistant" }
-        switch settings.assistantBackend {
-        case "grok": return "Grok Build"
-        case "claude": return "Claude Code"
-        case "local": return "The local model"
-        default: return "The assistant"
-        }
-    }
-
-    private func verb(_ tool: String) -> String {
-        switch tool {
-        case "click": "click"
-        case "type_text": "type"
-        case "press_key": "press a key"
-        case "scroll": "scroll a page"
-        case "wait": "wait on a page"
-        case "eval": "run a script"
-        case "navigate", "new_tab": "open a page"
-        case "close_tab": "close a tab"
-        case "back", "forward": "move through history"
-        case "reload": "reload a page"
-        case "read_page": "read a page"
-        case "screenshot": "take a screenshot"
-        default: "change a page"
-        }
-    }
-
     func navigateSelected(to url: URL) {
         guard let tab = selectedTab ?? tabs.first else { return }
         isSettingsVisible = false
@@ -805,11 +620,11 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func makeWebViewConfiguration() -> WKWebViewConfiguration {
-        WebViewFactory.makeConfiguration(contentController: passwordBridge.contentController, dataStore: dataStore)
+        WebViewFactory.makeConfiguration(contentController: pageScripts.contentController, dataStore: dataStore)
     }
 
     func pageStartedLoading() {
-        passwordBridge.notifications.expireTemporary()
+        pageScripts.notifications.expireTemporary()
     }
 
     func pageDidFinishLoading(_ tab: BrowserTab) {
@@ -820,7 +635,6 @@ final class TabStore: ObservableObject, TabHost {
             let policy = siteSettings.policy(for: host)
             tab.applySavedZoom(for: host, zoom: policy.zoom)
             tab.setMuted(policy.audioMuted)
-            tab.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = policy.popups == .allow
         }
     }
 
@@ -909,36 +723,23 @@ final class TabStore: ObservableObject, TabHost {
         if snap.tabs.isEmpty { session.clear() } else { session.save(snap) }
     }
 
-    // MARK: Grok panel + local agent
+    // MARK: Agent glow
 
-    func toggleGrokPanel() { setGrokPanelOpen(!settings.grokPanelOpen) }
-
-    func openGrokPanel() {
-        setGrokPanelOpen(true)
+    /// Lights the page edge. Nested tools share one glow, and it stays up briefly after the last one.
+    func beginAgentAttention() {
+        agentAttentionDepth += 1
+        agentAttentionGeneration += 1
+        agentAttention = true
     }
 
-    /// Shows or hides the assistant column. Hiding it ends the chat, same as New chat.
-    func setGrokPanelOpen(_ open: Bool) {
-        guard settings.grokPanelOpen != open else { return }
-        settings.grokPanelOpen = open
-        if !open { endAssistantConversations() }
-    }
-
-    /// Stops the current turn and drops the transcript so the next send is a new conversation.
-    func endAssistantConversations() {
-        if let app {
-            app.endAssistantConversations()
-            if !app.stores.contains(where: { $0 === self }) { grokPanel.newChat() }
-        } else {
-            grokPanel.newChat()
+    func endAgentAttention() {
+        agentAttentionDepth = max(0, agentAttentionDepth - 1)
+        guard agentAttentionDepth == 0 else { return }
+        let generation = agentAttentionGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard generation == self.agentAttentionGeneration, self.agentAttentionDepth == 0 else { return }
+            self.agentAttention = false
         }
-    }
-
-    /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.
-    func startAgent() {
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-NGAutomation") { return }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
-        AgentServer.shared.start(store: self)
     }
 }

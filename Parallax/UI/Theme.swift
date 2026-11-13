@@ -24,26 +24,60 @@ enum Theme {
 
     static let text = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
     static let textSecondary = adaptive(dark: 0xA1A1A1, light: 0x4F4F4F)
-    static let textTertiary = adaptive(dark: 0x737373, light: 0x858585)
+    /// About 4.5:1 or better on `surface` in both modes (5.1:1 dark, 5.7:1 light).
+    static let textTertiary = adaptive(dark: 0x858585, light: 0x666666)
 
-    // Accent "glow": ink fading to grey (white-on-void in dark, black-on-paper in light).
-    static let glowViolet = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
-    static let glowCyan = adaptive(dark: 0xCFD0D4, light: 0x404040)
+    // Accent: ink fading to grey (white-on-void in dark, black-on-paper in light).
+    static let accentInk = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
+    static let accentInkMuted = adaptive(dark: 0xCFD0D4, light: 0x404040)
     static let danger = adaptive(dark: 0xFF6568, light: 0xD62C30)
     static let success = adaptive(dark: 0x5EE6A8, light: 0x12915A)
     /// Rim drawn around the page while an assistant acts on it. White on dark, ink on the light paper.
     static let agentGlow = adaptive(dark: 0xFFFFFF, light: 0x0A0A0A)
     static let warning = adaptive(dark: 0xF99C00, light: 0xB86E00)
 
-    static let glow = LinearGradient(colors: [glowViolet, glowCyan], startPoint: .leading, endPoint: .trailing)
-    static let glowDiagonal = LinearGradient(colors: [glowViolet, glowCyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let glow = LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .leading, endPoint: .trailing)
+    static let glowDiagonal = LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    /// Dims the page behind a modal surface (Settings, History, Tab Search).
+    static let scrim = Color.black.opacity(0.45)
+    /// Drop shadow under a floating surface.
+    static let shadow = ShadowToken(color: .black.opacity(0.4), radius: 20, y: 8)
+    /// A lighter shadow for small floating pieces (a dragged tab, a search field).
+    static let shadowSmall = ShadowToken(color: .black.opacity(0.25), radius: 12, y: 6)
+
+    struct ShadowToken {
+        var color: Color
+        var radius: CGFloat
+        var y: CGFloat
+    }
+
+    /// Corner radii. Browser chrome stays square; the assistant column uses these continuous corners.
+    enum Radius {
+        /// Fields, chips, small pills.
+        static let control: CGFloat = 8
+        /// Cards and bubbles inside the column.
+        static let card: CGFloat = 12
+        /// The column itself and the composer.
+        static let panel: CGFloat = 16
+    }
+
+    /// Spacing scale.
+    enum Space {
+        static let xxs: CGFloat = 2
+        static let xs: CGFloat = 4
+        static let s: CGFloat = 8
+        static let m: CGFloat = 12
+        static let l: CGFloat = 16
+        static let xl: CGFloat = 24
+    }
 
     /// AppKit version of `window`, for the NSWindow background behind the SwiftUI content.
     static let windowNS = adaptiveNS(dark: 0x050505, light: 0xF6F6F6)
     /// AppKit version of `text`, for the assistant field's insertion point and glyphs.
     static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
     static let textSecondaryNS = adaptiveNS(dark: 0xA1A1A1, light: 0x4F4F4F)
-    static let textTertiaryNS = adaptiveNS(dark: 0x737373, light: 0x858585)
+    static let textTertiaryNS = adaptiveNS(dark: 0x858585, light: 0x666666)
 
     private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
         Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))
@@ -96,14 +130,47 @@ enum Typeface {
     }
 }
 
+/// Type scale. Sizes are the defaults; each scales with its text style when the system text size changes.
+enum TypeScale {
+    static let caption: CGFloat = 11
+    static let footnote: CGFloat = 12
+    static let body: CGFloat = 13
+    static let callout: CGFloat = 14
+    static let title: CGFloat = 15
+    static let headline: CGFloat = 17
+    static let display: CGFloat = 22
+
+    /// The text style a size scales with.
+    static func style(for size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case ..<11.5: .caption
+        case ..<12.5: .footnote
+        case ..<13.5: .body
+        case ..<14.5: .callout
+        case ..<16: .title3
+        case ..<20: .title2
+        default: .largeTitle
+        }
+    }
+}
+
 extension Font {
     static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.body, fixedSize: size).weight(weight)
+        .custom(Typeface.body, size: size, relativeTo: TypeScale.style(for: size)).weight(weight)
     }
-    static func display(_ size: CGFloat) -> Font { .custom(Typeface.display, fixedSize: size) }
-    static func wordmark(_ size: CGFloat) -> Font { .custom(Typeface.display, fixedSize: size) }
+    /// Aldrich. For the wordmark and headings at 13pt or more; small labels use `ui`.
+    static func display(_ size: CGFloat) -> Font {
+        .custom(Typeface.display, size: size, relativeTo: TypeScale.style(for: size))
+    }
+    static func wordmark(_ size: CGFloat) -> Font { .custom(Typeface.display, size: size, relativeTo: .largeTitle) }
     static func dataMono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.mono, fixedSize: size).weight(weight)
+        .custom(Typeface.mono, size: size, relativeTo: TypeScale.style(for: size)).weight(weight)
+    }
+}
+
+extension View {
+    func themeShadow(_ token: Theme.ShadowToken = Theme.shadow) -> some View {
+        shadow(color: token.color, radius: token.radius, y: token.y)
     }
 }
 
@@ -117,30 +184,35 @@ extension Color {
     }
 }
 
-/// A small square icon button used in the toolbar.
+/// A small icon button. Square in the toolbar; `round` gives the circular version the assistant column uses.
 struct ChromeButton: View {
     private let symbol: String
     /// Draws the Grok mark instead of `symbol`.
-    private let grokMark: Bool
+    private let assistantMark: Bool
     var help: String = ""
     var isEnabled: Bool = true
     var size: CGFloat = 28
+    var round = false
     let action: () -> Void
     @State private var hovering = false
 
-    init(symbol: String = "", grokMark: Bool = false, help: String = "", isEnabled: Bool = true, size: CGFloat = 28, action: @escaping () -> Void) {
+    init(symbol: String = "", assistantMark: Bool = false, help: String = "", isEnabled: Bool = true, size: CGFloat = 28,
+         round: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
-        self.grokMark = grokMark
+        self.assistantMark = assistantMark
         self.help = help
         self.isEnabled = isEnabled
         self.size = size
+        self.round = round
         self.action = action
     }
+
+    private var shape: AnyShape { round ? AnyShape(Circle()) : AnyShape(Rectangle()) }
 
     var body: some View {
         Button(action: action) {
             Group {
-                if grokMark {
+                if assistantMark {
                     Image("GrokMark")
                         .resizable()
                         .renderingMode(.template)
@@ -148,16 +220,16 @@ struct ChromeButton: View {
                         .frame(width: 15, height: 15)
                 } else {
                     Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: round ? 12 : 13, weight: .semibold))
                 }
             }
             .foregroundStyle(isEnabled ? (hovering ? Theme.text : Theme.textSecondary) : Theme.textTertiary.opacity(0.6))
             .frame(width: size, height: size)
             .background(
-                Rectangle()
+                shape
                     .fill(hovering && isEnabled ? Theme.surfaceRaised : .clear)
             )
-            .contentShape(Rectangle())
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)

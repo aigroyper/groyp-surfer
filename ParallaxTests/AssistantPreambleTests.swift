@@ -75,7 +75,7 @@ final class AssistantPreambleTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "parallax.tests.preamble.hidden.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)
         settings.assistantBackend = "grok"
-        let session = GrokPanelSession(settings: settings)
+        let session = AssistantSession(settings: settings)
         session.beginTurn(display: "Summarize this tab", outbound: "SECRET ABOUT PARALLAX\n\nSummarize this tab")
         XCTAssertEqual(session.transcript.items.first?.text, "Summarize this tab")
         XCTAssertFalse(session.transcript.text.contains("SECRET"))

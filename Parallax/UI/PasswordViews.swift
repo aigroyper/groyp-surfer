@@ -22,8 +22,8 @@ struct PasswordsButton: View {
         .background(Rectangle().fill(hovering ? Theme.surfaceRaised : .clear))
         .overlay(alignment: .topTrailing) {
             if tab.hasLoginForm {
-                Rectangle().fill(Theme.glowCyan).frame(width: 5, height: 5)
-                    .shadow(color: Theme.glowCyan, radius: 3)
+                Rectangle().fill(Theme.accentInkMuted).frame(width: 5, height: 5)
+                    .shadow(color: Theme.accentInkMuted, radius: 3)
                     .offset(x: -4, y: 4)
                     .allowsHitTesting(false)
             }

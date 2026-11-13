@@ -2,29 +2,97 @@ import XCTest
 @testable import Parallax
 
 final class AgentPermissionTests: XCTestCase {
-    func testEveryCallerAsksBeforeAClick() {
-        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: []), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "read_page", host: "example.com", allowedHosts: []), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "scroll", host: "example.com", allowedHosts: []), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "wait", host: "example.com", allowedHosts: []), .ask)
-        XCTAssertEqual(AgentPermission.decide(tool: "screenshot", host: "example.com", allowedHosts: []), .ask)
+    private func decide(_ tool: String, _ host: String = "example.com", caller: AgentCaller = .panel,
+                        grants: AgentGrants = AgentGrants()) -> AgentChoice {
+        AgentPermission.decide(tool: tool, host: host, caller: caller, grants: grants)
     }
 
-    func testAllowedHostSkipsTheAsk() {
-        let choice = AgentPermission.decide(tool: "navigate", host: "example.com", allowedHosts: ["example.com"])
-        XCTAssertEqual(choice, .allow)
+    func testEveryCallerAsksBeforeAClick() {
+        for tool in ["click", "read_page", "scroll", "wait", "screenshot", "navigate", "type_text"] {
+            XCTAssertEqual(decide(tool), .ask, tool)
+            XCTAssertEqual(decide(tool, caller: .local), .ask, tool)
+        }
+    }
+
+    func testAnActGrantCoversReadsAndActs() {
+        let grants = AgentGrants(acts: ["example.com"])
+        XCTAssertEqual(decide("navigate", grants: grants), .allow)
+        XCTAssertEqual(decide("read_page", grants: grants), .allow)
+        XCTAssertEqual(decide("click", "other.com", grants: grants), .ask)
+    }
+
+    func testAReadGrantCoversReadsOnly() {
+        let grants = AgentGrants(reads: ["example.com"])
+        XCTAssertEqual(decide("read_page", grants: grants), .allow)
+        XCTAssertEqual(decide("screenshot", grants: grants), .allow)
+        XCTAssertEqual(decide("wait", grants: grants), .allow)
+        XCTAssertEqual(decide("click", grants: grants), .ask)
+        XCTAssertEqual(decide("scroll", grants: grants), .ask)
+        XCTAssertEqual(decide("read_page", "", grants: grants), .ask, "no host never matches a grant")
     }
 
     func testScriptsStayOff() {
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: ["example.com"]), .deny)
-        XCTAssertEqual(AgentPermission.decide(tool: "eval", host: "example.com", allowedHosts: []), .deny)
+        XCTAssertEqual(decide("eval", grants: AgentGrants(acts: ["example.com"])), .deny)
+        XCTAssertEqual(decide("eval"), .deny)
+        XCTAssertNil(AgentPermission.grantKind(for: "eval"))
     }
 
-    func testAViaHeaderDoesNotChooseTheCaller() {
-        XCTAssertEqual(AgentCaller.fromHTTP(via: nil), .local)
-        XCTAssertEqual(AgentCaller.fromHTTP(via: "tunnel"), .local)
-        XCTAssertEqual(AgentCaller.fromHTTP(via: "panel"), .local)
-        XCTAssertEqual(AgentPermission.decide(tool: "click", host: "example.com", allowedHosts: []), .ask)
+    func testTerminalAsksForTabsAndTheChat() {
+        for tool in ["list_tabs", "read_grok", "ask_grok"] {
+            XCTAssertEqual(decide(tool, "", caller: .local), .ask, tool)
+            XCTAssertEqual(decide(tool, "", caller: .panel), .allow, tool)
+            XCTAssertNil(AgentPermission.grantKind(for: tool), tool)
+        }
+        XCTAssertEqual(decide("status", caller: .local), .allow)
+    }
+
+    func testTheToolTableIsTheOnlyList() {
+        let names = AgentTool.all.map(\.name)
+        XCTAssertEqual(Set(names).count, names.count, "duplicate tool")
+        XCTAssertEqual(AgentPermission.grantKind(for: "read_page"), .read)
+        XCTAssertEqual(AgentPermission.grantKind(for: "click"), .act)
+        XCTAssertTrue(AgentTool.named("screenshot")?.pageTool ?? false)
+        XCTAssertFalse(AgentTool.named("list_tabs")?.watchesWindow ?? true)
+    }
+
+    @MainActor
+    func testOldAllowListKeepsFullAccessInPersonalAndWork() {
+        let defaults = UserDefaults(suiteName: "parallax.tests.grants.\(UUID().uuidString)")!
+        defaults.set(["Example.com"], forKey: "settings.agent.allowedHosts")
+        let settings = BrowserSettings(defaults: defaults)
+        XCTAssertEqual(settings.agentGrants(for: .personal).acts, ["example.com"])
+        XCTAssertEqual(settings.agentGrants(for: .work).acts, ["example.com"])
+        XCTAssertTrue(settings.agentGrants(for: .private).isEmpty)
+        XCTAssertNil(defaults.object(forKey: "settings.agent.allowedHosts"))
+
+        settings.allowAgent(host: "news.test", kind: .read, profile: .work)
+        settings.allowAgent(host: "secret.test", kind: .act, profile: .private)
+        let reloaded = BrowserSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.agentGrants(for: .work).reads, ["news.test"])
+        XCTAssertEqual(reloaded.agentAllowedHosts, ["example.com", "news.test"])
+        reloaded.revokeAgent(host: "example.com")
+        XCTAssertEqual(reloaded.agentAllowedHosts, ["news.test"])
+    }
+
+    @MainActor
+    func testLocalKeyLeavesUserDefaults() {
+        let defaults = UserDefaults(suiteName: "parallax.tests.localkey.\(UUID().uuidString)")!
+        defaults.set("old-secret", forKey: "settings.assistant.localKey")
+        let settings = BrowserSettings(defaults: defaults)
+        XCTAssertEqual(settings.assistantLocalKey, "old-secret")
+        XCTAssertNil(defaults.object(forKey: "settings.assistant.localKey"))
+        XCTAssertEqual(BrowserSettings(defaults: defaults).assistantLocalKey, "old-secret")
+        settings.assistantLocalKey = ""
+        XCTAssertEqual(BrowserSettings(defaults: defaults).assistantLocalKey, "")
+    }
+
+    func testServerTokenCheck() {
+        XCTAssertTrue(AgentServer.tokenMatches("abc", "abc"))
+        XCTAssertFalse(AgentServer.tokenMatches("abd", "abc"))
+        XCTAssertFalse(AgentServer.tokenMatches("ab", "abc"))
+        XCTAssertFalse(AgentServer.tokenMatches("abcd", "abc"))
+        XCTAssertFalse(AgentServer.tokenMatches(nil, "abc"))
+        XCTAssertFalse(AgentServer.tokenMatches("", ""))
     }
 
     func testHostStripsWWW() {
@@ -34,12 +102,12 @@ final class AgentPermissionTests: XCTestCase {
 
     func testPromptCarriesThePageAndTheIds() {
         let page = String(repeating: "word ", count: 2_000)
-        let text = GrokPrompt.message(
+        let text = AssistantBrief.message(
             question: "buy the blue one",
             title: "Shop",
             pageURL: "https://shop.example/item",
             pageText: page,
-            controls: [GrokPrompt.Control(id: "e1", kind: "button", label: "Add to cart")]
+            controls: [AssistantBrief.Control(id: "e1", kind: "button", label: "Add to cart")]
         )
         XCTAssertTrue(text.hasPrefix("buy the blue one"))
         XCTAssertTrue(text.contains("https://shop.example/item"))
@@ -53,7 +121,7 @@ final class AgentPermissionTests: XCTestCase {
     }
 
     func testPromptOmitsEmptyPageText() {
-        let text = GrokPrompt.message(
+        let text = AssistantBrief.message(
             question: "hi",
             title: "Shop",
             pageURL: "https://shop.example/item",
@@ -65,7 +133,7 @@ final class AgentPermissionTests: XCTestCase {
     }
 
     func testPromptCarriesTheSelection() {
-        let text = GrokPrompt.message(
+        let text = AssistantBrief.message(
             question: "explain this",
             title: "Shop",
             pageURL: "https://shop.example/item",
@@ -79,7 +147,7 @@ final class AgentPermissionTests: XCTestCase {
     }
 
     func testPromptWithoutAPageIsJustTheQuestion() {
-        XCTAssertEqual(GrokPrompt.message(question: "  hello  ", title: nil, pageURL: nil, controls: []), "hello")
+        XCTAssertEqual(AssistantBrief.message(question: "  hello  ", title: nil, pageURL: nil, controls: []), "hello")
     }
 
     func testTokenSurvivesRotationAndIsNotWrittenIntoAURL() throws {

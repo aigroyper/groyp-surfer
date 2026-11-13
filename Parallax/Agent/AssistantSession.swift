@@ -4,7 +4,7 @@ import Network
 /// One line in the assistant column.
 struct PanelTranscript: Equatable {
     struct Item: Equatable, Identifiable {
-        enum Role: Equatable { case user, assistant, tool, thought }
+        enum Role: Equatable { case user, assistant, tool, thought, error }
         var id: String
         var role: Role
         var text: String
@@ -29,6 +29,8 @@ struct PanelTranscript: Equatable {
         var tools: [Item] = []
         var messages: [Item] = []
         var thoughts: [Item] = []
+        /// Failures for this exchange (bridge down, CLI refused, timed out). Shown apart from the reply.
+        var errors: [Item] = []
         var started: Date?
         var ended: Date?
 
@@ -70,7 +72,7 @@ struct PanelTranscript: Equatable {
     var text: String {
         items.map { item in
             switch item.role {
-            case .user, .assistant, .thought: return item.text
+            case .user, .assistant, .thought, .error: return item.text
             case .tool: return item.toolState == "denied" ? "Denied" : item.line
             }
         }.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -97,6 +99,7 @@ struct PanelTranscript: Equatable {
             case .tool: turn.tools.append(item)
             case .assistant: turn.messages.append(item)
             case .thought: turn.thoughts.append(item)
+            case .error: turn.errors.append(item)
             }
             byID[item.turnID] = turn
         }
@@ -137,12 +140,12 @@ struct PanelTranscript: Equatable {
             }
         case .done(let id, let session):
             if !session.isEmpty { sessionID = session }
-            for index in items.indices { items[index].open = false }
+            for index in items.indices where items[index].turnID == id { items[index].open = false }
             finish(id)
         case .error(let id, let text):
             closeAssistant(id)
             assistantCount += 1
-            items.append(Item(id: "\(id)-e-\(assistantCount)", role: .assistant, text: text, turnID: id))
+            items.append(Item(id: "\(id)-e-\(assistantCount)", role: .error, text: text, turnID: id))
             finish(id)
         }
     }
@@ -315,13 +318,31 @@ enum GrokLaunch {
     }
 
     static let defaultModel = "grok-4.7"
-    /// Ids from `grok models` on Grok Build 1.0.77.
-    static let models: [Choice] = [
+    /// Ids from `grok models` on Grok Build 1.0.77. Used until the bridge reports the installed CLI's list.
+    static let builtIn: [Choice] = [
         Choice(id: "grok-4.7", label: "4.7"),
         Choice(id: "grok-4.7-build-fast", label: "4.7 Fast"),
         Choice(id: "grok-4.6", label: "4.6"),
         Choice(id: "grok-4.5", label: "4.5"),
     ]
+    /// What `grok models` listed on this Mac, from panel.json. Empty until the bridge has asked.
+    static var discovered: [Choice] = []
+
+    static var models: [Choice] { discovered.isEmpty ? builtIn : discovered }
+
+    /// Turns ids from the bridge into menu choices, keeping the short labels for known ids.
+    static func choices(fromIDs ids: [String]) -> [Choice] {
+        var seen = Set<String>()
+        return ids.filter { isWellFormed($0) && seen.insert($0).inserted }.map { id in
+            builtIn.first { $0.id == id } ?? Choice(id: id, label: String(id.dropFirst("grok-".count)))
+        }
+    }
+
+    /// The bridge checks the id again before passing `--model`.
+    static func isWellFormed(_ id: String) -> Bool {
+        id.hasPrefix("grok-") && id.count <= 64
+            && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }
+    }
     /// Empty id omits the flag and keeps the model's own effort.
     static let efforts: [Choice] = [
         Choice(id: "", label: "Default"),
@@ -332,8 +353,10 @@ enum GrokLaunch {
         Choice(id: "max", label: "Max"),
     ]
 
+    /// A known id, or one the installed CLI listed. A saved id survives a launch before the bridge reports.
     static func model(_ id: String) -> String? {
-        models.contains(where: { $0.id == id }) ? id : nil
+        if builtIn.contains(where: { $0.id == id }) || discovered.contains(where: { $0.id == id }) { return id }
+        return nil
     }
 
     static func effort(_ id: String) -> String? {
@@ -341,7 +364,8 @@ enum GrokLaunch {
     }
 
     static func modelLabel(_ id: String) -> String {
-        models.first { $0.id == id }?.label ?? "4.7"
+        models.first { $0.id == id }?.label ?? builtIn.first { $0.id == id }?.label
+            ?? (isWellFormed(id) ? String(id.dropFirst("grok-".count)) : "4.7")
     }
 
     static func effortLabel(_ id: String) -> String {
@@ -434,7 +458,7 @@ struct PanelLinkStatus: Equatable {
 
 /// Transcript and the localhost client for the assistant column.
 @MainActor
-final class GrokPanelSession: ObservableObject {
+final class AssistantSession: ObservableObject {
     @Published var draft = ""
     @Published var transcript = PanelTranscript()
     @Published private(set) var busy = false
@@ -859,6 +883,11 @@ final class GrokPanelSession: ObservableObject {
         status.detail = ""
         linkPort = json["port"] as? Int
         linkToken = json["token"] as? String ?? ""
+        let listed = GrokLaunch.choices(fromIDs: json["grok_models"] as? [String] ?? [])
+        if !listed.isEmpty, listed != GrokLaunch.discovered {
+            GrokLaunch.discovered = listed
+            objectWillChange.send()
+        }
     }
 
     private var hookPath: String {
@@ -963,9 +992,9 @@ private final class PanelSocket {
                     for data in waiting {
                         connection.send(content: data, completion: .contentProcessed { _ in })
                     }
-                case .failed:
-                    self.ready = false
-                    self.onClosed?()
+                case .failed, .waiting:
+                    // .waiting is what a refused port looks like; NWConnection would retry forever.
+                    self.drop()
                 default:
                     break
                 }
@@ -973,6 +1002,18 @@ private final class PanelSocket {
         }
         connection.start(queue: .main)
         receive(connection, generation: generation)
+    }
+
+    /// Forgets a dead connection so the next `ensure` dials again, and fails what was queued.
+    private func drop() {
+        generation += 1
+        connection?.cancel()
+        connection = nil
+        port = nil
+        ready = false
+        buffer.removeAll()
+        queued.removeAll()
+        onClosed?()
     }
 
     func send(_ object: [String: Any]) {
@@ -998,8 +1039,7 @@ private final class PanelSocket {
                     self.onObject?(object)
                 }
                 if complete {
-                    self.ready = false
-                    self.onClosed?()
+                    self.drop()
                 } else {
                     self.receive(connection, generation: generation)
                 }

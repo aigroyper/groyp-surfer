@@ -9,7 +9,7 @@ final class NewTabSettingsTests: XCTestCase {
 
     func testDefaults() {
         let s = BrowserSettings(defaults: freshDefaults())
-        XCTAssertTrue(s.showGrokPrompt)
+        XCTAssertTrue(s.showAssistantPrompt)
         XCTAssertEqual(s.appearance, .dark)
         XCTAssertEqual(s.startShortcuts, StartShortcut.defaults)
     }
@@ -17,14 +17,14 @@ final class NewTabSettingsTests: XCTestCase {
     func testSettingsPersistAcrossInstances() {
         let d = freshDefaults()
         let s = BrowserSettings(defaults: d)
-        s.showGrokPrompt = false
+        s.showAssistantPrompt = false
         s.appearance = .light
         s.removeShortcut(id: "amazon")
         XCTAssertTrue(s.addShortcut(title: "Wiki", address: "en.wikipedia.org"))
         s.moveShortcut(id: "youtube", by: -1)
 
         let reloaded = BrowserSettings(defaults: d)
-        XCTAssertFalse(reloaded.showGrokPrompt)
+        XCTAssertFalse(reloaded.showAssistantPrompt)
         XCTAssertEqual(reloaded.appearance, .light)
         XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["YouTube", "X", "America First NJF", "Spotify", "Grok", "Wiki"])
         XCTAssertEqual(reloaded.startShortcuts.last?.url.absoluteString, "https://en.wikipedia.org")

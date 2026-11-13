@@ -137,13 +137,13 @@ struct BrowserCommands: Commands {
             Button("Start Page") { store?.newTab() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 .disabled(store == nil)
-            Button("Ask Grok…") { store?.requestAddressFocus() }
+            Button("Ask the Assistant…") { store?.requestAddressFocus() }
                 .keyboardShortcut("k", modifiers: .command)
                 .disabled(store == nil)
-            Button("Send Page to Grok") { store?.sendPageToGrok() }
+            Button("Send Page to Assistant") { store?.sendPageToAssistant() }
                 .disabled(tab?.isStartPage ?? true)
-            Button(store?.settings.grokPanelOpen == true ? "Collapse Grok Panel" : "Grok Panel") {
-                store?.toggleGrokPanel()
+            Button(store?.settings.assistantPanelOpen == true ? "Collapse Assistant" : "Assistant") {
+                store?.toggleAssistantPanel()
             }
             .keyboardShortcut("g", modifiers: [.command, .option])
             .disabled(store == nil)

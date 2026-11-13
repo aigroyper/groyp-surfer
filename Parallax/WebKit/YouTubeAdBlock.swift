@@ -169,18 +169,23 @@ enum YouTubeAdBlock {
     """
 
     /// Safari content-blocker rules. `if-domain` keeps them from firing on any other site.
-    static let rulesJSON = """
-    [
-      {"trigger":{"url-filter":"doubleclick\\\\.net","if-domain":["*youtube.com","*youtube-nocookie.com","youtu.be"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"googlesyndication\\\\.com","if-domain":["*youtube.com","*youtube-nocookie.com","youtu.be"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"googleadservices\\\\.com","if-domain":["*youtube.com","*youtube-nocookie.com","youtu.be"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"youtube\\\\.com/api/stats/ads","if-domain":["*youtube.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"youtube\\\\.com/pagead/","if-domain":["*youtube.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"youtube\\\\.com/ptracking","if-domain":["*youtube.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"youtube\\\\.com/get_midroll","if-domain":["*youtube.com"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"googlevideo\\\\.com/videoplayback.*ctier=L","if-domain":["*youtube.com","*youtube-nocookie.com"]},"action":{"type":"block"}}
-    ]
-    """
+    /// The three Google ad hosts are also in the tracker list. They are repeated here on purpose:
+    /// the YouTube switch works even when tracker blocking is off.
+    static let rulesJSON: String = {
+        let everywhere = ["*youtube.com", "*youtube-nocookie.com", "youtu.be"]
+        let youtube = ["*youtube.com"]
+        let player = ["*youtube.com", "*youtube-nocookie.com"]
+        return ContentRules.json([
+            ContentRules.block(ContentRules.literal("doubleclick.net"), ifDomain: everywhere),
+            ContentRules.block(ContentRules.literal("googlesyndication.com"), ifDomain: everywhere),
+            ContentRules.block(ContentRules.literal("googleadservices.com"), ifDomain: everywhere),
+            ContentRules.block(ContentRules.literal("youtube.com/api/stats/ads"), ifDomain: youtube),
+            ContentRules.block(ContentRules.literal("youtube.com/pagead/"), ifDomain: youtube),
+            ContentRules.block(ContentRules.literal("youtube.com/ptracking"), ifDomain: youtube),
+            ContentRules.block(ContentRules.literal("youtube.com/get_midroll"), ifDomain: youtube),
+            ContentRules.block(ContentRules.literal("googlevideo.com/videoplayback") + ".*ctier=L", ifDomain: player),
+        ])
+    }()
 
     /// A new script each call. Adding one `WKUserScript` instance twice crashes WebKit
     /// (`CFRetain` of null). The source returns immediately off YouTube.

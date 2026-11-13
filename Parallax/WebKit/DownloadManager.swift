@@ -40,6 +40,12 @@ final class DownloadItem: ObservableObject, Identifiable {
 /// completion or failure through `onNotice`.
 @MainActor
 final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
+    /// The window of the tab that started the download, so a background window's save panel
+    /// does not appear over whatever window is in front.
+    private static func window(for download: WKDownload) -> NSWindow? {
+        download.webView?.window ?? NSApp.keyWindow ?? NSApp.mainWindow
+    }
+
     @Published private(set) var items: [DownloadItem] = []
     var onNotice: ((Notice) -> Void)?
 
@@ -123,7 +129,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             let skipDangerConfirm = false
             #endif
             if DownloadSafety.isDangerous(filename: name), !skipDangerConfirm {
-                self.confirmDangerous(filename: name, window: NSApp.keyWindow ?? NSApp.mainWindow) { [weak self] proceed in
+                self.confirmDangerous(filename: name, window: Self.window(for: download)) { [weak self] proceed in
                     if proceed {
                         commit(url)
                     } else {
@@ -147,7 +153,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             return
         }
         #endif
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+        if let window = Self.window(for: download) {
             panel.beginSheetModal(for: window, completionHandler: finish)
         } else {
             finish(panel.runModal())

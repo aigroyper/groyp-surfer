@@ -196,11 +196,11 @@ def test_ndjson_turn_delta_and_done():
                 if status.get("port"):
                     break
             time.sleep(0.05)
-        assert status and status["token"] == "test-token"
+        assert status and status.get("token") and status["token"] != "test-token", "the bridge must mint its own token"
         sock = socket.create_connection(("127.0.0.1", status["port"]), timeout=5)
         sock.sendall((json.dumps({
             "type": "turn", "id": "t1", "backend": "grok", "session": "",
-            "text": "hello", "token": "test-token",
+            "text": "hello", "token": status["token"],
         }) + "\n").encode())
         buf = b""
         events = []
@@ -243,9 +243,9 @@ def test_panel_mcp_asks_the_bridge_to_run_the_tool():
                 if status.get("port"):
                     break
             time.sleep(0.05)
-        assert status and status["token"] == "test-token"
+        assert status and status.get("token") and status["token"] != "test-token", "the bridge must mint its own token"
         app = socket.create_connection(("127.0.0.1", status["port"]), timeout=5)
-        app.sendall((json.dumps({"type": "attach", "token": "test-token"}) + "\n").encode())
+        app.sendall((json.dumps({"type": "attach", "token": status["token"]}) + "\n").encode())
         time.sleep(0.1)
 
         def answer():
@@ -260,7 +260,7 @@ def test_panel_mcp_asks_the_bridge_to_run_the_tool():
             assert call["type"] == "tool_call"
             assert call["name"] == "list_tabs"
             app.sendall((json.dumps({
-                "type": "tool_result", "token": "test-token", "id": call["id"],
+                "type": "tool_result", "token": status["token"], "id": call["id"],
                 "result": {"ok": True, "tabs": []},
             }) + "\n").encode())
 
@@ -409,7 +409,7 @@ def start_panel(private):
             if status.get("port"):
                 break
         time.sleep(0.05)
-    assert status and status["token"] == "test-token"
+    assert status and status.get("token") and status["token"] != "test-token", "the bridge must mint its own token"
     return proc, status
 
 
@@ -422,6 +422,7 @@ def stop_proc(proc):
 
 
 def exchange(port, messages, reply_tool):
+    token = messages[0]["token"]
     app = socket.create_connection(("127.0.0.1", port), timeout=5)
     events = []
     finished = threading.Event()
@@ -442,7 +443,7 @@ def exchange(port, messages, reply_tool):
                 msg = json.loads(raw)
                 if msg.get("type") == "tool_call" and reply_tool:
                     app.sendall((json.dumps({
-                        "type": "tool_result", "token": "test-token", "id": msg["id"],
+                        "type": "tool_result", "token": token, "id": msg["id"],
                         "result": {"ok": True, "tabs": []},
                     }) + "\n").encode())
                     continue
@@ -478,12 +479,12 @@ def test_local_turn_runs_one_tool_round():
         endpoint = f"http://127.0.0.1:{port}/v1"
         events = exchange(status["port"], [
             {
-                "type": "probe", "id": "p1", "token": "test-token",
+                "type": "probe", "id": "p1", "token": status["token"],
                 "endpoint": endpoint, "key": "secret-key",
             },
             {
                 "type": "turn", "id": "t1", "backend": "local", "session": "",
-                "text": "hello", "token": "test-token",
+                "text": "hello", "token": status["token"],
                 "endpoint": endpoint, "model": "qwen", "key": "secret-key",
             },
         ], reply_tool=True)
@@ -523,7 +524,7 @@ def test_local_retries_when_tools_are_rejected():
         endpoint = f"http://127.0.0.1:{port}/v1"
         events = exchange(status["port"], [{
             "type": "turn", "id": "t1", "backend": "local", "session": "",
-            "text": "hello", "token": "test-token",
+            "text": "hello", "token": status["token"],
             "endpoint": endpoint, "model": "qwen", "key": "",
         }], reply_tool=False)
         assert {"type": "text", "id": "t1", "delta": "Page actions are off for this model.\n"} in events
@@ -548,7 +549,38 @@ def main():
     test_openai_stream_assembles_text_and_a_tool()
     test_local_turn_runs_one_tool_round()
     test_local_retries_when_tools_are_rejected()
+    test_bridge_token_and_model_list()
+    test_mcp_tools_do_not_offer_eval()
     print("ok")
+
+
+def test_bridge_token_and_model_list():
+    panel = load_panel()
+    a, b = panel.new_token(), panel.new_token()
+    assert a != b and len(a) == 64
+    assert panel.token_ok(a, a)
+    assert not panel.token_ok(a[:-1] + "0" if a[-1] != "0" else a[:-1] + "1", a)
+    assert not panel.token_ok("", "")
+    assert not panel.token_ok(None, a)
+    listed = "You are logged in.\n\nAvailable models:\n  * grok-4.7 (default)\n  - grok-4.7-build-fast\n  - grok-5\n  - grok-5\n"
+    assert panel.parse_grok_models(listed) == ["grok-4.7", "grok-4.7-build-fast", "grok-5"]
+    assert panel.parse_grok_models("") == []
+
+
+def test_mcp_tools_do_not_offer_eval():
+    panel = load_panel()
+    names = [tool["function"]["name"] for tool in panel.openai_tools()]
+    assert "eval" not in names and "read_page" in names
+
+
+def load_tests(loader, tests, pattern):
+    """Lets `python3 -m unittest discover -s scripts` run these plain test functions."""
+    import unittest
+    suite = unittest.TestSuite()
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            suite.addTest(unittest.FunctionTestCase(fn, description=name))
+    return suite
 
 
 if __name__ == "__main__":

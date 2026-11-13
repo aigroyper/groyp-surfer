@@ -59,6 +59,13 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func navigationDecision(for navigationAction: WKNavigationAction, webView: WKWebView) -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+
+        // A swipe or menu Back that would reveal the page hidden under the new tab shows the new tab.
+        if navigationAction.navigationType == .backForward, isMainFrame,
+           tab?.coversInsteadOfGoingBack(to: url) == true {
+            return .cancel
+        }
 
         switch NavigationPolicy.decide(for: url) {
         case .block:
@@ -79,6 +86,12 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         if navigationAction.shouldPerformDownload {
             return .download
+        }
+
+        // Popups follow the destination's own setting, decided before it loads. Setting it after the
+        // page starts would let the previous site's choice apply to the new page's first scripts.
+        if isMainFrame, navigationAction.targetFrame != nil {
+            applyPopupPolicy(for: url, on: webView)
         }
 
         // Cmd-click / middle-click on a link → new tab (background unless Shift is held).
@@ -131,7 +144,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if !navigationResponse.canShowMIMEType {
-            decisionHandler(.download); return
+            // Only the page itself may start a download. A hidden iframe serving an undisplayable
+            // type would otherwise open a save panel with no click from the person.
+            decisionHandler(navigationResponse.isForMainFrame ? .download : .cancel); return
         }
         if navigationResponse.isForMainFrame,
            let http = navigationResponse.response as? HTTPURLResponse,
@@ -158,10 +173,11 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         host?.pageStartedLoading()
         tab?.loadError = nil
         tab?.noteProvisionalNavigation()
-        let url = tab?.requestedURL ?? webView.url
-        if let host, let site = SiteHost.key(for: url) {
-            webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = host.sitePolicy(for: site).popups == .allow
-        }
+    }
+
+    private func applyPopupPolicy(for url: URL, on webView: WKWebView) {
+        guard let host, let site = SiteHost.key(for: url) else { return }
+        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = host.sitePolicy(for: site).popups == .allow
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -258,7 +274,11 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let url = navigationAction.request.url, NavigationPolicy.decide(for: url) == .block {
             return nil
         }
-        if let site = SiteHost.key(for: webView.url), host.sitePolicy(for: site).popups == .deny {
+        // The frame that asked decides, not whatever the tab shows: an iframe on an allowed page does
+        // not inherit that page's popup choice.
+        let origin = navigationAction.sourceFrame.securityOrigin
+        let requester = origin.host.isEmpty ? SiteHost.key(for: webView.url) : SiteHost.stripWWW(origin.host)
+        if let site = requester, host.sitePolicy(for: site).popups == .deny {
             return nil
         }
         // With popups set to Ask, WebKit only calls this for a user gesture.
