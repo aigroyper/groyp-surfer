@@ -56,18 +56,35 @@ struct ErrorPageView: View {
     }
 }
 
+/// Square ghost button: hairline outline that floods with ink on hover (prominent ones start filled).
 struct PillButtonStyle: ButtonStyle {
     var prominent: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.display(13))
+        GhostButtonBody(label: configuration.label, prominent: prominent, pressed: configuration.isPressed)
+    }
+}
+
+private struct GhostButtonBody<Label: View>: View {
+    let label: Label
+    let prominent: Bool
+    let pressed: Bool
+    @State private var hovering = false
+
+    private var filled: Bool { prominent != hovering }
+
+    var body: some View {
+        label
+            .font(.display(12))
             .textCase(.uppercase)
-            .tracking(0.8)
-            .foregroundStyle(prominent ? Theme.window : Theme.text)
-            .padding(.horizontal, 18).padding(.vertical, 8)
-            .background(Rectangle().fill(prominent ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Theme.surfaceRaised)))
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .tracking(2)
+            .foregroundStyle(filled ? Theme.window : Theme.text)
+            .padding(.horizontal, 22).padding(.vertical, 10)
+            .background(Rectangle().fill(filled ? Theme.text : Color.clear))
+            .overlay(Rectangle().strokeBorder(Theme.text.opacity(filled ? 1 : 0.7), lineWidth: 1))
+            .contentShape(Rectangle())
+            .opacity(pressed ? 0.75 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.18), value: hovering)
     }
 }
 

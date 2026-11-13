@@ -100,11 +100,11 @@ struct TabBarView: View {
                         // window drag was swallowing the first click.
                         TitlebarButton(help: "New Tab (⌘T)", onHover: { plusHovering = $0 }) { store.newTab() }
                             .frame(width: TabMetrics.newTabWidth, height: 26)
-                            .background(Rectangle().fill(plusHovering ? Theme.surfaceRaised : .clear))
+                            .background(Rectangle().strokeBorder(plusHovering ? Theme.strokeStrong : .clear))
                             .overlay {
                                 Image(systemName: "plus")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Theme.textSecondary)
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(plusHovering ? Theme.text : Theme.textSecondary)
                                     .allowsHitTesting(false)
                             }
                             .id("newTab")
@@ -132,7 +132,7 @@ struct TabBarView: View {
         .overlay(alignment: .trailing) {
             if store.profile != .personal {
                 Text(store.profile.label.uppercased())
-                    .font(.ui(TypeScale.caption, .semibold))
+                    .spaceLabel(10, tracking: 2.4)
                     .foregroundStyle(store.profile == .private ? Theme.warning : Theme.textSecondary)
                     .padding(.trailing, 12)
             }
@@ -251,8 +251,8 @@ private struct TabPill: View {
                     }
                     if !tab.isPinned {
                         Text(tab.displayTitle)
-                            .font(.ui(12, isSelected ? .medium : .regular))
-                            .foregroundStyle(isSelected ? Theme.text : Theme.textSecondary)
+                            .spaceLabel(10.5, tracking: 1.1, weight: isSelected ? .semibold : .medium)
+                            .foregroundStyle(isSelected ? Theme.text : (hovering ? Theme.textSecondary : Theme.textTertiary))
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,7 +300,7 @@ private struct TabPill: View {
                     if !tab.isPinned {
                         TitlebarButton(help: "Close Tab (⌘W)") { store.closeTab(tab) }
                             .frame(width: 16, height: 16)
-                            .background(Rectangle().fill(hovering ? Theme.strokeStrong : .clear))
+                            .background(Rectangle().strokeBorder(hovering ? Theme.strokeStrong : .clear))
                             .overlay {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .bold))
@@ -316,13 +316,21 @@ private struct TabPill: View {
         }
         .frame(width: width, height: 30)
         .background(
-            Rectangle()
-                .fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surface : .clear))
+            LinearGradient(colors: [Theme.text.opacity(isSelected ? 0.0 : 0), Theme.text.opacity(isSelected ? 0.07 : (hovering ? 0.035 : 0))],
+                           startPoint: .top, endPoint: .bottom)
         )
-        .overlay(
+        // Selected tab: a bright bar along the bottom edge, like a lit console key.
+        .overlay(alignment: .bottom) {
             Rectangle()
-                .strokeBorder(isSelected ? Theme.strokeStrong : .clear, lineWidth: 1)
-        )
+                .fill(Theme.text)
+                .frame(height: isSelected ? 2 : 1)
+                .opacity(isSelected ? 1 : (hovering ? 0.3 : 0))
+                .shadow(color: Theme.text.opacity(isSelected ? 0.5 : 0), radius: 4)
+        }
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Theme.stroke).frame(width: 1, height: 14)
+                .opacity(isSelected ? 0 : 1)
+        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(tab.displayURL?.absoluteString ?? "New Tab")

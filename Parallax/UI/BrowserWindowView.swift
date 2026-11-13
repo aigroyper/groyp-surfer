@@ -35,8 +35,8 @@ struct BrowserWindowView: View {
                                 UnevenRoundedRectangle(
                                     topLeadingRadius: 0,
                                     bottomLeadingRadius: 0,
-                                    bottomTrailingRadius: docked ? 16 : 0,
-                                    topTrailingRadius: docked ? 16 : 0,
+                                    bottomTrailingRadius: docked ? Theme.Radius.panel : 0,
+                                    topTrailingRadius: docked ? Theme.Radius.panel : 0,
                                     style: .continuous
                                 )
                             )

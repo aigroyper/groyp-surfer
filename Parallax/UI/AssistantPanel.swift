@@ -94,13 +94,14 @@ struct AssistantPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous).strokeBorder(Theme.stroke))
     }
 
     private var header: some View {
         HStack(spacing: Theme.Space.xs) {
             Text(panel.connectedName.isEmpty ? "Assistant" : panel.connectedName)
-                .font(.ui(TypeScale.body, .medium))
-                .foregroundStyle(Theme.textSecondary)
+                .spaceLabel(10.5, tracking: 2.2)
+                .foregroundStyle(Theme.text)
             if PanelLaunch.hasMenus(store.settings.assistantBackend) {
                 let backend = store.settings.assistantBackend
                 launchMenu(

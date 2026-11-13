@@ -16,14 +16,15 @@ struct PanelPillStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.ui(TypeScale.footnote, .medium))
-                .foregroundStyle(filled && isEnabled ? Theme.window : (isEnabled ? Theme.textSecondary : Theme.textTertiary))
+                .spaceLabel(10, tracking: 1.6)
+                .foregroundStyle(filled && isEnabled ? Theme.window : (isEnabled ? Theme.text : Theme.textTertiary))
                 .padding(.horizontal, Theme.Space.m)
                 .frame(height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .fill(filled && isEnabled ? Theme.text : Theme.surface)
+                    Rectangle()
+                        .fill(filled && isEnabled ? Theme.text : Color.clear)
                 )
+                .overlay(Rectangle().strokeBorder(filled && isEnabled ? Color.clear : Theme.strokeStrong))
                 .opacity(configuration.isPressed ? 0.75 : 1)
         }
     }

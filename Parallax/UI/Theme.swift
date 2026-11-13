@@ -5,16 +5,15 @@ import CoreText
 /// Browser chrome palette. Applies to Parallax's own UI only — web content is never recolored.
 /// Every color adapts to the effective appearance (Settings ▸ General ▸ Appearance).
 enum Theme {
-    // Dark: monochrome "void" palette inspired by darkweather.ai — near-black surfaces,
-    // off-white ink, hairline white strokes, square corners everywhere.
-    // Light: the same idea inverted — paper surfaces, near-black ink, hairline black strokes.
-    static let window = adaptive(dark: 0x050505, light: 0xF6F6F6)
-    static let chrome = adaptive(dark: 0x0A0A0A, light: 0xEFEFEF)
-    static let surface = adaptive(dark: 0x121212, light: 0xFFFFFF)
-    static let surfaceRaised = adaptive(dark: 0x1C1C1C, light: 0xE6E6E6)
-    static let surfaceHover = adaptive(dark: 0x171717, light: 0xEBEBEB)
-    static let stroke = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.10, lightAlpha: 0.10)
-    static let strokeStrong = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.20, lightAlpha: 0.22)
+    // Dark: "launch control" palette — true-black surfaces, off-white ink, hairline white strokes,
+    // square corners, uppercase tracked labels. Light: the same idea on paper.
+    static let window = adaptive(dark: 0x000000, light: 0xF4F4F2)
+    static let chrome = adaptive(dark: 0x000000, light: 0xF4F4F2)
+    static let surface = adaptive(dark: 0x0B0B0C, light: 0xFFFFFF)
+    static let surfaceRaised = adaptive(dark: 0x18181A, light: 0xE6E6E4)
+    static let surfaceHover = adaptive(dark: 0x121214, light: 0xEBEBE9)
+    static let stroke = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.11, lightAlpha: 0.11)
+    static let strokeStrong = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.26, lightAlpha: 0.26)
 
     /// New-tab shortcut cards, matched to the Umbra extension's surface fills.
     /// Corners stay square; the extension's radius is not used.
@@ -52,14 +51,14 @@ enum Theme {
         var y: CGFloat
     }
 
-    /// Corner radii. Browser chrome stays square; the assistant column uses these continuous corners.
+    /// Corner radii. Everything is near-square: hardware edges, not soft bubbles.
     enum Radius {
         /// Fields, chips, small pills.
-        static let control: CGFloat = 8
+        static let control: CGFloat = 2
         /// Cards and bubbles inside the column.
-        static let card: CGFloat = 12
+        static let card: CGFloat = 2
         /// The column itself and the composer.
-        static let panel: CGFloat = 16
+        static let panel: CGFloat = 3
     }
 
     /// Spacing scale.
@@ -73,7 +72,7 @@ enum Theme {
     }
 
     /// AppKit version of `window`, for the NSWindow background behind the SwiftUI content.
-    static let windowNS = adaptiveNS(dark: 0x050505, light: 0xF6F6F6)
+    static let windowNS = adaptiveNS(dark: 0x000000, light: 0xF4F4F2)
     /// AppKit version of `text`, for the assistant field's insertion point and glyphs.
     static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
     static let textSecondaryNS = adaptiveNS(dark: 0xA1A1A1, light: 0x4F4F4F)
@@ -169,6 +168,11 @@ extension Font {
 }
 
 extension View {
+    /// Uppercase, widely tracked label: the console-readout voice used across the chrome.
+    func spaceLabel(_ size: CGFloat = TypeScale.caption, tracking: CGFloat = 1.6, weight: Font.Weight = .semibold) -> some View {
+        font(.ui(size, weight)).textCase(.uppercase).tracking(tracking)
+    }
+
     func themeShadow(_ token: Theme.ShadowToken = Theme.shadow) -> some View {
         shadow(color: token.color, radius: token.radius, y: token.y)
     }
@@ -227,7 +231,11 @@ struct ChromeButton: View {
             .frame(width: size, height: size)
             .background(
                 shape
-                    .fill(hovering && isEnabled ? Theme.surfaceRaised : .clear)
+                    .fill(hovering && isEnabled ? Theme.surface : .clear)
+            )
+            .overlay(
+                shape
+                    .stroke(hovering && isEnabled ? Theme.strokeStrong : .clear, lineWidth: 1)
             )
             .contentShape(shape)
         }

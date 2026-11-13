@@ -34,7 +34,7 @@ struct ToolbarView: View {
                          help: "Settings (⌘,)") { store.toggleSettings() }
         }
         .padding(.horizontal, 10)
-        .frame(height: 46)
+        .frame(height: 44)
         .background(Theme.chrome)
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
@@ -92,25 +92,25 @@ struct AddressBar: View {
                 .autocorrectionDisabled()
             if focused, let hint = submitHint {
                 Text(hint)
-                    .font(.ui(TypeScale.caption, .semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Rectangle().fill(Theme.surfaceRaised))
+                    .spaceLabel(9.5, tracking: 1.6)
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
                     .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
+        .frame(height: 30)
         .background(
             Rectangle()
-                .fill(focused ? Theme.surfaceRaised : Theme.surface)
+                .fill(focused ? Theme.surface : Theme.surface.opacity(0.6))
         )
         .overlay(
             Rectangle()
-                .strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.stroke), lineWidth: focused ? 1.2 : 1)
+                .strokeBorder(focused ? Theme.text.opacity(0.85) : Theme.stroke, lineWidth: 1)
         )
-        .shadow(color: focused ? Theme.accentInk.opacity(0.12) : .clear, radius: 6)
+        .overlay { if focused { CornerTicks().allowsHitTesting(false) } }
+        .shadow(color: focused ? Theme.accentInk.opacity(0.10) : .clear, radius: 8)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .onAppear { text = displayText }
@@ -211,5 +211,25 @@ struct AddressBar: View {
                     .help("Not secure: this page uses plain HTTP")
             }
         }
+    }
+}
+
+/// Small HUD brackets just outside each corner of a focused field.
+struct CornerTicks: View {
+    var length: CGFloat = 6
+    var inset: CGFloat = -3
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height, l = length, i = inset
+            Path { p in
+                p.move(to: CGPoint(x: i, y: i + l)); p.addLine(to: CGPoint(x: i, y: i)); p.addLine(to: CGPoint(x: i + l, y: i))
+                p.move(to: CGPoint(x: w - i - l, y: i)); p.addLine(to: CGPoint(x: w - i, y: i)); p.addLine(to: CGPoint(x: w - i, y: i + l))
+                p.move(to: CGPoint(x: w - i, y: h - i - l)); p.addLine(to: CGPoint(x: w - i, y: h - i)); p.addLine(to: CGPoint(x: w - i - l, y: h - i))
+                p.move(to: CGPoint(x: i + l, y: h - i)); p.addLine(to: CGPoint(x: i, y: h - i)); p.addLine(to: CGPoint(x: i, y: h - i - l))
+            }
+            .stroke(Theme.text, lineWidth: 1)
+        }
+        .accessibilityHidden(true)
     }
 }
