@@ -99,10 +99,11 @@ struct TabSearchOverlay: View {
                 }
                 .frame(maxHeight: 280)
             }
-            .frame(width: 460)
+            .frame(maxWidth: 460)
             .background(Theme.surface)
             .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
             .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+            .padding(.horizontal, 16)
         }
         .onAppear { focused = true }
         .onChange(of: store.tabSearchQuery) { _, _ in index = 0 }

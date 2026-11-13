@@ -31,6 +31,8 @@ enum Theme {
     static let glowCyan = adaptive(dark: 0xCFD0D4, light: 0x404040)
     static let danger = adaptive(dark: 0xFF6568, light: 0xD62C30)
     static let success = adaptive(dark: 0x5EE6A8, light: 0x12915A)
+    /// Rim drawn around the page while an assistant acts on it. White on dark, ink on the light paper.
+    static let agentGlow = adaptive(dark: 0xFFFFFF, light: 0x0A0A0A)
     static let warning = adaptive(dark: 0xF99C00, light: 0xB86E00)
 
     static let glow = LinearGradient(colors: [glowViolet, glowCyan], startPoint: .leading, endPoint: .trailing)
@@ -161,6 +163,8 @@ struct ChromeButton: View {
         .disabled(!isEnabled)
         .onHover { hovering = $0 }
         .help(help)
+        // `.help` is only a tooltip. VoiceOver needs a label, or it reads the symbol name.
+        .accessibilityLabel(help)
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

@@ -50,7 +50,7 @@ final class AgentServer {
             listener.start(queue: .main)
             self.listener = listener
         } catch {
-            store.post(Notice(text: "Grok bot connection failed to start", symbol: "bolt.slash", kind: .error))
+            store.post(Notice(text: "Local assistant connection failed to start", symbol: "bolt.slash", kind: .error))
         }
     }
 
@@ -128,7 +128,11 @@ private struct HTTPRequest {
         for line in lines.dropFirst() {
             let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2 else { continue }
-            if parts[0].caseInsensitiveCompare("Content-Length") == .orderedSame { length = Int(parts[1]) ?? 0 }
+            if parts[0].caseInsensitiveCompare("Content-Length") == .orderedSame {
+                // A negative or absurd length must not build an invalid range below.
+                guard let value = Int(parts[1]), value >= 0, value <= 2_000_000 else { return nil }
+                length = value
+            }
             if parts[0].caseInsensitiveCompare("Authorization") == .orderedSame { token = parts[1].replacingOccurrences(of: "Bearer ", with: "") }
             if parts[0].caseInsensitiveCompare("X-Parallax-Via") == .orderedSame { via = parts[1] }
         }

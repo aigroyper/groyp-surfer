@@ -26,28 +26,41 @@ struct GrokPanel: View {
     @State private var copiedTurnID: String?
     @State private var copyGeneration = 0
 
-    init(store: TabStore, tab: BrowserTab) {
+    /// True while Settings covers the page. The column steps aside so Settings gets the full width.
+    var hidden = false
+    /// The width when the drag on the left edge started.
+    @State private var dragStartWidth: Double?
+
+    init(store: TabStore, tab: BrowserTab, hidden: Bool = false) {
         self.store = store
         self.tab = tab
+        self.hidden = hidden
         self.panel = store.grokPanel
     }
 
-    private var open: Bool { store.settings.grokPanelOpen }
+    private var open: Bool { store.settings.grokPanelOpen && !hidden }
+
+    /// The card plus its 12pt gutters. BrowserWindowView uses this to decide whether to dock or float.
+    static func outerWidth(_ settings: BrowserSettings) -> CGFloat {
+        CGFloat(settings.assistantPanelWidth) + 24
+    }
+
+    private var cardWidth: CGFloat { CGFloat(store.settings.assistantPanelWidth) }
 
     var body: some View {
         // Laid out at full size, then clipped. Only the window width animates,
         // so the card slides in from the right instead of squashing its content.
         HStack(spacing: 0) {
-            Color.clear.frame(width: 12)
+            resizeHandle
             column
-                .frame(width: 400, alignment: .top)
+                .frame(width: cardWidth, alignment: .top)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
                 .padding(.trailing, 12)
         }
-        .frame(width: 424, alignment: .trailing)
+        .frame(width: cardWidth + 24, alignment: .trailing)
         .fixedSize(horizontal: true, vertical: false)
-        .frame(width: open ? 424 : 0, alignment: .trailing)
+        .frame(width: open ? cardWidth + 24 : 0, alignment: .trailing)
         .clipped()
         // The card is laid out at full width and only clipped when closed. On macOS that
         // overflow still receives clicks, so the invisible column covers the right side of
@@ -56,6 +69,28 @@ struct GrokPanel: View {
         .animation(.easeOut(duration: 0.18), value: open)
         .onChange(of: open, initial: true) { _, isOpen in panel.setPanelWatch(isOpen) }
         .onDisappear { if !open { panel.setPanelWatch(false) } }
+    }
+
+    /// The 12pt gutter left of the card. Dragging it resizes the column; the width is saved.
+    private var resizeHandle: some View {
+        Color.clear
+            .frame(width: 12)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartWidth ?? store.settings.assistantPanelWidth
+                        dragStartWidth = start
+                        let range = BrowserSettings.assistantPanelWidths
+                        let next = start - Double(value.translation.width)
+                        store.settings.assistantPanelWidth = min(max(next, range.lowerBound), range.upperBound)
+                    }
+                    .onEnded { _ in dragStartWidth = nil }
+            )
+            .accessibilityHidden(true)
     }
 
     private var column: some View {
@@ -663,6 +698,7 @@ private struct ComposerBox: View {
                 .buttonStyle(.plain)
                 .disabled(!panel.busy && !canSend)
                 .help(panel.busy ? "Stop" : "Send")
+                .accessibilityLabel(panel.busy ? "Stop" : "Send")
             }
         }
         .padding(.horizontal, 10)
@@ -954,6 +990,7 @@ private struct PanelIconButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(help)
+        .accessibilityLabel(help)
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

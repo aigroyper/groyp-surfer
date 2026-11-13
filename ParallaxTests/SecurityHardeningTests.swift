@@ -78,4 +78,15 @@ final class SecurityHardeningTests: XCTestCase {
         settings.blockTrackers = false
         XCTAssertFalse(BrowserSettings(defaults: defaults).blockTrackers)
     }
+
+    /// The upgrade reloads in the main frame, so an iframe, a POST, or a history step must never be rewritten.
+    func testOnlyMainFrameGetsAreRewritten() {
+        XCTAssertTrue(TabWebController.mayReplace(isMainFrame: true, method: "GET", type: .other))
+        XCTAssertTrue(TabWebController.mayReplace(isMainFrame: true, method: nil, type: .linkActivated))
+        XCTAssertFalse(TabWebController.mayReplace(isMainFrame: false, method: "GET", type: .other))
+        XCTAssertFalse(TabWebController.mayReplace(isMainFrame: nil, method: "GET", type: .linkActivated))
+        XCTAssertFalse(TabWebController.mayReplace(isMainFrame: true, method: "POST", type: .formSubmitted))
+        XCTAssertFalse(TabWebController.mayReplace(isMainFrame: true, method: "GET", type: .backForward))
+        XCTAssertFalse(TabWebController.mayReplace(isMainFrame: true, method: "GET", type: .formResubmitted))
+    }
 }

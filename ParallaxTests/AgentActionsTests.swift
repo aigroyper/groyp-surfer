@@ -94,12 +94,14 @@ final class AgentActionsTests: XCTestCase {
     func testTunnelClickIsDeniedUntilAllowed() async {
         let prompter = ScriptedPrompter()
         let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.settings.assistantBackend = "claude"
         store.tabs[0].load(URL(string: "https://www.example.com/item")!)
         let denied = await AgentActions.perform("click", ["ref": "e1"], store: store, caller: .local)
         XCTAssertEqual(denied["ok"] as? Bool, false)
         XCTAssertEqual(denied["error"] as? String, "You denied this action")
         XCTAssertFalse(store.agentAttention)
-        XCTAssertEqual(prompter.asked, ["Grok wants to click"])
+        // A loopback MCP client is not the column, so the prompt does not name the column's backend.
+        XCTAssertEqual(prompter.asked, ["A terminal assistant wants to click"])
 
         prompter.choice = 2
         let allowed = await AgentActions.perform("type_text", ["text": "hi", "ref": "e1"], store: store, caller: .panel)
@@ -110,7 +112,7 @@ final class AgentActionsTests: XCTestCase {
 
         let again = await AgentActions.perform("click", ["text": "Go"], store: store, caller: .local)
         XCTAssertNotEqual(again["error"] as? String, "You denied this action")
-        XCTAssertEqual(prompter.asked, ["Grok wants to click", "Grok wants to type"])
+        XCTAssertEqual(prompter.asked, ["A terminal assistant wants to click", "Claude Code wants to type"])
     }
 
     func testEvalStaysOff() async {
@@ -123,6 +125,7 @@ final class AgentActionsTests: XCTestCase {
     func testPanelToolCallRunsInTheApp() async {
         let prompter = ScriptedPrompter()
         let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.settings.assistantBackend = "grok"
         store.tabs[0].load(URL(string: "https://www.example.com/item")!)
         let call: [String: Any] = ["type": "tool_call", "id": "c1", "name": "click", "arguments": ["ref": "e1"]]
         let parsed = PanelBridge.toolCall(in: call)
@@ -130,7 +133,7 @@ final class AgentActionsTests: XCTestCase {
         let message = PanelBridge.toolResult(id: parsed?.id ?? "", token: "t", result: result)
         XCTAssertEqual(message["type"] as? String, "tool_result")
         XCTAssertEqual((message["result"] as? [String: Any])?["error"] as? String, "You denied this action")
-        XCTAssertEqual(prompter.asked, ["Grok wants to click"])
+        XCTAssertEqual(prompter.asked, ["Grok Build wants to click"])
     }
 
     func testAgentAttentionDrawsWhiteEdges() async throws {

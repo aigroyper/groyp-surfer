@@ -671,8 +671,8 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     /// Asks before a connector action changes a page. Deny is the default if nobody answers.
-    func askAgent(tool: String, detail: String, host: String) async -> AgentAnswer {
-        let title = "Grok wants to \(verb(tool))"
+    func askAgent(tool: String, detail: String, host: String, caller: AgentCaller = .panel) async -> AgentAnswer {
+        let title = "\(agentName(for: caller)) wants to \(verb(tool))"
         var options = ["Deny", "Allow once"]
         if !host.isEmpty { options.append("Always allow \(host)") }
         let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
@@ -695,6 +695,17 @@ final class TabStore: ObservableObject, TabHost {
         case 1: return .once
         case 2: return .always
         default: return .deny
+        }
+    }
+
+    /// Who is asking, by the backend actually connected. A loopback MCP client is not the column.
+    func agentName(for caller: AgentCaller) -> String {
+        guard caller == .panel else { return "A terminal assistant" }
+        switch settings.assistantBackend {
+        case "grok": return "Grok Build"
+        case "claude": return "Claude Code"
+        case "local": return "The local model"
+        default: return "The assistant"
         }
     }
 
@@ -874,6 +885,11 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     private func scheduleSave() {
+        // In the app, windows are saved together through AppModel; `session` is only set in tests.
+        if let app {
+            app.scheduleSave()
+            return
+        }
         guard session != nil else { return }
         saveWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in

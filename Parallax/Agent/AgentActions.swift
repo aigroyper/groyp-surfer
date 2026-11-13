@@ -173,7 +173,7 @@ enum AgentActions {
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
             return error("Scripts are off")
         case .ask:
-            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host), host: host)
+            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host), host: host, caller: caller)
             switch choice {
             case .once:
                 AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow once")

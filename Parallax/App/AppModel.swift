@@ -59,7 +59,9 @@ final class AppModel: ObservableObject {
             return model
         }
         let settings = BrowserSettings()
-        let document = Self.loadDocument() ?? SessionStore.standard.load().map {
+        // Once windows.json exists it is the only source, even when it holds no windows, so a
+        // closed-out session never falls back to the old single-window key.
+        let document = Self.documentExists ? Self.loadDocument() : SessionStore.standard.load().map {
             SessionDocument(windows: [.init(profile: BrowserProfile.personal.rawValue, tabs: $0.tabs, selectedIndex: $0.selectedIndex)])
         }
         VaultRemoval.removeLeftovers()
@@ -158,7 +160,10 @@ final class AppModel: ObservableObject {
         guard let data = try? JSONEncoder().encode(SessionDocument(windows: windows)) else { return }
         let url = AppSupport.file("windows.json")
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        do {
+            try data.write(to: url, options: .atomic)
+            SessionStore.standard.clear()
+        } catch {}
     }
 
     func scheduleSave() {
@@ -226,6 +231,10 @@ final class AppModel: ObservableObject {
                 for store in self?.stores ?? [] { store.rememberInteractions() }
             }
         }
+    }
+
+    private static var documentExists: Bool {
+        FileManager.default.fileExists(atPath: AppSupport.file("windows.json").path)
     }
 
     private static func loadDocument() -> SessionDocument? {

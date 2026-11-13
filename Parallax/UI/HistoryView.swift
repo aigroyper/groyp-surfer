@@ -78,9 +78,10 @@ struct HistoryOverlay: View {
                 }
                 .padding(12)
             }
-            .frame(width: 640, height: 520)
+            .frame(maxWidth: 640, maxHeight: 520)
             .background(Theme.surface)
             .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+            .padding(16)
         }
         .onAppear { focused = true }
     }

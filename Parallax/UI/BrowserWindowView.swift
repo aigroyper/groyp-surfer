@@ -3,6 +3,8 @@ import AppKit
 
 struct BrowserWindowView: View {
     @ObservedObject var store: TabStore
+    /// Below this the assistant column floats over the page instead of pushing it aside.
+    static let minimumPageWidth: CGFloat = 480
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,29 +13,40 @@ struct BrowserWindowView: View {
                 ToolbarView(store: store, tab: tab, downloads: store.downloads)
                     .zIndex(2)
                 Rectangle().fill(Theme.stroke).frame(height: 1)
-                HStack(spacing: 0) {
-                    ContentArea(store: store, tab: tab)
-                        .overlay {
-                            ZStack {
-                                if store.agentAttention {
-                                    AgentWindowGlow()
+                // One ZStack in both modes, so the web container keeps its identity when the layout
+                // switches. Wide windows dock the column beside the page; narrow ones float it over
+                // the page so the page never drops below `minimumPageWidth`.
+                GeometryReader { geo in
+                    let panelShown = store.settings.grokPanelOpen && !store.isSettingsVisible
+                    let panelWidth = GrokPanel.outerWidth(store.settings)
+                    let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
+                    ZStack(alignment: .trailing) {
+                        ContentArea(store: store, tab: tab)
+                            .overlay {
+                                ZStack {
+                                    if store.agentAttention {
+                                        AgentWindowGlow()
+                                    }
                                 }
+                                .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
+                                .allowsHitTesting(false)
                             }
-                            .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
-                            .allowsHitTesting(false)
-                        }
-                        .clipShape(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 0,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: store.settings.grokPanelOpen ? 16 : 0,
-                                topTrailingRadius: store.settings.grokPanelOpen ? 16 : 0,
-                                style: .continuous
+                            .clipShape(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 0,
+                                    bottomLeadingRadius: 0,
+                                    bottomTrailingRadius: docked ? 16 : 0,
+                                    topTrailingRadius: docked ? 16 : 0,
+                                    style: .continuous
+                                )
                             )
-                        )
-                    GrokPanel(store: store, tab: tab)
+                            .padding(.trailing, docked ? panelWidth : 0)
+                        GrokPanel(store: store, tab: tab, hidden: store.isSettingsVisible)
+                            .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)
+                    }
                 }
                 .animation(.easeOut(duration: 0.18), value: store.settings.grokPanelOpen)
+                .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
             }
         }
         .background(Theme.window)
@@ -46,7 +59,7 @@ struct BrowserWindowView: View {
     }
 }
 
-/// Soft white rim around the page. It stays inside the content area, so the address field and the assistant column stay clear.
+/// Soft rim around the page (white on dark, ink on light). It stays inside the content area, so the address field and the assistant column stay clear.
 private struct AgentWindowGlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bright = false
@@ -54,15 +67,15 @@ private struct AgentWindowGlow: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .strokeBorder(Color.white, lineWidth: 28)
+                .strokeBorder(Theme.agentGlow, lineWidth: 28)
                 .blur(radius: 18)
                 .opacity(0.55)
             Rectangle()
-                .strokeBorder(Color.white, lineWidth: 12)
+                .strokeBorder(Theme.agentGlow, lineWidth: 12)
                 .blur(radius: 7)
                 .opacity(0.8)
             Rectangle()
-                .strokeBorder(Color.white.opacity(0.95), lineWidth: 1.5)
+                .strokeBorder(Theme.agentGlow.opacity(0.95), lineWidth: 1.5)
         }
         .opacity(reduceMotion ? 0.85 : (bright ? 1 : 0.6))
         .allowsHitTesting(false)

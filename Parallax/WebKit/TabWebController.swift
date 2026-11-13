@@ -35,6 +35,8 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var externalPromptShowing = false
     /// A navigation to load after cancelling the original one (HTTPS upgrade or tracker strip).
     private var pendingReplacement: URL?
+    /// The last URL a navigation was rewritten to. Cleared when a load finishes or fails.
+    private var lastReplacement: URL?
 
     init(host: TabHost?) { self.host = host }
 
@@ -92,19 +94,38 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// HTTPS-only for public hosts, and tracking parameters dropped on a main-frame load.
     /// A URL the person typed as `http://` is left on HTTP. A remembered exception is too.
+    ///
+    /// The replacement is loaded with `webView.load`, which always targets the main frame, so it only
+    /// applies to a main-frame GET that is not a back/forward step. Rewriting a subframe would let an
+    /// iframe navigate the whole tab, and rewriting a POST would drop its body.
     private func replacementURL(for url: URL, navigation: WKNavigationAction) -> URL? {
-        let main = navigation.targetFrame?.isMainFrame ?? true
+        guard Self.mayReplace(isMainFrame: navigation.targetFrame?.isMainFrame,
+                              method: navigation.request.httpMethod,
+                              type: navigation.navigationType) else { return nil }
         var next = url
-        if main, let stripped = NavigationPolicy.droppingTrackers(from: url) {
+        if let stripped = NavigationPolicy.droppingTrackers(from: url) {
             next = stripped
         }
-        let typed = main && (tab?.consumeTypedHTTP() ?? false)
+        let typed = tab?.consumeTypedHTTP() ?? false
         let key = SiteHost.key(for: next) ?? ""
         let exception = key.isEmpty ? false : (host?.sitePolicy(for: key).allowHTTP ?? false)
+        var result: URL? = next == url ? nil : next
         if let https = NavigationPolicy.httpsUpgrade(of: next), !typed, !exception {
-            return https
+            result = https
         }
-        return next == url ? nil : next
+        guard let result else { return nil }
+        // A server that keeps redirecting back to http (or re-adding trackers) would loop forever.
+        // The second identical rewrite in one load is let through as the server sent it.
+        if result == lastReplacement { return nil }
+        lastReplacement = result
+        return result
+    }
+
+    /// Only a main-frame GET that is not a history step may be cancelled and reloaded at a new URL.
+    nonisolated static func mayReplace(isMainFrame: Bool?, method: String?, type: WKNavigationType) -> Bool {
+        guard isMainFrame == true else { return false }
+        guard (method ?? "GET").uppercased() == "GET" else { return false }
+        return type != .backForward && type != .formResubmitted
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
@@ -144,6 +165,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        lastReplacement = nil
         tab?.noteMainFramePainted()
         tab?.noteNavigationFinished()
         tab?.refreshFavicon()
@@ -160,7 +182,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func report(_ error: Error, webView: WKWebView) {
+        // A cancel is ignorable and is how a replacement starts, so it must not clear the loop guard.
         guard !PageLoadError.isIgnorable(error) else { return }
+        lastReplacement = nil
         tab?.loadError = PageLoadError(error: error, url: tab?.requestedURL ?? webView.url)
     }
 

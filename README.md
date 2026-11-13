@@ -2,7 +2,8 @@
 
 A personal, native macOS browser built with Swift, SwiftUI and `WKWebView`. Dark or light
 chrome, a unified address/prompt bar, and a local start page with a Grok prompt and
-customizable shortcuts (X, YouTube and Amazon by default).
+customizable shortcuts. An assistant column on the right is driven by a CLI on this Mac
+(Grok Build or Claude Code) or a local OpenAI-compatible model server.
 
 > Parallax is a personal browser. WebKit does the page sandbox, same-origin checks, and
 > certificate validation. Parallax adds local controls on top of that. It is not notarized and
@@ -37,7 +38,7 @@ xcodebuild -project Parallax.xcodeproj -scheme Parallax -configuration Release \
   -derivedDataPath build/dd build
 open build/dd/Build/Products/Release/Parallax.app
 
-# Tests (64 unit tests: address classification, Grok links, policies, session, tab lifecycle, passwords)
+# Tests (about 170 unit tests: address classification, policies, session, tabs, agent gate, panel, passwords)
 xcodebuild test -project Parallax.xcodeproj -scheme Parallax -derivedDataPath build/dd
 ```
 
@@ -67,8 +68,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 | Next / previous tab | ⇧⌘] / ⇧⌘[, ⌃⇥ / ⌃⇧⇥ |
 | Select tab 1–8 / last tab | ⌘1…⌘8 / ⌘9 |
 | Find in page / next / previous | ⌘F / ⌘G / ⇧⌘G (Esc closes) |
-| Open or collapse the Grok panel | ⌥⌘G |
-| Open or collapse the Grok panel | ⌥⌘G |
+| Open or collapse the assistant column | ⌥⌘G |
 | Zoom in / out / actual size | ⌘+ / ⌘− / ⌘0 |
 | Open link in background / foreground tab | ⌘-click / ⇧⌘-click (or middle-click) |
 | Open Apple Passwords for this site / fill login field from clipboard | ⌥⇧⌘P / ⌥⌘P |
@@ -79,7 +79,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 
 ```
 Parallax/
-  Core/      Pure logic, no UI or WebKit state. Fully unit-tested.
+  Core/      Mostly pure logic and unit-tested. SessionStore and BrowserProfile import WebKit.
     InputClassifier.swift   address bar text → .navigate(URL) / .prompt / .rejected / .empty
     GrokLink.swift          percent-encoding for a grok.com prompt (the app does not load ?q=)
     NavigationPolicy.swift  page-initiated URL → allow / ask-to-open-externally / block
@@ -99,8 +99,8 @@ Parallax/
     PasswordHelper.swift    login-field detection + fill-from-clipboard (isolated world),
                             opening the Passwords app
     UserPrompter.swift      NSAlert sheets behind a protocol (scripted double for tests)
-  Passwords/ Shared page-script controller. No saved logins.
-    PasswordBridge.swift    content controller for viewport, link, paint, and ad-block scripts
+  Passwords/ Despite the folder name, no password code and no saved logins.
+    PasswordBridge.swift    content controller and message router for the page scripts
   UI/        SwiftUI views (tab bar, toolbar/address bar, start page, error page, find bar,
              downloads popover, notices, theme)
   App/       App entry, menu commands, DEBUG-only automation hook
@@ -114,11 +114,10 @@ this with a per-tab load counter. Restored tabs load lazily the first time they'
 ## Address bar rules
 
 Classification is deterministic and lives in `InputClassifier.classify`. Rules are applied in order.
-Input classified as a **prompt** (i.e. not a URL) opens the Grok panel and drafts the text into the
-signed-in grok.com composer. It does not press Send. When the current tab is a web page, the draft
-also includes that tab's title, URL, a slice of its text, and control ids. It does not include a
-screenshot. The start page's Grok field does the same. The current tab stays where it is. You send
-the draft from Grok.
+Input classified as a **prompt** (i.e. not a URL) opens the assistant column and puts the text in
+its composer. It does not send. Nothing about the current tab goes with it unless you press
+**Share** in the composer (or use *Send Page to Grok*, which shares the tab). The start page's
+field does the same. The current tab stays where it is.
 
 | # | Input | Result |
 |---|---|---|
@@ -142,34 +141,35 @@ Known ambiguity: a file name whose extension is also a country-code TLD (`readme
 instead, use the start page's Grok field, which always drafts the text as a prompt.
 Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
-## Grok panel and the Cursor agent
+## Assistant column and the Cursor agent
 
-⌥⌘G (or the Grok mark in the toolbar) opens a Grok column on the right. Collapse it the same way; the page stays loaded. Sign in once there and the session is the same WebKit store as the rest of the browser.
+⌥⌘G (or the mark in the toolbar) opens the assistant column on the right. Collapse it the same way; the page stays loaded. Drag the column's left edge to resize it (320–560 pt). When the window is too narrow to keep at least 480 pt of page beside it, the column floats over the page instead. It steps aside while Settings is open.
 
-While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the Grok bot can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` runs click / type / read / screenshot in the panel instead of the current tab.
+The header badge says where messages go: **Cloud: xAI** (Grok Build), **Cloud: Anthropic** (Claude Code) or **On-device** (a local server). The two CLIs run on this Mac, but the model runs in the vendor's cloud, so anything you send or share leaves the Mac. A local server must be an `http://` loopback address with a port; the bridge refuses anything else.
+
+While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the terminal assistant can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` is refused: the column is not a web page. Permission sheets from this client say "A terminal assistant wants to…".
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first, unless that host is on the always-allow list. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-The assistant column uses a local CLI (Grok Build or Claude Code). `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and only runs the page tools the app itself performs.
+The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1`. Each CLI gets an allow-list containing only the Parallax tools: Claude runs with `--tools ""`, `--allowedTools mcp__parallax-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
 
-## Grok integration
+Because the hook runs outside the sandbox, the App Sandbox does not contain the assistant path. Update from Source also builds whatever is in this checkout, including uncommitted changes.
 
-Prompts open in the **Grok panel**. Parallax types them into the signed-in composer and stops.
-You review the draft and press Send in Grok. A `https://grok.com/?q=<prompt>` load is not used,
-because that URL submits the prompt by itself. `GrokLink.promptURL` still percent-encodes with the
-RFC 3986 unreserved set, so `+`, `&`, `#`, `%`, `?`, newlines and non-ASCII text survive exactly;
-the tests round-trip that encoder. There's no API, API key or private endpoint.
+## What the assistant sees
 
-The draft for a web tab includes the question, the title, the URL, up to 4,000 characters of page
-text, and up to 40 control ids. The assistant column can act on those ids through the local CLI.
-A grok.com tab does not receive the tools. A screenshot is not attached.
+Prompts go to the assistant column's composer and wait for you to press Send. Parallax never loads
+`https://grok.com/?q=<prompt>`, because that URL submits the prompt by itself. (`GrokLink.promptURL`
+still percent-encodes with the RFC 3986 unreserved set, and the tests round-trip it.)
+
+When you share a tab, the first message about it includes the title, the URL, up to 4,000
+characters of page text, any selected text, and up to 40 control ids. For Grok Build and a local
+model it also attaches a screenshot; Claude Code gets no screenshot. Later messages about the
+same page only add a new selection. Stop sharing and the next message says so. A grok.com tab is an
+ordinary website and does not receive the tools.
 
 Limitations:
-- If the composer is not on the page yet, the draft is not sent and the panel shows an error.
-  Open Grok and try again.
-- **Logged out**, Grok will not answer until you sign in. Sign in to grok.com once in Parallax; the cookies persist.
-- The website in the column can read the draft and reply in text. Clicking the page is a local
-  tool and asks first.
+- If the bridge isn't running (no `scripts/install.sh` hook, or the helper exited), the column shows an error.
+- Grok Build and Claude Code need their own sign-in in a terminal first.
 
 ## Passwords
 
@@ -201,29 +201,35 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
 - **Stock WebKit security.** No certificate handling at all: TLS errors surface as an error page
   with no bypass. No replaced user agent: WebKit's own UA, plus `Version/<Safari> Safari/605.1.15`
   (the token Safari sends; YouTube live chat refuses the request without it) and `Parallax/0.1`.
-  The fraud warning stays on. No injected user scripts, no content-rule
-  changes, no telemetry. Everything Parallax runs in pages is in WebKit's isolated `.defaultClient` world,
-  where the page's scripts can't see it: the favicon lookup, the password-field check, and the clipboard fill (⌥⌘P).
-  Values to fill are passed as script arguments and never
-  spliced into source text.
+  The fraud warning stays on. No telemetry.
+- **Page scripts.** The favicon lookup, the link menu, the password-field check, the clipboard fill
+  (⌥⌘P) and the assistant's page tools run in isolated content worlds that the page's scripts can't
+  see. Fill values are passed as script arguments and never spliced into source text. Some scripts
+  do run in the page's own world: viewport metrics, the YouTube and Prime Video ad scripts (every
+  frame), Picture in Picture, the assistant's read of the selected text, and the `location.replace`
+  used when a typed address replaces the new-tab page. Three content-rule lists are installed (trackers,
+  YouTube, Prime Video).
 - **App Sandbox + Hardened Runtime** on. Entitlements: outgoing network, user-selected files
-  (downloads/uploads), camera, microphone. There's no location entitlement, so web geolocation is
-  unavailable.
+  (downloads/uploads), camera, microphone, location, and a loopback `network.server` for the local
+  agent listener. Sites can ask for location; each request shows a sheet.
 - **ATS**: `NSAllowsArbitraryLoadsInWebContent` is set so the web view can load plain-HTTP sites
   as any browser does. It doesn't relax certificate validation. HTTP pages get a "Not secure"
   warning icon, and bare domains default to HTTPS (plus WebKit's known-HTTPS-host upgrade on macOS 15+).
-- **Camera/microphone**: each request shows a sheet naming the site and device. Cancel is the
-  default button. Nothing is remembered or granted in bulk. macOS's own TCC prompt also appears the first time.
+- **Camera/microphone/location**: each request shows a sheet naming the site. "Don't Allow" is the
+  default button. *Always allow* and *Don't Allow* are remembered per site (Personal and Work
+  profiles); *Allow once* is not. macOS's own TCC prompt also appears the first time.
 - **External apps** (`mailto:`, `zoommtg:`, …): Parallax asks "Open “Mail”?" with the full link,
   and only main-frame navigations or clicks can trigger the prompt, not hidden iframes. `file:` is blocked.
 - **Popups**: `target=_blank` and `window.open` open as tabs only after a user gesture (WebKit's
   default `javaScriptCanOpenWindowsAutomatically = false`). The popup uses the configuration WebKit
   provides, so `window.opener` keeps working.
-- **Session restore** stores only http(s) tab URLs and titles in `UserDefaults`, with any
-  `user:password@` stripped out. It saves no form data, page state, history or credentials. Cookies and logins live in
-  WebKit's default persistent `WKWebsiteDataStore`, shared by all tabs.
-- **Favicons** are found by reading `<link rel=icon>` in WebKit's isolated `.defaultClient` content
-  world (the page's scripts can't see this) and fetched with an ephemeral, cookie-less `URLSession`.
+- **Session restore** writes `windows.json` in Application Support: each window's profile, its
+  http(s) tab URLs and titles (any `user:password@` stripped), back/forward trails, and WebKit's
+  opaque per-tab interaction state. A tab showing a password field is left out. It is saved shortly
+  after tab changes and at quit. An older single-window session in `UserDefaults` is read once and
+  then removed. Cookies and logins live in the profile's `WKWebsiteDataStore`.
+- **Favicons** are found by reading `<link rel=icon>` in an isolated content world and fetched with an
+  ephemeral, cookie-less `URLSession` in the app process (not inside WebKit's sandbox).
 - **Appearance**: *Settings ▸ General ▸ Appearance* switches the chrome between Dark (default),
   Light, or following macOS. Web views follow your system appearance and are never recolored.
 - **New-tab page**: *Settings ▸ New Tab* turns the "Ask Grok" prompt on or off and adds, removes,
@@ -231,7 +237,7 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
 
 ## What was verified
 
-Unit tests (`xcodebuild test`, 64 tests, all passing):
+Unit tests (`xcodebuild test`, about 170 tests):
 - Passwords helper rules: search-term derivation, HTTPS/localhost-only filling, clipboard validation.
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.
@@ -243,9 +249,8 @@ Unit tests (`xcodebuild test`, 64 tests, all passing):
   submission routing; popup insertion order.
 
 End-to-end in the running app (DEBUG automation driving the real UI code paths, with an in-memory session):
-- The X, YouTube and Amazon shortcuts load (titles and favicons appear). Switching back to an earlier
+- The default shortcuts load (titles and favicons appear). Switching back to an earlier
   tab didn't reload it (load count stayed at 1).
-- Grok prompt navigation and auto-submission, as described above.
 - `javascript:alert(document.cookie)` is blocked with a notice, and the tab's load count stays at 0.
 - Error pages: refused/restricted port (`localhost:1`, WebKit's blocked-port error) and an expired certificate
   (`expired.badssl.com` → "This connection isn't private", no bypass).
@@ -283,19 +288,19 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 
 ## Unsupported / limitations
 
-- **Single window.** Popups and new windows become tabs. There's no multi-window support or tear-off tabs.
-- No tab drag-to-reorder, pinned tabs, tab groups or tab previews.
-- **No history UI, bookmarks, address-bar suggestions or autocomplete.**
+- Multiple windows and Personal / Work / Private profiles are supported. Popups become tabs. No tear-off tabs.
+- Tabs can be dragged to reorder and pinned. No tab groups or tab previews.
+- History (⌘Y) and history-based address-bar suggestions exist. No bookmarks.
 - Reopening a closed tab restores its URL only, not its back/forward history. Restored session tabs
   also start with empty history.
 - Passwords stay in iCloud Passwords. Parallax does not autofill them and does not keep a copy.
 - Private windows do not write history or the saved session. Settings can clear site data for one host or for the current profile. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
-- **Geolocation, web notifications/push, WebAuthn passkey UI, Web Bluetooth and similar** aren't
-  supported. HTTP Basic/Digest auth challenges aren't prompted for (WebKit's default handling fails them).
+- **Web push and Web Bluetooth** aren't supported. WebAuthn is switched on through a private WebKit
+  preference, but there is no passkey UI of Parallax's own. HTTP Basic/Digest challenges show a sign-in sheet.
 - Find in page reports found / not found but not a match count (WebKit's public `find` API doesn't expose one).
 - Favicons are best-effort and cached in memory only.
-- Content blocking is the built-in tracker list plus the YouTube and Prime Video switches. There is no downloaded blocklist, no reader mode, no printing UI, and no PDF tools beyond WebKit's inline viewer.
+- Content blocking is the built-in tracker list plus the YouTube and Prime Video switches. There is no downloaded blocklist and no reader mode. Print and Save as PDF use the system panels.
 - The user agent names the system WebKit with Safari's version token, then `Parallax/0.1`.
   It is not rewritten to look like Chrome.
 - Grok `?q=` submits on its own, so Parallax does not load it. Drafts stay in the composer until you send them.
-- Not notarized, not localized, no auto-update, no crash reporting, and accessibility only lightly considered.
+- Not notarized, not localized, no crash reporting. Updates are *Update from Source*, which rebuilds this checkout. Accessibility is only lightly considered.

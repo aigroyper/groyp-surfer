@@ -110,6 +110,12 @@ final class BrowserSettings: ObservableObject {
     @Published var showGrokPrompt: Bool { didSet { defaults.set(showGrokPrompt, forKey: Keys.showGrok) } }
     /// Collapsible assistant column.
     @Published var grokPanelOpen: Bool { didSet { defaults.set(grokPanelOpen, forKey: Keys.grokPanel) } }
+    /// Width of the assistant card, set by dragging its left edge. Clamped to `assistantPanelWidths`.
+    @Published var assistantPanelWidth: Double {
+        didSet { defaults.set(assistantPanelWidth, forKey: Keys.assistantPanelWidth) }
+    }
+    static let assistantPanelWidths: ClosedRange<Double> = 320...560
+    static let defaultAssistantPanelWidth: Double = 400
     /// `grok`, `claude`, `local`, or empty when the column has not connected.
     @Published var assistantBackend: String { didSet { defaults.set(assistantBackend, forKey: Keys.assistantBackend) } }
     /// Grok Build model id. One of `GrokLaunch.models`.
@@ -146,6 +152,7 @@ final class BrowserSettings: ObservableObject {
         static let appearance = "settings.appearance"
         static let showGrok = "settings.newTab.showGrokPrompt"
         static let grokPanel = "settings.grokPanelOpen"
+        static let assistantPanelWidth = "settings.assistant.panelWidth"
         static let assistantBackend = "settings.assistant.backend"
         static let assistantGrokModel = "settings.assistant.grokModel"
         static let assistantGrokEffort = "settings.assistant.grokEffort"
@@ -171,6 +178,8 @@ final class BrowserSettings: ObservableObject {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         showGrokPrompt = bool(Keys.showGrok, true)
         grokPanelOpen = bool(Keys.grokPanel, false)
+        let savedWidth = defaults.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
+        assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
         assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
         assistantGrokModel = GrokLaunch.model(defaults.string(forKey: Keys.assistantGrokModel) ?? "") ?? GrokLaunch.defaultModel
         assistantGrokEffort = GrokLaunch.effort(defaults.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""

@@ -315,6 +315,10 @@ struct TitlebarButton: NSViewRepresentable {
     func makeNSView(context: Context) -> ButtonView {
         let view = ButtonView()
         view.toolTip = help
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.button)
+        view.setAccessibilityLabel(help)
+        view.setAccessibilityEnabled(enabled)
         view.enabled = enabled
         view.onHover = onHover
         view.action = action
@@ -323,6 +327,10 @@ struct TitlebarButton: NSViewRepresentable {
 
     func updateNSView(_ view: ButtonView, context: Context) {
         view.toolTip = help
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.button)
+        view.setAccessibilityLabel(help)
+        view.setAccessibilityEnabled(enabled)
         view.enabled = enabled
         view.onHover = onHover
         view.action = action
@@ -382,6 +390,13 @@ struct TitlebarButton: NSViewRepresentable {
             armed = false
             let inside = bounds.contains(convert(event.locationInWindow, from: nil))
             if inside { action?() }
+        }
+
+        /// VoiceOver's press action. Without it the button is announced but can't be used.
+        override func accessibilityPerformPress() -> Bool {
+            guard enabled, let action else { return false }
+            action()
+            return true
         }
     }
 }
