@@ -1,5 +1,8 @@
 import AppKit
 import WebKit
+import os
+
+private let crashLog = Logger(subsystem: "Parallax", category: "WebContent")
 
 /// What a tab's web view needs from the rest of the browser.
 @MainActor
@@ -211,8 +214,16 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab else { return }
-        if tab.reloadAfterWebContentCrash() { return }
-        tab.loadError = .webContentCrashed(url: webView.url ?? tab.displayURL)
+        let page = webView.url ?? tab.displayURL
+        let name = tab.displayTitle
+        if tab.reloadAfterWebContentCrash() {
+            crashLog.error("Web content process ended for \(page?.host() ?? "page", privacy: .public); reloaded")
+            host?.post(Notice(text: "\u{201C}\(name)\u{201D} stopped working and was reloaded.",
+                              symbol: "exclamationmark.arrow.circlepath", kind: .error))
+            return
+        }
+        crashLog.error("Web content process ended again for \(page?.host() ?? "page", privacy: .public); showing error")
+        tab.loadError = .webContentCrashed(url: page)
     }
 
     // Server trust stays on WebKit’s default check. Only HTTP name-and-password

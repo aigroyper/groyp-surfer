@@ -46,6 +46,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(LinkContext.pageScript)
         contentController.addUserScript(SelectionQuote.pageScript)
         contentController.addUserScript(PagePaint.pageScript)
+        contentController.addUserScript(FocusedVideo.pageScript)
         if settings.blockYouTubeAds {
             contentController.addUserScript(YouTubeAdBlock.pageScript)
         }
