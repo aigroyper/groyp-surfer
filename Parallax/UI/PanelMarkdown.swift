@@ -182,6 +182,42 @@ enum PanelMarkdown {
         }
     }
 
+    /// Every block in one string, so one text view holds the reply and a drag selects across
+    /// paragraphs, lists, and code. Blocks are separate paragraphs with space after each.
+    /// Code sits in a shaded text block (TextKit 1), so it still reads as a box.
+    static func document(_ blocks: [Block], size: CGFloat, color: NSColor, spacing: CGFloat = 8) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (index, block) in blocks.enumerated() {
+            let part = NSMutableAttributedString(attributedString: rendered(block: block, size: size, color: color))
+            if case .code = block {
+                let box = NSTextBlock()
+                box.backgroundColor = Theme.surfaceRaisedNS
+                box.setWidth(10, type: .absoluteValueType, for: .padding)
+                part.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: part.length)) { value, range, _ in
+                    let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                    style.textBlocks = [box]
+                    part.addAttribute(.paragraphStyle, value: style, range: range)
+                }
+            }
+            if index < blocks.count - 1 {
+                part.append(NSAttributedString(string: "\n", attributes: part.length > 0 ? part.attributes(at: part.length - 1, effectiveRange: nil) : [:]))
+                addSpaceAfterLastParagraph(part, spacing: spacing)
+            }
+            out.append(part)
+        }
+        return out
+    }
+
+    private static func addSpaceAfterLastParagraph(_ text: NSMutableAttributedString, spacing: CGFloat) {
+        let ns = text.string as NSString
+        guard ns.length > 0 else { return }
+        let last = ns.paragraphRange(for: NSRange(location: ns.length - 1, length: 0))
+        let current = text.attribute(.paragraphStyle, at: last.location, effectiveRange: nil) as? NSParagraphStyle
+        let style = (current?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        style.paragraphSpacing = spacing
+        text.addAttribute(.paragraphStyle, value: style, range: last)
+    }
+
     private static func listItem(_ marker: String, _ markdown: String, size: CGFloat, color: NSColor, indent: CGFloat) -> NSAttributedString {
         let lead = NSMutableAttributedString(string: marker, attributes: [
             .font: Typeface.uiFont(size: size),
@@ -272,8 +308,8 @@ enum PanelMarkdown {
 }
 
 /// One assistant message: paragraphs, lists, and code, without the Markdown marks.
-/// Each block is an AppKit text view so a drag selects words. SwiftUI `Text` inside the
-/// transcript scroll view does not.
+/// The whole message is one AppKit text view so a drag selects across all of it. SwiftUI `Text`
+/// inside the transcript scroll view does not select by drag.
 struct PanelMessage: View {
     var source: String
     var size: CGFloat = 14.5
@@ -286,28 +322,7 @@ struct PanelMessage: View {
         if blocks.isEmpty {
             selectable(PanelMarkdown.rendered(source, size: size, color: color, markdown: true))
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                    blockView(block)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func blockView(_ block: PanelMarkdown.Block) -> some View {
-        let text = SelectableText(
-            attributed: PanelMarkdown.rendered(block: block, size: size, color: color),
-            fillsWidth: true,
-            onOpenLink: onOpenLink
-        )
-        if case .code = block {
-            text
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceRaised))
-        } else {
-            text
+            selectable(PanelMarkdown.document(blocks, size: size, color: color))
         }
     }
 
@@ -325,7 +340,8 @@ struct SelectableText: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> PanelTextView {
-        let textView = PanelTextView()
+        // TextKit 1: code blocks are drawn as NSTextBlock, which TextKit 2 does not lay out.
+        let textView = PanelTextView(usingTextLayoutManager: false)
         textView.drawsBackground = false
         textView.backgroundColor = .clear
         textView.isEditable = false

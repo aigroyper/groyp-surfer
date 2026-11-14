@@ -65,11 +65,12 @@ struct PanelTranscriptView: View {
                 .accessibilityHidden(true)
                 .padding(.bottom, -4)
             }
-            ForEach(turn.messages) { message in
-                PanelMessage(source: message.text, onOpenLink: openPanelLink)
+            // One text view for the whole reply, so a drag can select all of it.
+            if let last = turn.messages.last {
+                PanelMessage(source: turn.messages.map(\.text).joined(separator: "\n\n"), onOpenLink: openPanelLink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, Theme.Space.s)
-                    .id(message.id)
+                    .id(last.id)
             }
             ForEach(turn.errors) { error in
                 errorCallout(error, turn: turn)
@@ -142,11 +143,8 @@ struct PanelTranscriptView: View {
             NSWorkspace.shared.open(url)
             return
         }
-        if command {
-            store.openInNewTab(url, from: tab, select: true)
-        } else {
-            store.navigateSelected(to: url)
-        }
+        // A link in a reply always opens beside the page it was asked about. Command opens it in the background.
+        store.openInNewTab(url, from: tab, select: !command)
     }
 
     /// “Working for 3s” / “Worked for 11s”, then the reasoning, each browser action, and the pages it opened.

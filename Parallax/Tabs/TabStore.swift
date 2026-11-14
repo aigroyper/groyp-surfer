@@ -89,10 +89,8 @@ final class TabStore: ObservableObject, TabHost {
     private var trackerObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
-    /// The one background tab left playing. Every other hidden tab has its media suspended.
-    private var backgroundAudioID: UUID?
-    /// Newest deselect that was allowed to keep playing. Older callbacks cannot steal it.
-    private var backgroundAudioSerial = 0
+    /// Background tabs that were playing when they were left. They keep playing; every other hidden tab has its media suspended.
+    private var backgroundAudioIDs = Set<UUID>()
     private var terminateObserver: NSObjectProtocol?
     /// Called instead of closing when the only tab left is a start page (the live app quits).
     /// Nil keeps the old behaviour of leaving a fresh start page, which tests rely on.
@@ -279,7 +277,7 @@ final class TabStore: ObservableObject, TabHost {
             scheduleSave()
             if let previous { park(previous) }
         }
-        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        backgroundAudioIDs.remove(tab.id)
         tab.resumeFromHidden()
         tab.activate()
     }
@@ -403,7 +401,7 @@ final class TabStore: ObservableObject, TabHost {
             quit()
             return
         }
-        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        backgroundAudioIDs.remove(tab.id)
         tab.rememberInteraction()
         if let record = tab.sessionRecord() {
             closedTabs.append(ClosedTab(url: record.url, title: record.title, index: index, pinned: record.pinned,
@@ -494,7 +492,7 @@ final class TabStore: ObservableObject, TabHost {
     @discardableResult
     func release(_ tab: BrowserTab) -> Bool {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return false }
-        if backgroundAudioID == tab.id { backgroundAudioID = nil }
+        backgroundAudioIDs.remove(tab.id)
         let wasSelected = tab.id == selectedID
         tabs.remove(at: index)
         tab.onSessionRelevantChange = nil
@@ -531,39 +529,35 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
-    /// Speaker icon for the visible tab, and a check that the one background player is still going.
+    /// Speaker icon for the visible tab and for background players.
     /// Hidden quiet tabs are not asked. That request would wake a suspended web process.
+    /// A background player that goes quiet is not suspended: the gap between songs, a buffer,
+    /// or a pause from the media keys would otherwise stop it for good.
     func sampleVisibleAudio() {
         if let selected = selectedTab, !selected.isStartPage {
             selected.refreshAudible()
         }
-        guard let id = backgroundAudioID, id != selectedID,
-              let tab = tabs.first(where: { $0.id == id }) else { return }
-        tab.refreshAudible { [weak self] playing in
-            guard let self, self.backgroundAudioID == id else { return }
-            if !playing {
-                self.backgroundAudioID = nil
-                tab.suspendBecauseHidden()
-            }
+        for tab in tabs where backgroundAudioIDs.contains(tab.id) && tab.id != selectedID {
+            tab.refreshAudible()
         }
     }
 
-    /// A deselected tab keeps playing only when it was already playing, and only one of those.
-    private func park(_ tab: BrowserTab) {
-        backgroundAudioSerial += 1
-        let serial = backgroundAudioSerial
+    /// A deselected tab keeps playing when it was playing. A quiet tab is checked once more
+    /// shortly after, so a video that was buffering or a play clicked just before switching is not frozen.
+    private func park(_ tab: BrowserTab, recheck: Bool = true) {
         tab.refreshAudible { [weak self] playing in
-            guard let self, self.selectedID != tab.id else { return }
-            if playing, serial >= self.backgroundAudioSerial {
-                if let old = self.backgroundAudioID, old != tab.id,
-                   let other = self.tabs.first(where: { $0.id == old }) {
-                    other.suspendBecauseHidden()
-                }
-                self.backgroundAudioID = tab.id
-                self.backgroundAudioSerial = serial
+            guard let self, self.selectedID != tab.id, self.tabs.contains(where: { $0.id == tab.id }) else { return }
+            if playing {
+                self.backgroundAudioIDs.insert(tab.id)
                 tab.resumeFromHidden()
-            } else {
-                if self.backgroundAudioID == tab.id { self.backgroundAudioID = nil }
+            } else if recheck {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.selectedID != tab.id else { return }
+                        self.park(tab, recheck: false)
+                    }
+                }
+            } else if !self.backgroundAudioIDs.contains(tab.id) {
                 tab.suspendBecauseHidden()
             }
         }

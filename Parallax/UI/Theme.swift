@@ -77,6 +77,7 @@ enum Theme {
     static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
     static let textSecondaryNS = adaptiveNS(dark: 0xA1A1A1, light: 0x4F4F4F)
     static let textTertiaryNS = adaptiveNS(dark: 0x858585, light: 0x666666)
+    static let surfaceRaisedNS = adaptiveNS(dark: 0x18181A, light: 0xE6E6E4)
 
     private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
         Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))
