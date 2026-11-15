@@ -194,7 +194,7 @@ struct AddressBar: View {
         }
     }
 
-    /// Empty new-tab field has no mark. A page still shows lock, globe, or warning.
+    /// Empty new-tab field has no mark. A web page shows the site info button.
     private var showsLeadingIcon: Bool {
         if focused && text != displayText {
             if case .empty = classification { return false }
@@ -212,18 +212,13 @@ struct AddressBar: View {
             case .empty: EmptyView()
             }
         } else if let url = tab.displayURL {
-            if tab.loadError?.isSecurityError == true {
+            if SiteHost.key(for: url) != nil {
+                SiteInfoButton(store: store, tab: tab, url: url)
+            } else if tab.loadError?.isSecurityError == true {
                 Image(systemName: "lock.slash.fill").foregroundStyle(Theme.danger)
                     .help("Connection blocked")
-            } else if GrokLink.isGrok(url) {
-                Image(systemName: "sparkle").foregroundStyle(Theme.glowDiagonal)
-            } else if url.scheme == "https" {
-                Image(systemName: tab.hasOnlySecureContent || tab.isLoading ? "lock.fill" : "lock.open.fill")
-                    .foregroundStyle(Theme.textSecondary)
-                    .help(tab.hasOnlySecureContent || tab.isLoading ? "Secure connection" : "Some content on this page isn’t secure")
             } else {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                    .help("Not secure: this page uses plain HTTP")
+                Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
             }
         }
     }

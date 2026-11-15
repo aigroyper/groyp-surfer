@@ -1,0 +1,348 @@
+import SwiftUI
+import WebKit
+
+/// Button at the left of the address bar. Opens the site info panel: connection,
+/// per-site permissions, cookies and site data, and a link to Sites in Settings.
+struct SiteInfoButton: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    let url: URL
+    @State private var showing = false
+    @State private var hovering = false
+
+    private var connection: SiteConnection {
+        SiteConnection.of(url: url, hasOnlySecureContent: tab.hasOnlySecureContent, isLoading: tab.isLoading,
+                          securityError: tab.loadError?.isSecurityError == true)
+    }
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            icon
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(Rectangle().fill(hovering || showing ? Theme.surfaceRaised : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -3)
+        .onHover { hovering = $0 }
+        .help("View site information")
+        .accessibilityLabel("View site information. \(connection.title)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            if let host = SiteHost.key(for: url) {
+                SiteInfoPanel(store: store, tab: tab, sites: store.siteSettings, host: host,
+                              connection: connection) { showing = false }
+            }
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch connection {
+        case .blocked:
+            Image(systemName: "lock.slash.fill").foregroundStyle(Theme.danger)
+        case .insecure:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+        case .mixed:
+            Image(systemName: "lock.open.fill").foregroundStyle(Theme.warning)
+        case .secure, .local:
+            if GrokLink.isGrok(url) {
+                Image(systemName: "sparkle").foregroundStyle(Theme.glowDiagonal)
+            } else {
+                Image(systemName: "switch.2").foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
+            }
+        }
+    }
+}
+
+struct SiteInfoPanel: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var sites: SiteSettingsStore
+    let host: String
+    let connection: SiteConnection
+    let close: () -> Void
+
+    @State private var showsConnection = false
+    @State private var certificate: CertificateSummary?
+    @State private var cookieCount: Int?
+    @State private var confirmingClear = false
+    @State private var cleared = false
+    @State private var needsReload = false
+
+    private var policy: SitePolicy { sites.policy(for: host) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider().overlay(Theme.stroke)
+            connectionSection
+            Divider().overlay(Theme.stroke)
+            permissionsSection
+            Divider().overlay(Theme.stroke)
+            dataSection
+        }
+        .frame(width: 340)
+        .background(Theme.surface)
+        .onAppear {
+            certificate = CertificateSummary.of(tab.webView)
+            countCookies()
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(host)
+                .font(.dataMono(TypeScale.callout, .semibold))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 8)
+            ChromeButton(symbol: "xmark", help: "Close", size: 22, action: close)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+    }
+
+    // MARK: Connection
+
+    private var connectionSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { showsConnection.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: connection.symbol)
+                        .foregroundStyle(connection.isWarning ? (connection == .blocked ? Theme.danger : Theme.warning) : Theme.textSecondary)
+                        .frame(width: 18)
+                    Text(connection.title)
+                        .font(.ui(TypeScale.body, .medium))
+                        .foregroundStyle(Theme.text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                        .rotationEffect(.degrees(showsConnection ? 90 : 0))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SiteInfoRowStyle())
+            if showsConnection {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(connection.detail)
+                        .font(.ui(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let certificate, connection == .secure || connection == .mixed {
+                        detailLine("Issued to", certificate.issuedTo)
+                        if let issuer = certificate.issuedBy { detailLine("Issued by", issuer) }
+                    }
+                }
+                .padding(.leading, 42).padding(.trailing, 14).padding(.bottom, 10)
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func detailLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).spaceLabel(9.5, tracking: 1.2).foregroundStyle(Theme.textTertiary)
+                .frame(width: 66, alignment: .leading)
+            Text(value).font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.text)
+                .lineLimit(2).textSelection(.enabled)
+        }
+    }
+
+    // MARK: Permissions
+
+    private var permissionsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("Permissions")
+            ForEach(SitePermissionRow.allCases) { row in
+                rowLayout(symbol: row.symbol, title: row.title) {
+                    Menu(row.choice(in: policy).label) {
+                        ForEach([SiteChoice.ask, .allow, .deny], id: \.self) { choice in
+                            Button(choice.label) { set(choice, for: row) }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .font(.ui(TypeScale.footnote))
+                    .accessibilityLabel("\(row.title): \(row.choice(in: policy).label)")
+                }
+            }
+            rowLayout(symbol: policy.audioMuted ? "speaker.slash" : "speaker.wave.2", title: "Sound") {
+                SquareSwitch(isOn: Binding(
+                    get: { !sites.policy(for: host).audioMuted },
+                    set: { on in if on == sites.policy(for: host).audioMuted { store.toggleMute(tab) } }
+                ), label: "Sound on \(host)")
+            }
+            if tab.url?.scheme?.lowercased() == "http" || policy.allowHTTP {
+                rowLayout(symbol: "network", title: "Allow HTTP",
+                          detail: "Don’t upgrade this site to HTTPS.") {
+                    SquareSwitch(isOn: Binding(
+                        get: { sites.policy(for: host).allowHTTP },
+                        set: { sites.setAllowHTTP($0, host: host); needsReload = true }
+                    ), label: "Allow HTTP on \(host)")
+                }
+            }
+            if abs(policy.zoom - 1) > 0.01 {
+                rowLayout(symbol: "plus.magnifyingglass", title: "Zoom \(Int((policy.zoom * 100).rounded()))%") {
+                    Button("Reset") { tab.setZoom(1) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            rowLayout(symbol: "pip", title: "Picture in picture", detail: "Float the video playing on this page.") {
+                Button("Float") { close(); store.togglePictureInPicture() }
+                    .buttonStyle(SettingsButtonStyle())
+            }
+            if needsReload || hasCustomPermissions {
+                HStack(spacing: 8) {
+                    if needsReload {
+                        Button("Reload to Apply") { tab.reload(); needsReload = false }
+                            .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    }
+                    Spacer()
+                    if hasCustomPermissions {
+                        Button("Reset Permissions") { resetPermissions() }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private var hasCustomPermissions: Bool {
+        SitePermissionRow.allCases.contains { $0.choice(in: policy) != .ask }
+    }
+
+    private func set(_ choice: SiteChoice, for row: SitePermissionRow) {
+        guard row.choice(in: policy) != choice else { return }
+        if row == .popups {
+            store.setPopups(choice, host: host)
+        } else {
+            store.rememberSite(choice, kind: row.kind, host: host)
+        }
+        needsReload = true
+    }
+
+    private func resetPermissions() {
+        for row in SitePermissionRow.allCases { set(.ask, for: row) }
+    }
+
+    // MARK: Cookies and site data
+
+    private var dataSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if confirmingClear {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Clear cookies and cache for \(host) in \(store.profile.label)? You may be signed out. Saved passwords stay.")
+                        .font(.ui(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { confirmingClear = false }
+                            .buttonStyle(SettingsButtonStyle())
+                        Button("Clear") { clearData() }
+                            .buttonStyle(SettingsButtonStyle(kind: .danger))
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            } else {
+                rowLayout(symbol: "server.rack", title: "Cookies and site data", detail: cookieDetail) {
+                    Button("Clear") { confirmingClear = true }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            Button {
+                close()
+                store.showSettings(.general)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "gearshape").foregroundStyle(Theme.textSecondary).frame(width: 18)
+                    Text("Site settings").font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SiteInfoRowStyle())
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var cookieDetail: String {
+        if cleared { return "Cleared. Reload to start fresh." }
+        guard let cookieCount else { return "Counting…" }
+        switch cookieCount {
+        case 0: return "No cookies in \(store.profile.label)"
+        case 1: return "1 cookie in \(store.profile.label)"
+        default: return "\(cookieCount) cookies in \(store.profile.label)"
+        }
+    }
+
+    private func countCookies() {
+        SiteDataWiper.cookieCount(host: host, store: store.dataStore) { count in
+            cookieCount = count
+        }
+    }
+
+    private func clearData() {
+        confirmingClear = false
+        SiteDataWiper.wipe(host: host, store: store.dataStore) { _ in
+            cleared = true
+            needsReload = true
+            countCookies()
+        }
+    }
+
+    // MARK: Layout
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .spaceLabel(9.5, tracking: 1.6)
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
+    }
+
+    private func rowLayout<Trailing: View>(symbol: String, title: String, detail: String? = nil,
+                                           @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(Theme.textSecondary).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
+                if let detail {
+                    Text(detail).font(.ui(TypeScale.caption)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 7)
+    }
+}
+
+/// Full-width row that tints on hover, like the rest of the chrome.
+private struct SiteInfoRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .background(Rectangle().fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+                .onHover { hovering = $0 }
+        }
+    }
+}

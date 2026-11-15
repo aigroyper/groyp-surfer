@@ -33,6 +33,15 @@ enum SiteDataWiper {
 
         group.notify(queue: .main) { completion(box.removed) }
     }
+
+    /// Number of cookies stored for one site in a profile’s data store.
+    @MainActor
+    static func cookieCount(host: String, store: WKWebsiteDataStore, completion: @escaping (Int) -> Void) {
+        let key = SiteHost.stripWWW(host)
+        store.httpCookieStore.getAllCookies { cookies in
+            completion(cookies.filter { SiteDataMatch.sameSite($0.domain, host: key) }.count)
+        }
+    }
 }
 
 private final class ResultBox: @unchecked Sendable {
