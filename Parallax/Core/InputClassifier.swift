@@ -21,7 +21,8 @@ enum AddressInput: Equatable {
 ///     `file:`, `blob:`, `filesystem:`) → `.rejected`, even if it contains spaces.
 ///  3. `http://` / `https://` with a valid host → `.navigate` (spaces in the path are
 ///     percent-encoded). An invalid explicit http(s) URL → `.rejected`.
-///  4. Any other `scheme://…` → `.rejected` (unsupported scheme).
+///  4. `parallax://settings[/<section>]` → `.navigate` (an `InternalPage`). Any other
+///     `parallax://` address, or any other `scheme://…` → `.rejected`.
 ///  5. Input containing whitespace → `.prompt`.
 ///  6. Other well-known non-web schemes without `//` (`mailto:`, `tel:`, `about:` …) → `.rejected`.
 ///  7. A bare address → `.navigate`:
@@ -57,6 +58,12 @@ enum InputClassifier {
             if hasSlashes {
                 if lower == "http" || lower == "https" {
                     return explicitWebURL(text)
+                }
+                if lower == InternalPage.scheme {
+                    guard let url = URL(string: text), InternalPage(url: url) != nil else {
+                        return .rejected("There’s no Parallax page at that address.")
+                    }
+                    return .navigate(url)
                 }
                 return .rejected("\(lower):// links aren’t supported.")
             }

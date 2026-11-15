@@ -60,15 +60,8 @@ struct NewTabSettings: View {
                 }
             }
             .padding(16)
+            .onChange(of: newAddress) { addFailed = false }
         }
-
-        HStack {
-            Spacer()
-            Button("Restore Default Shortcuts") { settings.restoreDefaultShortcuts() }
-                .buttonStyle(SettingsButtonStyle())
-                .disabled(settings.startShortcuts == StartShortcut.defaults)
-        }
-        .onChange(of: newAddress) { addFailed = false }
     }
 
     private func add() {

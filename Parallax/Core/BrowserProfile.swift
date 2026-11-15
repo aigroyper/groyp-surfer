@@ -1,32 +1,98 @@
 import WebKit
 
-/// Personal and Work keep their own cookies and site data. Private is a throwaway store.
-enum BrowserProfile: String, Codable, Equatable {
-    case personal
-    case work
-    case `private`
+/// Which profile a window belongs to. Each local profile keeps its own cookies and site data,
+/// history, bookmarks, site permissions, settings and downloads list. Private is a throwaway
+/// store that borrows the settings of the profile it was opened from.
+///
+/// The id is the stored value: `personal` and `work` for the two profiles Parallax always had,
+/// a lowercased UUID for every profile made since, and `private` for private windows.
+struct BrowserProfile: Hashable, Codable, CustomStringConvertible {
+    let rawValue: String
+
+    init?(rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        self.rawValue = trimmed
+    }
+
+    private init(fixed: String) { rawValue = fixed }
+
+    static let personal = BrowserProfile(fixed: "personal")
+    static let work = BrowserProfile(fixed: "work")
+    static let `private` = BrowserProfile(fixed: "private")
+
+    /// A new profile id.
+    static func make() -> BrowserProfile { BrowserProfile(fixed: UUID().uuidString.lowercased()) }
 
     /// Stable id for the Work website-data store. Personal uses WebKit's default store.
     static let workIdentifier = UUID(uuidString: "A7C3E1B2-4D5F-4A6B-8C9D-0E1F2A3B4C5D")!
 
-    var label: String {
+    var isPrivate: Bool { self == .private }
+    var recordsHistory: Bool { !isPrivate }
+    var persistsSession: Bool { !isPrivate }
+
+    /// The profile's name, as shown in window titles and labels.
+    @MainActor var label: String {
+        if isPrivate { return "Private" }
+        if let name = ProfileStore.current?.info(for: self)?.name { return name }
         switch self {
-        case .personal: "Personal"
-        case .work: "Work"
-        case .private: "Private"
+        case .personal: return "Personal"
+        case .work: return "Work"
+        default: return "Profile"
         }
     }
 
-    var recordsHistory: Bool { self != .private }
-    var persistsSession: Bool { self != .private }
-
-    /// A new private store on every call. Personal and Work return the shared persistent store.
-    func makeDataStore() -> WKWebsiteDataStore {
+    /// The WebKit data-store id for this profile. Personal uses the default store and has none.
+    var dataStoreIdentifier: UUID? {
         switch self {
-        case .personal: return .default()
-        case .work: return WKWebsiteDataStore(forIdentifier: Self.workIdentifier)
-        case .private: return .nonPersistent()
+        case .personal, .private: return nil
+        case .work: return Self.workIdentifier
+        default: return UUID(uuidString: rawValue)
         }
+    }
+
+    /// A new private store on every call. Other profiles return their shared persistent store.
+    func makeDataStore() -> WKWebsiteDataStore {
+        if isPrivate { return .nonPersistent() }
+        if self == .personal { return .default() }
+        guard let id = dataStoreIdentifier else { return .nonPersistent() }
+        return WKWebsiteDataStore(forIdentifier: id)
+    }
+
+    /// Where this profile keeps one of its JSON files. Personal and Work keep the names they
+    /// always had (`history-personal.json`); newer profiles get a folder of their own.
+    func dataFile(_ base: String) -> URL {
+        switch self {
+        case .personal, .work: AppSupport.file("\(base)-\(rawValue).json")
+        default: folder.appendingPathComponent("\(base).json")
+        }
+    }
+
+    /// The folder of a profile made after Personal and Work.
+    var folder: URL {
+        AppSupport.directory.appendingPathComponent("Profiles", isDirectory: true)
+            .appendingPathComponent(rawValue, isDirectory: true)
+    }
+
+    /// The UserDefaults suite holding this profile's settings. Personal uses `.standard`.
+    var defaultsSuiteName: String? {
+        guard self != .personal, !isPrivate else { return nil }
+        return "\(Bundle.main.bundleIdentifier ?? "Parallax").profile.\(rawValue)"
+    }
+
+    var description: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        guard let profile = BrowserProfile(rawValue: value) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Empty profile id"))
+        }
+        self = profile
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 

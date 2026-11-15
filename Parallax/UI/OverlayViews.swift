@@ -183,12 +183,12 @@ struct NoticeView: View {
 // MARK: - Downloads
 
 struct DownloadsButton: View {
+    @ObservedObject var store: TabStore
     @ObservedObject var downloads: DownloadManager
-    @State private var showing = false
 
     var body: some View {
         ChromeButton(symbol: downloads.activeCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle",
-                     help: "Downloads") { showing.toggle() }
+                     help: "Downloads") { store.isDownloadsVisible.toggle() }
             .overlay(alignment: .topTrailing) {
                 if downloads.activeCount > 0 {
                     Rectangle().fill(Theme.accentInkMuted).frame(width: 7, height: 7)
@@ -196,14 +196,15 @@ struct DownloadsButton: View {
                         .offset(x: -3, y: 3)
                 }
             }
-            .popover(isPresented: $showing, arrowEdge: .bottom) {
-                DownloadsList(downloads: downloads)
+            .popover(isPresented: $store.isDownloadsVisible, arrowEdge: .bottom) {
+                DownloadsList(downloads: downloads) { store.showDownloads() }
             }
     }
 }
 
 private struct DownloadsList: View {
     @ObservedObject var downloads: DownloadManager
+    let showAll: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -229,6 +230,18 @@ private struct DownloadsList: View {
                 }
                 .frame(maxHeight: 320)
             }
+            Divider().overlay(Theme.stroke)
+            Button(action: showAll) {
+                HStack {
+                    Text("Show all downloads").font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(BrowserPageRowStyle())
         }
         .frame(width: 340)
         .background(Theme.surface)

@@ -361,14 +361,6 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(store.tabs[0].loadRequestCount, 0)
     }
 
-    func testStartPageShortcutsTargetTheRightSites() {
-        let hosts = StartShortcut.defaults.map { $0.url.host() ?? "" }
-        XCTAssertEqual(hosts, ["x.com", "www.youtube.com", "rumble.com", "open.spotify.com", "grok.com", "www.amazon.com"])
-        XCTAssertEqual(StartShortcut.defaults.last?.id, "amazon")
-        XCTAssertEqual(StartShortcut.defaults.map(\.title), ["X", "YouTube", "America First NJF", "Spotify", "Grok", "Amazon"])
-        XCTAssertTrue(StartShortcut.defaults.allSatisfy { $0.url.scheme == "https" })
-    }
-
     func testElementFullscreenIsEnabled() {
         let webView = WebViewFactory.makeWebView(configuration: nil)
         XCTAssertTrue(webView.configuration.preferences.isElementFullscreenEnabled)

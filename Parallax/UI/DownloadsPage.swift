@@ -1,0 +1,170 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// parallax://downloads — this window's downloads, by day, in a tab of its own.
+struct DownloadsPage: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var downloads: DownloadManager
+    @State private var query = ""
+
+    var body: some View {
+        BrowserPageFrame(title: "Downloads", searchPrompt: "Search downloads", query: $query) {
+            HStack(spacing: 8) {
+                Button("Open Downloads Folder") {
+                    if let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                        NSWorkspace.shared.open(folder)
+                    }
+                }
+                .buttonStyle(SettingsButtonStyle())
+                Button("Clear All") { downloads.clearFinished() }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(!downloads.items.contains { !$0.isActive })
+            }
+            .fixedSize()
+        } content: {
+            let items = filtered
+            if items.isEmpty {
+                BrowserPageEmpty(symbol: "arrow.down.circle",
+                                 text: query.isEmpty ? "Files you download will appear here." : "No downloads match “\(query)”.")
+            } else {
+                ForEach(DayLabel.group(items, date: \.started), id: \.title) { group in
+                    BrowserPageSection(title: group.title) {
+                        ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 { RowDivider() }
+                            DownloadPageRow(item: item, downloads: downloads, store: store)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var filtered: [DownloadItem] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return downloads.items }
+        return downloads.items.filter {
+            $0.filename.lowercased().contains(needle)
+                || ($0.sourceURL?.absoluteString.lowercased().contains(needle) ?? false)
+        }
+    }
+}
+
+private struct DownloadPageRow: View {
+    @ObservedObject var item: DownloadItem
+    let downloads: DownloadManager
+    let store: TabStore
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(nsImage: fileIcon)
+                .resizable()
+                .frame(width: 32, height: 32)
+                .opacity(item.state == .finished ? 1 : 0.5)
+            VStack(alignment: .leading, spacing: 4) {
+                Button { downloads.open(item) } label: {
+                    Text(item.filename)
+                        .font(.ui(TypeScale.callout, .medium))
+                        .foregroundStyle(item.state == .finished ? Theme.text : Theme.textSecondary)
+                        .strikethrough(item.state == .cancelled, color: Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
+                .disabled(item.state != .finished)
+                .help(item.state == .finished ? "Open" : "")
+                if let source = item.sourceURL {
+                    Button { openFromBrowserPage(source, store: store) } label: {
+                        Text(source.absoluteString)
+                            .font(.dataMono(TypeScale.caption))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the download’s address")
+                }
+                if item.state == .downloading {
+                    ProgressView(value: item.fraction)
+                        .progressViewStyle(.linear)
+                        .tint(Theme.accentInkMuted)
+                        .frame(maxWidth: 360)
+                }
+                Text(status)
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(statusColor)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 4) {
+                switch item.state {
+                case .finished:
+                    ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 26) { downloads.reveal(item) }
+                case .downloading, .choosingDestination:
+                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                default:
+                    EmptyView()
+                }
+                if !item.isActive {
+                    ChromeButton(symbol: "trash", help: "Remove from list (the file stays)", size: 26) {
+                        downloads.remove(item)
+                    }
+                    .opacity(hovering ? 1 : 0)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if item.state == .finished {
+                Button("Open") { downloads.open(item) }
+                Button("Show in Finder") { downloads.reveal(item) }
+            }
+            if let source = item.sourceURL {
+                Button("Copy Download Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(source.absoluteString, forType: .string)
+                }
+            }
+            if !item.isActive {
+                Divider()
+                Button("Remove from List") { downloads.remove(item) }
+            }
+        }
+    }
+
+    private var fileIcon: NSImage {
+        if let url = item.destination, item.state == .finished, FileManager.default.fileExists(atPath: url.path) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        let ext = (item.filename as NSString).pathExtension
+        return NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
+    }
+
+    private var status: String {
+        let fmt = ByteCountFormatter()
+        switch item.state {
+        case .choosingDestination: return "Choosing where to save…"
+        case .downloading:
+            let got = fmt.string(fromByteCount: item.bytesReceived)
+            return item.bytesExpected > 0 ? "\(got) of \(fmt.string(fromByteCount: item.bytesExpected))" : got
+        case .finished:
+            if let url = item.destination, !FileManager.default.fileExists(atPath: url.path) { return "Deleted" }
+            let size = item.bytesExpected > 0 ? fmt.string(fromByteCount: item.bytesExpected) + " · " : ""
+            return size + "Saved to \(item.destination?.deletingLastPathComponent().lastPathComponent ?? "disk")"
+        case .failed(let message): return "Failed — \(message)"
+        case .cancelled: return "Cancelled"
+        }
+    }
+
+    private var statusColor: Color {
+        switch item.state {
+        case .failed: Theme.danger
+        default: Theme.textTertiary
+        }
+    }
+}
+

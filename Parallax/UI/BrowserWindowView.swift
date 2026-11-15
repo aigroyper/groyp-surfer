@@ -12,6 +12,9 @@ struct BrowserWindowView: View {
             if let tab = store.selectedTab {
                 ToolbarView(store: store, tab: tab, downloads: store.downloads)
                     .zIndex(2)
+                if let bookmarks = store.bookmarks {
+                    BookmarksBarSlot(store: store, settings: store.settings, bookmarks: bookmarks)
+                }
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                 // One ZStack in both modes, so the web container keeps its identity when the layout
                 // switches. Wide windows dock the column beside the page; narrow ones float it over
@@ -52,6 +55,12 @@ struct BrowserWindowView: View {
         .background(Theme.window)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator(store: store))
+        .overlay {
+            if let target = store.bookmarkEdit, let bookmarks = store.bookmarks {
+                BookmarkEditSheet(store: store, bookmarks: bookmarks, target: target)
+                    .id(target.id)
+            }
+        }
         .overlay(alignment: .bottom) {
             NoticeView(store: store)
                 .padding(.bottom, 18)
@@ -98,6 +107,7 @@ private struct ContentArea: View {
         ZStack(alignment: .topTrailing) {
             WebContainer(webView: tab.webView, attached: !tab.coveringWithStartPage)
                 .id("web") // one container; web views are swapped inside it
+                .overlay { LinkStatusBubble(tab: tab) }
 
             Group {
                 if tab.isStartPage {
@@ -117,9 +127,26 @@ private struct ContentArea: View {
             }
             .padding(12)
 
-            if store.isSettingsVisible {
+            switch tab.internalPage {
+            case .settings:
                 SettingsPage(store: store)
                     .transition(.opacity)
+            case .history:
+                HistoryPage(store: store)
+                    .transition(.opacity)
+            case .downloads:
+                DownloadsPage(store: store, downloads: store.downloads)
+                    .transition(.opacity)
+            case .bookmarks:
+                BookmarksPage(store: store)
+                    .transition(.opacity)
+            case .profiles:
+                if let app = store.app {
+                    ProfilesPage(store: store, app: app, profiles: app.profiles)
+                        .transition(.opacity)
+                }
+            case nil:
+                EmptyView()
             }
 
             if store.addressFocused && !store.historySuggestions().isEmpty && !store.isSettingsVisible {
@@ -129,19 +156,18 @@ private struct ContentArea: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
 
+            if let job = store.printJob {
+                PrintPreviewView(store: store, job: job)
+                    .transition(.opacity)
+            }
+
             if store.isTabSearchVisible {
                 TabSearchOverlay(store: store)
             }
 
-            if store.isHistoryVisible, let history = store.history {
-                HistoryOverlay(store: store, history: history)
-            }
 
-            if store.isBookmarksVisible, let bookmarks = store.bookmarks {
-                BookmarksOverlay(store: store, bookmarks: bookmarks)
-            }
         }
-        .animation(.easeOut(duration: 0.15), value: store.isSettingsVisible)
+        .animation(.easeOut(duration: 0.15), value: tab.internalPage)
         .animation(.easeOut(duration: 0.15), value: tab.isStartPage)
         .animation(.easeOut(duration: 0.15), value: store.isFindBarVisible)
     }
@@ -212,11 +238,20 @@ private struct WindowConfigurator: NSViewRepresentable {
         }
 
         private func applyTitle(_ window: NSWindow, store: TabStore) {
-            switch store.profile {
-            case .personal: window.title = "Parallax"
-            case .work: window.title = "Parallax — Work"
-            case .private: window.title = "Parallax — Private"
-            }
+            window.title = MainActor.assumeIsolated { AppModel.windowTitle(for: store) }
+        }
+    }
+}
+
+/// The bookmarks bar, shown while the setting is on (⇧⌘B).
+private struct BookmarksBarSlot: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    let bookmarks: BookmarkStore
+
+    var body: some View {
+        if settings.showBookmarksBar {
+            BookmarksBar(store: store, bookmarks: bookmarks)
         }
     }
 }

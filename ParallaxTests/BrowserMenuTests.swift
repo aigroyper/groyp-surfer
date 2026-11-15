@@ -1,0 +1,183 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Parallax
+
+/// The ⋮ browser menu and the `parallax://settings` address.
+@MainActor
+final class BrowserMenuTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private let suite = "parallax.tests.browser-menu"
+
+    override func setUp() async throws {
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private func makeStore() -> TabStore {
+        let settings = BrowserSettings(defaults: defaults)
+        settings.blockYouTubeAds = false
+        settings.blockPrimeVideoAds = false
+        return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
+    }
+
+    // MARK: Parsing
+
+    func testSettingsAddressesParse() {
+        XCTAssertEqual(InternalPage(url: URL(string: "parallax://settings")!), .settings(.general))
+        XCTAssertEqual(InternalPage(url: URL(string: "parallax://settings/")!), .settings(.general))
+        XCTAssertEqual(InternalPage(url: URL(string: "PARALLAX://Settings/General")!), .settings(.general))
+        XCTAssertEqual(InternalPage(url: URL(string: "parallax://settings/new-tab")!), .settings(.newTab))
+        XCTAssertNil(InternalPage(url: URL(string: "parallax://settings/nope")!))
+        XCTAssertNil(InternalPage(url: URL(string: "parallax://settings/new-tab/extra")!))
+        XCTAssertEqual(InternalPage(url: URL(string: "parallax://history")!), .history)
+        XCTAssertEqual(InternalPage(url: URL(string: "parallax://downloads/")!), .downloads)
+        XCTAssertNil(InternalPage(url: URL(string: "parallax://history/extra")!))
+        XCTAssertNil(InternalPage(url: URL(string: "parallax://flags")!))
+        XCTAssertNil(InternalPage(url: URL(string: "https://settings")!))
+    }
+
+    func testEveryPageRoundTripsThroughItsURL() {
+        for page in SettingsTab.allCases.map(InternalPage.settings) + [.history, .downloads, .bookmarks] {
+            XCTAssertEqual(InternalPage(url: page.url), page)
+        }
+        XCTAssertEqual(InternalPage.settings(.general).url.absoluteString, "parallax://settings")
+    }
+
+    func testAddressBarAcceptsOnlyKnownParallaxPages() {
+        XCTAssertEqual(InputClassifier.classify("parallax://settings"), .navigate(URL(string: "parallax://settings")!))
+        XCTAssertEqual(InputClassifier.classify("  parallax://settings/new-tab "),
+                       .navigate(URL(string: "parallax://settings/new-tab")!))
+        guard case .rejected = InputClassifier.classify("parallax://nowhere") else {
+            return XCTFail("unknown parallax:// page should be rejected")
+        }
+        guard case .rejected = InputClassifier.classify("parallax://settings/nope") else {
+            return XCTFail("unknown settings section should be rejected")
+        }
+    }
+
+    // MARK: Store
+
+    func testTypingSettingsAddressOpensSettingsWithoutLoadingThePage() {
+        let store = makeStore()
+        let tab = store.selectedTab!
+        store.submitAddress("parallax://settings/new-tab")
+        XCTAssertTrue(store.isSettingsVisible)
+        XCTAssertEqual(store.settingsTab, .newTab)
+        XCTAssertEqual(store.internalPage, .settings(.newTab))
+        XCTAssertNil(tab.requestedURL, "parallax:// must never reach WebKit")
+
+        store.settingsTab = .general
+        XCTAssertEqual(store.internalPage?.url.absoluteString, "parallax://settings")
+    }
+
+    func testNavigatingAwayFromSettingsClosesIt() {
+        let store = makeStore()
+        store.submitAddress("parallax://settings")
+        XCTAssertTrue(store.isSettingsVisible)
+        store.submitAddress("https://example.com")
+        XCTAssertFalse(store.isSettingsVisible)
+        XCTAssertNil(store.internalPage)
+    }
+
+    // MARK: Settings tab
+
+    func testSettingsOpensInItsOwnTabAndIsReused() {
+        let store = makeStore()
+        let page = store.newTab(url: URL(string: "https://example.com")!, focusAddressBar: false)
+        XCTAssertFalse(page.isStartPage)
+        let before = store.tabs.count
+
+        store.showSettings()
+        XCTAssertEqual(store.tabs.count, before + 1, "a page tab is not covered; Settings gets a new tab")
+        let settingsTab = store.selectedTab!
+        XCTAssertEqual(settingsTab.internalPage, .settings(.general))
+        XCTAssertEqual(settingsTab.displayTitle, "Settings")
+        XCTAssertNil(page.internalPage)
+
+        store.select(page)
+        XCTAssertFalse(store.isSettingsVisible, "Settings belongs to its tab, not the window")
+        XCTAssertNil(store.internalPage)
+
+        store.showSettings(.newTab)
+        XCTAssertEqual(store.tabs.count, before + 1, "the open Settings tab is reused")
+        XCTAssertTrue(store.selectedTab === settingsTab)
+        XCTAssertEqual(store.internalPage, .settings(.newTab))
+    }
+
+    func testSettingsUsesABlankNewTab() {
+        let store = makeStore()
+        XCTAssertTrue(store.selectedTab!.isStartPage)
+        store.showSettings()
+        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertTrue(store.isSettingsVisible)
+    }
+
+    func testTypedAddressTurnsTheSelectedTabIntoSettings() {
+        let store = makeStore()
+        let page = store.newTab(url: URL(string: "https://example.com")!, focusAddressBar: false)
+        let before = store.tabs.count
+        store.submitAddress("parallax://settings")
+        XCTAssertEqual(store.tabs.count, before)
+        XCTAssertNotNil(page.internalPage)
+
+        store.hideSettings()
+        XCTAssertNil(page.internalPage)
+        XCTAssertEqual(page.displayURL?.host(), "example.com", "the page under Settings stayed")
+    }
+
+    func testClosingTheLastTabWhileItShowsSettingsDoesNotQuit() {
+        let store = makeStore()
+        var quit = false
+        store.onCloseLastStartPage = { quit = true }
+        store.showSettings()
+        store.closeSelected()
+        XCTAssertFalse(quit)
+        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertFalse(store.isSettingsVisible)
+    }
+
+    func testHistoryAndDownloadsOpenInTheirOwnReusedTabs() {
+        let store = makeStore()
+        store.newTab(url: URL(string: "https://example.com")!, focusAddressBar: false)
+        let before = store.tabs.count
+
+        store.showDownloads()
+        XCTAssertEqual(store.tabs.count, before + 1)
+        let downloadsTab = store.selectedTab!
+        XCTAssertEqual(downloadsTab.internalPage, .downloads)
+        XCTAssertEqual(downloadsTab.displayTitle, "Downloads")
+        XCTAssertEqual(store.internalPage?.url.absoluteString, "parallax://downloads")
+        XCTAssertFalse(store.isSettingsVisible)
+
+        store.showSettings()
+        XCTAssertEqual(store.tabs.count, before + 2, "Settings does not take over the Downloads tab")
+        store.showDownloads()
+        XCTAssertTrue(store.selectedTab === downloadsTab)
+        XCTAssertEqual(store.tabs.count, before + 2)
+    }
+
+    func testPrivateWindowsHaveNoHistoryPage() {
+        let store = makeStore()
+        if store.history == nil {
+            store.showHistory()
+            XCTAssertNil(store.selectedTab?.internalPage)
+        }
+        store.submitAddress("parallax://history")
+        XCTAssertEqual(store.selectedTab?.internalPage, .history, "typed address still shows the page (with a note)")
+    }
+
+    // MARK: Menu
+
+    func testMenuPanelRendersOnStartPage() {
+        let store = makeStore()
+        let host = NSHostingView(rootView: BrowserMenuPanel(store: store, tab: store.selectedTab!) {})
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 200)
+        XCTAssertEqual(host.fittingSize.width, 300, accuracy: 1)
+    }
+}

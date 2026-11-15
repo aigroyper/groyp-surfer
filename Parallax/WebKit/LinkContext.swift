@@ -2,8 +2,8 @@ import AppKit
 import ImageIO
 import WebKit
 
-/// Right-click: link, image, selected text, or a video.
-/// The listener runs in the isolated world, so the page cannot post a fake address.
+/// Right-click and link hover. The listener runs in the isolated world, so the page cannot post a
+/// fake address. `PageContextMenu` turns the hit into the menu WebKit is about to show.
 enum LinkContext {
     static let handlerName = "parallaxLink"
     struct Hit {
@@ -11,6 +11,11 @@ enum LinkContext {
         var image: URL?
         var selection: String
         var video: Bool
+        var linkText: String = ""
+        var editable: Bool = false
+
+        /// Nothing under the pointer but the page itself: Chrome's Back / Reload / Save As menu.
+        var isPage: Bool { link == nil && image == nil && selection.isEmpty && !video && !editable }
     }
 
     static let pageSource = """
@@ -21,6 +26,10 @@ enum LinkContext {
         if (!value) return "";
         try { return new URL(value, document.baseURI).href; } catch (e) { return ""; }
       }
+      function post(message) {
+        try { webkit.messageHandlers.parallaxLink.postMessage(message); } catch (e) {}
+      }
+      // The native menu still opens. The app rewrites it from this hit just before it shows.
       document.addEventListener("contextmenu", (event) => {
         const node = event.target;
         const closest = (sel) => (node && node.closest ? node.closest(sel) : null);
@@ -29,6 +38,7 @@ enum LinkContext {
         const videoNode = closest("video");
         let href = abs(linkNode && linkNode.href);
         if (!/^https?:/i.test(href)) href = "";
+        const text = href ? String(linkNode.innerText || linkNode.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 500) : "";
         let image = "";
         if (imageNode) {
           image = abs(imageNode.currentSrc || imageNode.src || "");
@@ -37,16 +47,26 @@ enum LinkContext {
           } else if (!/^https?:/i.test(image)) image = "";
         }
         const selection = String(window.getSelection ? window.getSelection().toString() : "").replace(/\\s+/g, " ").trim().slice(0, 500);
+        const editable = !!(closest("input, textarea, select") || (node && node.isContentEditable));
         document.querySelectorAll("[data-px-context]").forEach((item) => item.removeAttribute("data-px-context"));
         if (videoNode) videoNode.setAttribute("data-px-context", "1");
-        if (!href && !image && !selection && !videoNode) return;
-        event.preventDefault();
-        try {
-          webkit.messageHandlers.parallaxLink.postMessage({
-            type: "context", href: href, image: image, selection: selection, video: !!videoNode
-          });
-        } catch (e) {}
+        post({ type: "context", href: href, text: text, image: image, selection: selection,
+               video: !!videoNode, editable: editable });
       }, true);
+      // Link hover: the window shows the address in a status bubble, like Chrome.
+      let hovered = "";
+      function hover(href) {
+        if (href === hovered) return;
+        hovered = href;
+        post({ type: "hover", href: href });
+      }
+      document.addEventListener("mouseover", (event) => {
+        const node = event.target;
+        const linkNode = node && node.closest ? node.closest("a[href]") : null;
+        hover(linkNode ? abs(linkNode.href).slice(0, 2048) : "");
+      }, true);
+      document.addEventListener("mouseout", (event) => { if (!event.relatedTarget) hover(""); }, true);
+      window.addEventListener("pagehide", () => hover(""), true);
     })();
     """
 
@@ -55,48 +75,22 @@ enum LinkContext {
     }
 
     static func hit(from body: [String: Any]) -> Hit? {
+        guard (body["type"] as? String) ?? "context" == "context" else { return nil }
         let link = webURL(body["href"] as? String)
         let image = imageURL(body["image"] as? String)
         let selection = ((body["selection"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let video = (body["video"] as? Bool) == true
-        guard link != nil || image != nil || !selection.isEmpty || video else { return nil }
-        return Hit(link: link, image: image, selection: String(selection.prefix(500)), video: video)
+        let text = ((body["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Hit(link: link, image: image, selection: String(selection.prefix(500)), video: video,
+                   linkText: link == nil ? "" : String(text.prefix(500)),
+                   editable: (body["editable"] as? Bool) == true)
     }
 
-    @MainActor
-    static func present(_ hit: Hit, from opener: BrowserTab, host: TabHost?) {
-        let menu = NSMenu()
-        let actions = LinkMenuActions(hit: hit, opener: opener, host: host)
-        var items: [NSMenuItem] = []
-        func add(_ title: String, _ action: Selector) {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = actions
-            items.append(item)
-        }
-        if hit.link != nil {
-            add("Open Link in New Tab", #selector(LinkMenuActions.openTab(_:)))
-            add("Open Link in New Window", #selector(LinkMenuActions.openWindow(_:)))
-            add("Copy Link", #selector(LinkMenuActions.copyLink(_:)))
-        }
-        if hit.image != nil {
-            if !items.isEmpty { items.append(.separator()) }
-            add("Open Image in New Tab", #selector(LinkMenuActions.openImage(_:)))
-            add("Copy Image", #selector(LinkMenuActions.copyImage(_:)))
-            add("Save Image…", #selector(LinkMenuActions.saveImage(_:)))
-            add("Copy Image Address", #selector(LinkMenuActions.copyImageAddress(_:)))
-        }
-        if hit.video {
-            if !items.isEmpty { items.append(.separator()) }
-            add("Picture in Picture", #selector(LinkMenuActions.pictureInPicture(_:)))
-        }
-        if !hit.selection.isEmpty {
-            if !items.isEmpty { items.append(.separator()) }
-            add(searchTitle(hit.selection), #selector(LinkMenuActions.search(_:)))
-        }
-        guard !items.isEmpty else { return }
-        menu.items = items
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        _ = actions
+    /// The address a hover message names, or nil when the pointer left the link.
+    static func hoverText(from body: [String: Any]) -> String? {
+        guard body["type"] as? String == "hover",
+              let href = body["href"] as? String, !href.isEmpty else { return nil }
+        return String(href.prefix(2048))
     }
 
     private static func webURL(_ text: String?) -> URL? {
@@ -112,7 +106,7 @@ enum LinkContext {
         return url
     }
 
-    private static func searchTitle(_ text: String) -> String {
+    static func searchTitle(_ text: String) -> String {
         let collapsed = text.replacingOccurrences(of: "\n", with: " ")
         let shown = collapsed.count > 40 ? String(collapsed.prefix(40)) + "…" : collapsed
         return "Search the Web for “\(shown)”"
@@ -120,7 +114,7 @@ enum LinkContext {
 }
 
 @MainActor
-private final class LinkMenuActions: NSObject {
+final class LinkMenuActions: NSObject {
     let hit: LinkContext.Hit
     let opener: BrowserTab
     weak var host: TabHost?

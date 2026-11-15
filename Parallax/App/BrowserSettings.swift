@@ -29,17 +29,11 @@ struct StartShortcut: Codable, Identifiable, Equatable {
     var title: String
     var url: URL
 
-    static let defaults: [StartShortcut] = [
-        StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
-        StartShortcut(id: "youtube", title: "YouTube", url: URL(string: "https://www.youtube.com/")!),
-        StartShortcut(id: "americafirst", title: "America First NJF", url: URL(string: "https://rumble.com/c/nickjfuentes/livestreams?e9s=src_v1_sa")!),
-        StartShortcut(id: "spotify", title: "Spotify", url: URL(string: "https://open.spotify.com/")!),
-        StartShortcut(id: "grok", title: "Grok", url: URL(string: "https://grok.com/")!),
-        StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
-    ]
+    /// The new-tab page starts empty. You add your own tiles in Settings ▸ New Tab.
+    static let defaults: [StartShortcut] = []
 
-    /// Bump when `defaults` changes so a stock saved list picks up the new tiles once.
-    static let defaultsRevision = 2
+    /// Bump when `defaults` changes. Revision 3 removed the built-in tiles.
+    static let defaultsRevision = 3
 
     static let maxCount = 12
 
@@ -74,37 +68,39 @@ struct StartShortcut: Codable, Identifiable, Equatable {
         return StartShortcut(id: UUID().uuidString, title: name, url: url)
     }
 
-    /// The original built-in ids, before America First, Spotify, and Grok.
-    private static let legacyIDs: Set<String> = ["x", "youtube", "amazon"]
+    /// Ids of the tiles Parallax used to add by itself. Tiles you added have UUID ids.
+    static let retiredBuiltInIDs: Set<String> = ["x", "youtube", "americafirst", "spotify", "grok", "amazon"]
 
-    /// A saved list that is only the original three tiles, plus an optional America First tile,
-    /// adopts the current defaults. Any other custom tile is left as the user arranged it.
-    static func replacingLegacyDefaults(_ saved: [StartShortcut]) -> [StartShortcut] {
-        let stock = saved.allSatisfy { legacyIDs.contains($0.id) || $0.usesAFMark }
-        let alreadyCurrent = saved.contains { $0.id == "americafirst" || $0.id == "spotify" || $0.id == "grok" }
-        if stock && !saved.isEmpty && !alreadyCurrent { return defaults }
-        return saved
+    /// Drops the old built-in tiles from a saved list and keeps every tile you added, in order.
+    static func removingRetiredDefaults(_ saved: [StartShortcut]) -> [StartShortcut] {
+        saved.filter { !retiredBuiltInIDs.contains($0.id) }
     }
 }
 
 /// User-facing browser settings, persisted in UserDefaults.
 @MainActor
 final class BrowserSettings: ObservableObject {
+    /// This profile's own settings (search engine, new tab, blocking, bookmarks bar, chats).
     private let defaults: UserDefaults
+    /// App-wide settings shared by every profile: appearance, restore, and the assistant setup.
+    private let shared: UserDefaults
     private let secrets: AssistantSecretStore
 
-    @Published var restoreTabsOnLaunch: Bool { didSet { defaults.set(restoreTabsOnLaunch, forKey: Keys.restore) } }
+    @Published var restoreTabsOnLaunch: Bool { didSet { shared.set(restoreTabsOnLaunch, forKey: Keys.restore); sync(\.restoreTabsOnLaunch) } }
     /// Strip and block ads on YouTube. Other sites are unchanged.
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
     /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
     /// Block a built-in list of third-party tracker hosts. The list is in the app.
     @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
+    /// The bookmarks bar under the toolbar (⇧⌘B).
+    @Published var showBookmarksBar: Bool { didSet { defaults.set(showBookmarksBar, forKey: Keys.showBookmarksBar) } }
     /// Sites an assistant may read, or read and change, without asking again. One set per
     /// persisted profile (`personal`, `work`); Private windows never store a grant.
     @Published private(set) var agentGrants: [String: AgentGrants] {
         didSet {
-            if let data = try? JSONEncoder().encode(agentGrants) { defaults.set(data, forKey: Keys.agentGrants) }
+            if let data = try? JSONEncoder().encode(agentGrants) { shared.set(data, forKey: Keys.agentGrants) }
+            sync(\.agentGrants)
         }
     }
 
@@ -116,38 +112,39 @@ final class BrowserSettings: ObservableObject {
     /// Engine for address-bar searches and “Search the Web for…”.
     @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
     /// Light, dark, or follow macOS.
-    @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
+    @Published var appearance: AppAppearance { didSet { shared.set(appearance.rawValue, forKey: Keys.appearance); sync(\.appearance) } }
     /// Show the assistant prompt on the new-tab page.
     @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
     /// Collapsible assistant column.
-    @Published var assistantPanelOpen: Bool { didSet { defaults.set(assistantPanelOpen, forKey: Keys.panelOpen) } }
+    @Published var assistantPanelOpen: Bool { didSet { shared.set(assistantPanelOpen, forKey: Keys.panelOpen); sync(\.assistantPanelOpen) } }
     /// Width of the assistant card, set by dragging its left edge. Clamped to `assistantPanelWidths`.
     @Published var assistantPanelWidth: Double {
-        didSet { defaults.set(assistantPanelWidth, forKey: Keys.assistantPanelWidth) }
+        didSet { shared.set(assistantPanelWidth, forKey: Keys.assistantPanelWidth); sync(\.assistantPanelWidth) }
     }
     static let assistantPanelWidths: ClosedRange<Double> = 320...560
     static let defaultAssistantPanelWidth: Double = 400
     /// `grok`, `claude`, `local`, or empty when the column has not connected.
-    @Published var assistantBackend: String { didSet { defaults.set(assistantBackend, forKey: Keys.assistantBackend) } }
+    @Published var assistantBackend: String { didSet { shared.set(assistantBackend, forKey: Keys.assistantBackend); sync(\.assistantBackend) } }
     /// Grok Build model id. One of `GrokLaunch.models`.
-    @Published var assistantGrokModel: String { didSet { defaults.set(assistantGrokModel, forKey: Keys.assistantGrokModel) } }
+    @Published var assistantGrokModel: String { didSet { shared.set(assistantGrokModel, forKey: Keys.assistantGrokModel); sync(\.assistantGrokModel) } }
     /// Grok Build reasoning effort. Empty leaves the model's own default. One of `GrokLaunch.efforts`.
-    @Published var assistantGrokEffort: String { didSet { defaults.set(assistantGrokEffort, forKey: Keys.assistantGrokEffort) } }
+    @Published var assistantGrokEffort: String { didSet { shared.set(assistantGrokEffort, forKey: Keys.assistantGrokEffort); sync(\.assistantGrokEffort) } }
     /// Claude Code model alias. One of `ClaudeLaunch.models`; `default` omits the flag.
-    @Published var assistantClaudeModel: String { didSet { defaults.set(assistantClaudeModel, forKey: Keys.assistantClaudeModel) } }
+    @Published var assistantClaudeModel: String { didSet { shared.set(assistantClaudeModel, forKey: Keys.assistantClaudeModel); sync(\.assistantClaudeModel) } }
     /// Claude Code effort. Empty leaves Claude Code's own default. One of `ClaudeLaunch.efforts`.
-    @Published var assistantClaudeEffort: String { didSet { defaults.set(assistantClaudeEffort, forKey: Keys.assistantClaudeEffort) } }
+    @Published var assistantClaudeEffort: String { didSet { shared.set(assistantClaudeEffort, forKey: Keys.assistantClaudeEffort); sync(\.assistantClaudeEffort) } }
     /// OpenAI-compatible base URL on this Mac. The bridge refuses any other host.
-    @Published var assistantLocalURL: String { didSet { defaults.set(assistantLocalURL, forKey: Keys.assistantLocalURL) } }
+    @Published var assistantLocalURL: String { didSet { shared.set(assistantLocalURL, forKey: Keys.assistantLocalURL); sync(\.assistantLocalURL) } }
     /// Model id sent to the local server.
-    @Published var assistantLocalModel: String { didSet { defaults.set(assistantLocalModel, forKey: Keys.assistantLocalModel) } }
+    @Published var assistantLocalModel: String { didSet { shared.set(assistantLocalModel, forKey: Keys.assistantLocalModel); sync(\.assistantLocalModel) } }
     /// Optional bearer token for the local server. Sent only to that loopback address.
     /// Kept in the keychain; defaults only records whether one is saved.
     @Published var assistantLocalKey: String {
         didSet {
             guard assistantLocalKey != oldValue else { return }
             secrets.write(assistantLocalKey)
-            defaults.set(!assistantLocalKey.isEmpty, forKey: Keys.assistantLocalKeySaved)
+            shared.set(!assistantLocalKey.isEmpty, forKey: Keys.assistantLocalKeySaved)
+            sync(\.assistantLocalKey)
         }
     }
     /// CLI session for the panel that is open now. Empty starts a new conversation.
@@ -155,7 +152,7 @@ final class BrowserSettings: ObservableObject {
     @Published var assistantSessionID = ""
     static let defaultLocalEndpoint = "http://127.0.0.1:11434/v1"
     /// Hidden note prepended to the first message of a chat. Empty sends nothing extra.
-    @Published var assistantPreamble: String { didSet { defaults.set(assistantPreamble, forKey: Keys.assistantPreamble) } }
+    @Published var assistantPreamble: String { didSet { shared.set(assistantPreamble, forKey: Keys.assistantPreamble); sync(\.assistantPreamble) } }
     /// Link tiles on the new-tab page, in display order.
     @Published var startShortcuts: [StartShortcut] {
         didSet { defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts) }
@@ -189,45 +186,52 @@ final class BrowserSettings: ObservableObject {
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let blockTrackers = "settings.trackers.block"
+        static let showBookmarksBar = "settings.bookmarks.showBar"
         /// Old single list shared by every profile. Migrated into `agentGrants`.
         static let allowedHosts = "settings.agent.allowedHosts"
         static let agentGrants = "settings.agent.grants"
     }
 
-    init(defaults: UserDefaults = .standard, secrets: AssistantSecretStore? = nil) {
+    /// `defaults` holds this profile's settings, `shared` the app-wide ones. They are the same
+    /// store for Personal (`.standard`) and for a lone settings object in tests.
+    init(defaults: UserDefaults = .standard, shared: UserDefaults? = nil, secrets: AssistantSecretStore? = nil) {
+        let shared = shared ?? defaults
         self.defaults = defaults
-        self.secrets = secrets ?? (defaults === UserDefaults.standard
-            ? KeychainAssistantSecrets() : EphemeralAssistantSecrets(owner: defaults))
+        self.shared = shared
+        self.secrets = secrets ?? (shared === UserDefaults.standard
+            ? KeychainAssistantSecrets() : EphemeralAssistantSecrets(owner: shared))
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
-        restoreTabsOnLaunch = bool(Keys.restore, true)
-        appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
+        func sharedBool(_ key: String, _ fallback: Bool) -> Bool { shared.object(forKey: key) as? Bool ?? fallback }
+        restoreTabsOnLaunch = sharedBool(Keys.restore, true)
+        showBookmarksBar = bool(Keys.showBookmarksBar, true)
+        appearance = shared.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
-        assistantPanelOpen = bool(Keys.panelOpen, false)
-        let savedWidth = defaults.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
+        assistantPanelOpen = sharedBool(Keys.panelOpen, false)
+        let savedWidth = shared.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
         assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
-        assistantBackend = defaults.string(forKey: Keys.assistantBackend) ?? ""
-        assistantGrokModel = GrokLaunch.model(defaults.string(forKey: Keys.assistantGrokModel) ?? "") ?? GrokLaunch.defaultModel
-        assistantGrokEffort = GrokLaunch.effort(defaults.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""
-        assistantClaudeModel = ClaudeLaunch.model(defaults.string(forKey: Keys.assistantClaudeModel) ?? "") ?? ClaudeLaunch.defaultModel
-        assistantClaudeEffort = ClaudeLaunch.effort(defaults.string(forKey: Keys.assistantClaudeEffort) ?? "") ?? ""
-        assistantLocalURL = defaults.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
-        assistantLocalModel = defaults.string(forKey: Keys.assistantLocalModel) ?? ""
-        if let legacy = defaults.string(forKey: Keys.assistantLocalKey) {
+        assistantBackend = shared.string(forKey: Keys.assistantBackend) ?? ""
+        assistantGrokModel = GrokLaunch.model(shared.string(forKey: Keys.assistantGrokModel) ?? "") ?? GrokLaunch.defaultModel
+        assistantGrokEffort = GrokLaunch.effort(shared.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""
+        assistantClaudeModel = ClaudeLaunch.model(shared.string(forKey: Keys.assistantClaudeModel) ?? "") ?? ClaudeLaunch.defaultModel
+        assistantClaudeEffort = ClaudeLaunch.effort(shared.string(forKey: Keys.assistantClaudeEffort) ?? "") ?? ""
+        assistantLocalURL = shared.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
+        assistantLocalModel = shared.string(forKey: Keys.assistantLocalModel) ?? ""
+        if let legacy = shared.string(forKey: Keys.assistantLocalKey) {
             // Plaintext from older builds: move it into the keychain.
             assistantLocalKey = legacy
             self.secrets.write(legacy)
-            defaults.set(!legacy.isEmpty, forKey: Keys.assistantLocalKeySaved)
-            defaults.removeObject(forKey: Keys.assistantLocalKey)
-        } else if defaults.bool(forKey: Keys.assistantLocalKeySaved) {
+            shared.set(!legacy.isEmpty, forKey: Keys.assistantLocalKeySaved)
+            shared.removeObject(forKey: Keys.assistantLocalKey)
+        } else if shared.bool(forKey: Keys.assistantLocalKeySaved) {
             assistantLocalKey = self.secrets.read() ?? ""
         } else {
             assistantLocalKey = ""
         }
         // Older builds saved the CLI session here. Drop it so a relaunch starts a new chat.
         defaults.removeObject(forKey: "settings.assistant.session")
-        if defaults.object(forKey: Keys.assistantPreamble) != nil {
-            assistantPreamble = defaults.string(forKey: Keys.assistantPreamble) ?? ""
+        if shared.object(forKey: Keys.assistantPreamble) != nil {
+            assistantPreamble = shared.string(forKey: Keys.assistantPreamble) ?? ""
         } else {
             assistantPreamble = AssistantPreamble.defaultText
         }
@@ -235,29 +239,32 @@ final class BrowserSettings: ObservableObject {
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
         defaults.removeObject(forKey: "settings.agent.paused")
-        if let data = defaults.data(forKey: Keys.agentGrants),
+        if let data = shared.data(forKey: Keys.agentGrants),
            let saved = try? JSONDecoder().decode([String: AgentGrants].self, from: data) {
             agentGrants = saved
         } else {
             // Older builds kept one list that let a site be read and changed in every profile.
             // Those entries keep exactly that: full grants in Personal and Work.
-            let legacy = Set((defaults.stringArray(forKey: Keys.allowedHosts) ?? []).map { $0.lowercased() })
+            let legacy = Set((shared.stringArray(forKey: Keys.allowedHosts) ?? []).map { $0.lowercased() })
             agentGrants = legacy.isEmpty ? [:] : [
                 BrowserProfile.personal.rawValue: AgentGrants(acts: legacy),
                 BrowserProfile.work.rawValue: AgentGrants(acts: legacy),
             ]
         }
-        defaults.removeObject(forKey: Keys.allowedHosts)
+        shared.removeObject(forKey: Keys.allowedHosts)
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
             .flatMap { try? JSONDecoder().decode([StartShortcut].self, from: $0) }
         if defaults.integer(forKey: Keys.shortcutsRevision) < StartShortcut.defaultsRevision {
-            startShortcuts = decoded.map(StartShortcut.replacingLegacyDefaults) ?? StartShortcut.defaults
+            startShortcuts = decoded.map(StartShortcut.removingRetiredDefaults) ?? StartShortcut.defaults
+            // didSet doesn't run in init, so save the migrated list here or the old tiles come back.
+            defaults.set(try? JSONEncoder().encode(startShortcuts), forKey: Keys.shortcuts)
             defaults.set(StartShortcut.defaultsRevision, forKey: Keys.shortcutsRevision)
         } else {
             startShortcuts = decoded ?? StartShortcut.defaults
         }
+        register()
     }
 
     /// Inserts a chat at the front and keeps the eight newest.
@@ -291,7 +298,6 @@ final class BrowserSettings: ObservableObject {
         startShortcuts.swapAt(i, j)
     }
 
-    func restoreDefaultShortcuts() { startShortcuts = StartShortcut.defaults }
 
     func agentGrants(for profile: BrowserProfile) -> AgentGrants {
         agentGrants[profile.rawValue] ?? AgentGrants()
@@ -305,6 +311,11 @@ final class BrowserSettings: ObservableObject {
         agentGrants[profile.rawValue] = grants
     }
 
+    /// Drops a deleted profile's grants.
+    func forgetAgentGrants(for profile: BrowserProfile) {
+        agentGrants[profile.rawValue] = nil
+    }
+
     /// Removes the site from every profile.
     func revokeAgent(host: String) {
         var next = agentGrants
@@ -313,6 +324,61 @@ final class BrowserSettings: ObservableObject {
             next[profile] = grants.isEmpty ? nil : grants
         }
         agentGrants = next
+    }
+
+    // MARK: Profiles
+
+    /// Live settings objects, so an app-wide change in one profile's window reaches the others.
+    private static var peers: [WeakSettings] = []
+
+    private struct WeakSettings { weak var value: BrowserSettings? }
+
+    private func register() {
+        Self.peers.removeAll { $0.value == nil }
+        Self.peers.append(WeakSettings(value: self))
+    }
+
+    /// Copies an app-wide value to every other profile's settings that share the same store.
+    private func sync<T: Equatable>(_ key: ReferenceWritableKeyPath<BrowserSettings, T>) {
+        let value = self[keyPath: key]
+        for peer in Self.peers.compactMap(\.value) where peer !== self && peer.shared === shared {
+            if peer[keyPath: key] != value { peer[keyPath: key] = value }
+        }
+    }
+
+    /// Settings that belong to one profile. Everything else in `Keys` is app-wide.
+    static let profileKeys: [String] = [
+        Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
+        Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.showBookmarksBar,
+        Keys.assistantChats,
+    ]
+
+    /// The settings of one profile on disk. Personal keeps `.standard`, as before profiles.
+    /// Work used to share Personal's settings, so the first time it gets its own suite it
+    /// starts from a copy of them. A new profile starts from the defaults, as in Chrome.
+    static func forProfile(_ profile: BrowserProfile) -> BrowserSettings {
+        guard let suite = profile.defaultsSuiteName, let own = UserDefaults(suiteName: suite) else {
+            return BrowserSettings()
+        }
+        let seededKey = "settings.profile.seeded"
+        if profile == .work, !own.bool(forKey: seededKey) {
+            for key in profileKeys {
+                if let value = UserDefaults.standard.object(forKey: key) { own.set(value, forKey: key) }
+            }
+        }
+        own.set(true, forKey: seededKey)
+        return BrowserSettings(defaults: own, shared: .standard)
+    }
+
+    /// A new profile's settings kept in memory, sharing this object's app-wide store. For tests.
+    func makeEphemeralProfileSettings() -> BrowserSettings {
+        BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!,
+                        shared: shared, secrets: secrets)
+    }
+
+    /// Clears one profile's settings from a store that also holds app-wide ones.
+    static func removeProfileValues(from defaults: UserDefaults) {
+        for key in profileKeys { defaults.removeObject(forKey: key) }
     }
 }
 

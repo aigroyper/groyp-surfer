@@ -7,22 +7,28 @@ struct ToolbarView: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ChromeButton(symbol: "chevron.left", help: "Back (⌘[)", isEnabled: tab.canGoBack) { tab.goBack() }
+            // Back from a browser page (Settings, History, Downloads) returns to the page it covers.
+            ChromeButton(symbol: "chevron.left", help: "Back (⌘[)",
+                         isEnabled: tab.canGoBack || (tab.internalPage != nil && !tab.isStartPage)) {
+                tab.internalPage != nil ? store.closeInternalPage() : tab.goBack()
+            }
+            .historyMenu(store: store, tab: tab, forward: false)
             ChromeButton(symbol: "chevron.right", help: "Forward (⌘])", isEnabled: tab.canGoForward) { tab.goForward() }
+                .historyMenu(store: store, tab: tab, forward: true)
             ChromeButton(symbol: tab.isLoading ? "xmark" : "arrow.clockwise",
                          help: tab.isLoading ? "Stop (⌘.)" : "Reload (⌘R)",
-                         isEnabled: !tab.isStartPage) {
+                         isEnabled: !tab.isStartPage && tab.internalPage == nil) {
                 tab.isLoading ? tab.stop() : tab.reload()
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
-            if let bookmarks = store.bookmarks, !tab.isStartPage {
+            if let bookmarks = store.bookmarks, !tab.isStartPage, tab.internalPage == nil {
                 BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
             }
-            if !tab.isStartPage && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
+            if !tab.isStartPage && tab.internalPage == nil && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
                 PasswordsButton(store: store, tab: tab)
             }
-            DownloadsButton(downloads: downloads)
+            DownloadsButton(store: store, downloads: downloads)
             // A neutral mark: the column may be Grok Build, Claude Code, or a local model.
             ChromeButton(symbol: "sparkles",
                          help: store.settings.assistantPanelOpen ? "Collapse assistant (⌥⌘G)" : "Assistant (⌥⌘G)") {
@@ -33,8 +39,7 @@ struct ToolbarView: View {
                     Rectangle().fill(Theme.glow).frame(width: 14, height: 2)
                 }
             }
-            ChromeButton(symbol: store.isSettingsVisible ? "gearshape.fill" : "gearshape",
-                         help: "Settings (⌘,)") { store.toggleSettings() }
+            BrowserMenuButton(store: store, tab: tab)
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
@@ -54,9 +59,17 @@ private struct BookmarkButton: View {
     var body: some View {
         let saved = bookmarks.contains(tab.url ?? tab.displayURL)
         ChromeButton(symbol: saved ? "star.fill" : "star",
-                     help: saved ? "Remove bookmark (⌘D)" : "Bookmark this page (⌘D)",
+                     help: saved ? "Edit bookmark (⌘D)" : "Bookmark this tab (⌘D)",
                      isEnabled: SessionStore.sanitize(tab.url ?? tab.displayURL) != nil) {
             store.toggleBookmark()
+        }
+        .popover(isPresented: Binding(
+            get: { store.bookmarkEditorURL != nil },
+            set: { if !$0 { store.bookmarkEditorURL = nil } }
+        ), arrowEdge: .bottom) {
+            if let url = store.bookmarkEditorURL {
+                BookmarkBubble(store: store, bookmarks: bookmarks, url: url)
+            }
         }
     }
 }
@@ -91,7 +104,11 @@ struct AddressBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if showsLeadingIcon {
+            if let page = store.internalPage, !(focused && text != displayText) {
+                Image(systemName: page.symbol).foregroundStyle(Theme.textSecondary)
+                    .frame(width: 16)
+                    .help("Parallax page")
+            } else if showsLeadingIcon {
                 leadingIcon
                     .frame(width: 16)
             }
@@ -135,6 +152,7 @@ struct AddressBar: View {
         .onAppear { text = displayText }
         .onChange(of: tab.id) { _, _ in text = displayText }
         .onChange(of: tab.displayURL) { _, _ in if !focused { text = displayText } }
+        .onChange(of: store.internalPage) { _, _ in if !focused { text = displayText } }
         .onChange(of: text) { _, value in
             store.addressDraft = value
             store.suggestionIndex = -1
@@ -143,12 +161,13 @@ struct AddressBar: View {
             store.addressFocused = isFocused
             if !isFocused {
                 store.suggestionIndex = -1
-                if text.isEmpty { text = displayText }
+                if text.isEmpty || store.internalPage != nil { text = displayText }
             } else {
                 store.addressDraft = text
             }
         }
         .onChange(of: store.addressFocusToken) { _, _ in focused = true }
+        .onChange(of: store.addressRevertToken) { _, _ in text = displayText }
         .onChange(of: store.addressFocused) { _, isFocused in
             if !isFocused { focused = false }
         }
@@ -156,6 +175,7 @@ struct AddressBar: View {
     }
 
     private var displayText: String {
+        if let page = store.internalPage { return page.url.absoluteString }
         guard let url = tab.displayURL else { return "" }
         return HostDisplay.string(for: url)
     }

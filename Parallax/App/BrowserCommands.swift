@@ -29,8 +29,14 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("n", modifiers: .command)
             Button("New Private Window") { app.openWindow(profile: .private) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("New Work Window") { app.openWindow(profile: .work) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
+            Menu("New Window in Profile") {
+                ForEach(app.profiles.profiles) { info in
+                    Button(info.name) { app.openWindow(profile: info.id) }
+                }
+                Divider()
+                Button("Manage Profiles…") { store?.showProfiles() ?? app.openWindow(profile: app.profiles.defaultProfile) }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+            }
             Button("New Tab") { store?.newTab() }
                 .keyboardShortcut("t", modifiers: .command)
                 .disabled(store == nil)
@@ -57,7 +63,10 @@ struct BrowserCommands: Commands {
         CommandGroup(replacing: .printItem) {
             Button("Print…") { store?.printPage() }
                 .keyboardShortcut("p", modifiers: .command)
-                .disabled(tab?.isStartPage ?? true)
+                .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
+            // ⌥⌘P stays with Fill Login Field from Clipboard.
+            Button("Print Using System Dialog…") { store?.printWithSystemDialog() }
+                .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
             Button("Save as PDF…") { store?.savePageAsPDF() }
                 .disabled(tab?.isStartPage ?? true)
         }
@@ -113,9 +122,9 @@ struct BrowserCommands: Commands {
         }
 
         CommandMenu("History") {
-            Button("Back") { tab?.goBack() }
+            Button("Back") { if tab?.internalPage != nil { store?.closeInternalPage() } else { tab?.goBack() } }
                 .keyboardShortcut("[", modifiers: .command)
-                .disabled(tab?.canGoBack != true)
+                .disabled(tab?.canGoBack != true && !(tab?.internalPage != nil && tab?.isStartPage == false))
             Button("Forward") { tab?.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(tab?.canGoForward != true)
@@ -123,16 +132,10 @@ struct BrowserCommands: Commands {
             Button("Show All History") { store?.showHistory() }
                 .keyboardShortcut("y", modifiers: .command)
                 .disabled(store?.history == nil)
-            Button("Clear Data for This Site") {
-                guard let host = SiteHost.key(for: tab?.url ?? tab?.displayURL), let store else { return }
-                store.prompter.confirm(
-                    title: "Clear data for \(host)?",
-                    message: "Removes cookies and site data for this site in this profile. Saved passwords stay.",
-                    confirmTitle: "Clear", cancelTitle: "Cancel", style: .warning
-                ) { ok in
-                    if ok { store.clearWebsiteData(matching: host) }
-                }
-            }
+            Button("Downloads") { store?.showDownloads() }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(store == nil)
+            Button("Clear Data for This Site") { store?.confirmClearSiteData() }
             .disabled(SiteHost.key(for: tab?.url ?? tab?.displayURL) == nil)
             Button("Start Page") { store?.newTab() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
@@ -150,12 +153,26 @@ struct BrowserCommands: Commands {
         }
 
         CommandMenu("Bookmarks") {
-            Button(store?.isBookmarked(tab?.url ?? tab?.displayURL) == true ? "Remove Bookmark" : "Bookmark This Page") {
+            Button(store?.isBookmarked(tab?.url ?? tab?.displayURL) == true ? "Edit Bookmark…" : "Bookmark This Tab…") {
                 store?.toggleBookmark()
             }
             .keyboardShortcut("d", modifiers: .command)
             .disabled(store?.bookmarks == nil || tab?.isStartPage ?? true)
-            Button("Show All Bookmarks") { store?.showBookmarks() }
+            Button("Bookmark All Tabs…") { store?.bookmarkAllTabs() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(store?.bookmarks == nil)
+            Button(store?.settings.showBookmarksBar == true ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
+                store?.toggleBookmarksBar()
+            }
+            .keyboardShortcut("b", modifiers: [.command, .shift])
+            .disabled(store?.bookmarks == nil)
+            Divider()
+            Button("Import Bookmarks…") { store?.importBookmarks() }
+                .disabled(store?.bookmarks == nil)
+            Button("Export Bookmarks…") { store?.exportBookmarks() }
+                .disabled(store?.bookmarks == nil)
+            Divider()
+            Button("Bookmark Manager") { store?.showBookmarks() }
                 .keyboardShortcut("b", modifiers: [.command, .option])
                 .disabled(store?.bookmarks == nil)
         }

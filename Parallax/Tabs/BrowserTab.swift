@@ -38,9 +38,15 @@ final class BrowserTab: ObservableObject, Identifiable {
     private(set) var handedLoadToWebKit = false
 
     @Published private(set) var isPinned = false
+    /// This tab shows a browser page (`parallax://settings`, `history`, `downloads`).
+    /// Whatever web page was here stays loaded underneath. Set through `TabStore.open` and
+    /// `closeInternalPage`, so the window updates with it.
+    @Published var internalPage: InternalPage?
     @Published private(set) var isAudioMuted = false
     /// True while the tab is playing sound, or while it is muted after having played.
     @Published private(set) var isAudible = false
+    /// The link under the pointer, shown in the window's status bubble. Nil when none.
+    @Published private(set) var hoveredLink: String?
 
     /// Invoked whenever persisted state (URL/title) changes.
     var onSessionRelevantChange: (() -> Void)?
@@ -141,6 +147,7 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     var displayTitle: String {
+        if let internalPage { return internalPage.title }
         if isStartPage { return "New Tab" }
         if !title.isEmpty { return title }
         return displayURL?.host() ?? displayURL?.absoluteString ?? "Untitled"
@@ -174,6 +181,11 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// The main frame started a new navigation. The progress line comes back until the next paint.
     func noteProvisionalNavigation() {
         mainFramePainted = false
+        hoveredLink = nil
+    }
+
+    func setHoveredLink(_ link: String?) {
+        if hoveredLink != link { hoveredLink = link }
     }
 
     /// Drops the highlight kept for the assistant. The page highlight is cleared separately.
@@ -337,6 +349,56 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     func goBack() { stepHistory(-1) { webView.goBack() } }
     func goForward() { stepHistory(1) { webView.goForward() } }
+
+    /// One row of the Back or Forward button's history menu. `delta` is the steps to move.
+    struct HistoryMenuEntry: Identifiable, Equatable {
+        let delta: Int
+        let title: String
+        let url: URL
+        var id: Int { delta }
+    }
+
+    /// Pages Back (`forward == false`) or Forward would reach, nearest first, like Chrome's
+    /// right-click on those buttons. Back stops at the page hidden under the new tab.
+    func historyMenu(forward: Bool, limit: Int = 15) -> [HistoryMenuEntry] {
+        let step = forward ? 1 : -1
+        if coveringWithStartPage {
+            guard forward, let item = webView.backForwardList.currentItem else { return [] }
+            return [HistoryMenuEntry(delta: 1, title: item.title ?? "", url: item.url)]
+        }
+        if let trail = fallbackTrail {
+            var rows: [HistoryMenuEntry] = []
+            var index = fallbackIndex + step
+            while trail.indices.contains(index), rows.count < limit {
+                rows.append(HistoryMenuEntry(delta: index - fallbackIndex, title: trail[index].title, url: trail[index].url))
+                index += step
+            }
+            return rows
+        }
+        let list = webView.backForwardList
+        let items = forward ? list.forwardList : Array(list.backList.reversed())
+        var rows: [HistoryMenuEntry] = []
+        for (offset, item) in items.enumerated() where rows.count < limit {
+            if !forward, let parked = parkedItem, item === parked { break }
+            rows.append(HistoryMenuEntry(delta: (offset + 1) * step, title: item.title ?? "", url: item.url))
+        }
+        return rows
+    }
+
+    /// Moves `delta` steps through history, from the Back or Forward history menu.
+    func goHistory(delta: Int) {
+        if delta == -1 { goBack(); return }
+        if delta == 1 { goForward(); return }
+        guard delta != 0 else { return }
+        if coveringWithStartPage || fallbackTrail != nil {
+            stepHistory(delta) { }
+            return
+        }
+        guard let item = webView.backForwardList.item(at: delta) else { return }
+        loadError = nil
+        mainFramePainted = false
+        webView.go(to: item)
+    }
 
     private func stepHistory(_ delta: Int, webKit: () -> Void) {
         loadError = nil

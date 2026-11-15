@@ -82,13 +82,13 @@ enum WebViewFactory {
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         MediaAutoplay.allowAudiblePlayback(configuration)
         WebCapability.enable(configuration)
-        let wv = WKWebView(frame: .zero, configuration: configuration)
+        // The subclass rewrites WebKit's right-click menu into Chrome's (see PageContextMenu).
+        let wv = ParallaxWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
         wv.allowsLinkPreview = true
-        #if DEBUG
+        // Developer tools are always available, as in Chrome (View ▸ Developer, Inspect).
         if #available(macOS 13.3, *) { wv.isInspectable = true }
-        #endif
         return wv
     }
 }
@@ -99,6 +99,8 @@ enum WebCapability {
     static func enable(_ configuration: WKWebViewConfiguration) {
         setFlag("_setWebAuthenticationEnabled:", on: configuration.preferences)
         setFlag("setAllowsPictureInPictureMediaPlayback:", on: configuration)
+        // Adds Inspect Element to the right-click menu and lets the in-app inspector open.
+        setFlag("_setDeveloperExtrasEnabled:", on: configuration.preferences)
     }
 
     private static func setFlag(_ selector: String, on object: NSObject) {

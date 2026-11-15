@@ -11,32 +11,49 @@ final class NewTabSettingsTests: XCTestCase {
         let s = BrowserSettings(defaults: freshDefaults())
         XCTAssertTrue(s.showAssistantPrompt)
         XCTAssertEqual(s.appearance, .dark)
-        XCTAssertEqual(s.startShortcuts, StartShortcut.defaults)
+        XCTAssertTrue(s.startShortcuts.isEmpty, "the new-tab page starts with no tiles")
     }
 
-    func testSettingsPersistAcrossInstances() {
+    func testOldBuiltInTilesAreRemovedAndYourOwnStay() throws {
+        let d = freshDefaults()
+        let mine = try XCTUnwrap(StartShortcut.make(title: "Wiki", address: "en.wikipedia.org"))
+        let saved = [
+            StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
+            mine,
+            StartShortcut(id: "grok", title: "Grok", url: URL(string: "https://grok.com/")!),
+        ]
+        d.set(try JSONEncoder().encode(saved), forKey: "settings.newTab.shortcuts")
+        d.set(2, forKey: "settings.newTab.shortcutsRevision")
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, [mine])
+        // Runs once: a tile with an old id added later is not removed again.
+        let s = BrowserSettings(defaults: d)
+        s.startShortcuts.append(StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!))
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts.count, 2)
+    }
+
+    func testSettingsPersistAcrossInstances() throws {
         let d = freshDefaults()
         let s = BrowserSettings(defaults: d)
         s.showAssistantPrompt = false
         s.appearance = .light
-        s.removeShortcut(id: "amazon")
+        XCTAssertTrue(s.addShortcut(title: "Docs", address: "developer.apple.com"))
         XCTAssertTrue(s.addShortcut(title: "Wiki", address: "en.wikipedia.org"))
-        s.moveShortcut(id: "youtube", by: -1)
+        let wiki = try XCTUnwrap(s.startShortcuts.last?.id)
+        s.moveShortcut(id: wiki, by: -1)
 
         let reloaded = BrowserSettings(defaults: d)
         XCTAssertFalse(reloaded.showAssistantPrompt)
         XCTAssertEqual(reloaded.appearance, .light)
-        XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["YouTube", "X", "America First NJF", "Spotify", "Grok", "Wiki"])
-        XCTAssertEqual(reloaded.startShortcuts.last?.url.absoluteString, "https://en.wikipedia.org")
+        XCTAssertEqual(reloaded.startShortcuts.map(\.title), ["Wiki", "Docs"])
+        XCTAssertEqual(reloaded.startShortcuts.first?.url.absoluteString, "https://en.wikipedia.org")
     }
 
     func testEmptyShortcutListPersists() {
         let d = freshDefaults()
         let s = BrowserSettings(defaults: d)
+        XCTAssertTrue(s.addShortcut(title: "Wiki", address: "en.wikipedia.org"))
         s.startShortcuts.forEach { s.removeShortcut(id: $0.id) }
         XCTAssertTrue(BrowserSettings(defaults: d).startShortcuts.isEmpty)
-        s.restoreDefaultShortcuts()
-        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, StartShortcut.defaults)
     }
 
     func testShortcutAddressValidation() {
@@ -61,22 +78,18 @@ final class NewTabSettingsTests: XCTestCase {
         XCTAssertNil(StartShortcutKey.match(charactersIgnoringModifiers: "", shift: false))
     }
 
-    func testLegacyShortcutListAdoptsNewDefaults() {
+    func testStockListFromAnOlderVersionIsEmptied() {
         let d = freshDefaults()
-        let legacy = [
-            StartShortcut(id: "x", title: "X", url: URL(string: "https://x.com/")!),
-            StartShortcut(id: "youtube", title: "YouTube", url: URL(string: "https://www.youtube.com/")!),
-            StartShortcut(id: "amazon", title: "Amazon", url: URL(string: "https://www.amazon.com/")!),
-            StartShortcut(id: "D4CF8658-586E-4A40-A935-7C4519C1BBE5", title: "America First NJF", url: URL(string: "https://rumble.com/c/nickjfuentes/livestreams?e9s=src_v1_sa")!),
-        ]
-        d.set(try? JSONEncoder().encode(legacy), forKey: BrowserSettings.Keys.shortcuts)
-        let s = BrowserSettings(defaults: d)
-        XCTAssertEqual(s.startShortcuts.map(\.id), ["x", "youtube", "americafirst", "spotify", "grok", "amazon"])
-        s.removeShortcut(id: "spotify")
-        XCTAssertFalse(BrowserSettings(defaults: d).startShortcuts.contains { $0.id == "spotify" })
+        let stock = ["x", "youtube", "americafirst", "spotify", "grok", "amazon"].map {
+            StartShortcut(id: $0, title: $0, url: URL(string: "https://\($0).example/")!)
+        }
+        d.set(try? JSONEncoder().encode(stock), forKey: BrowserSettings.Keys.shortcuts)
+        d.set(2, forKey: BrowserSettings.Keys.shortcutsRevision)
+        XCTAssertTrue(BrowserSettings(defaults: d).startShortcuts.isEmpty)
+        XCTAssertTrue(BrowserSettings(defaults: d).startShortcuts.isEmpty, "the cleared list is saved")
     }
 
-    func testCustomizedShortcutListIsKept() {
+    func testCustomizedShortcutListKeepsOnlyYourTiles() {
         let d = freshDefaults()
         let wiki = StartShortcut(id: "wiki", title: "Wiki", url: URL(string: "https://en.wikipedia.org/")!)
         let saved = [
@@ -85,7 +98,7 @@ final class NewTabSettingsTests: XCTestCase {
             wiki,
         ]
         d.set(try? JSONEncoder().encode(saved), forKey: BrowserSettings.Keys.shortcuts)
-        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, saved)
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts, [wiki])
     }
 
     func testAmericaFirstMark() {

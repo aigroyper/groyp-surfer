@@ -14,6 +14,8 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     let id = UUID()
     let sourceURL: URL?
+    /// When the download started. The downloads page groups by day.
+    let started = Date()
     @Published var filename: String
     @Published var destination: URL?
     @Published var state: State = .choosingDestination
@@ -69,6 +71,22 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     func clearFinished() {
         items.removeAll { !$0.isActive }
+    }
+
+    /// Removes one finished, failed or cancelled download from the list. The file stays on disk.
+    func remove(_ item: DownloadItem) {
+        guard !item.isActive else { return }
+        items.removeAll { $0.id == item.id }
+    }
+
+    /// Opens a finished download with its default app. Dangerous file types are only revealed in Finder.
+    func open(_ item: DownloadItem) {
+        guard item.state == .finished, let url = item.destination else { return }
+        if DownloadSafety.isDangerous(filename: url.lastPathComponent) {
+            reveal(item)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func reveal(_ item: DownloadItem) {

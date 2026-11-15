@@ -12,6 +12,9 @@ final class FaviconLoader {
     static let shared = FaviconLoader()
 
     private var cache: [String: NSImage] = [:]
+    /// Icons by page host, from pages visited this session or fetched for bookmarks.
+    private var hostCache: [String: NSImage] = [:]
+    private var hostWaiters: [String: [(NSImage?) -> Void]] = [:]
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil
@@ -72,7 +75,30 @@ final class FaviconLoader {
             var root = URLComponents()
             root.scheme = pageURL.scheme; root.host = host; root.port = pageURL.port; root.path = "/favicon.ico"
             if let r = root.url { candidates.append(r) }
-            self.fetchFirst(candidates, completion: completion)
+            self.fetchFirst(candidates) { [weak self] image in
+                if let image { self?.hostCache[host.lowercased()] = image }
+                completion(image)
+            }
+        }
+    }
+
+    /// The icon for a site that may not be open, such as a bookmark: from a visited page if there was
+    /// one this session, else the site's `/favicon.ico` (cookie-less, as above). Local-network hosts are skipped.
+    func icon(for pageURL: URL, completion: @escaping (NSImage?) -> Void) {
+        guard let host = pageURL.host()?.lowercased(), pageURL.scheme?.hasPrefix("http") == true else {
+            completion(nil); return
+        }
+        if let hit = hostCache[host] { completion(hit); return }
+        guard !NavigationPolicy.isLocalNetworkHost(host) else { completion(nil); return }
+        if hostWaiters[host] != nil { hostWaiters[host]?.append(completion); return }
+        hostWaiters[host] = [completion]
+        var root = URLComponents()
+        root.scheme = pageURL.scheme; root.host = host; root.port = pageURL.port; root.path = "/favicon.ico"
+        fetchFirst(root.url.map { [$0] } ?? []) { [weak self] image in
+            guard let self else { return }
+            if let image { self.hostCache[host] = image }
+            let waiters = self.hostWaiters.removeValue(forKey: host) ?? []
+            waiters.forEach { $0(image) }
         }
     }
 

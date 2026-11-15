@@ -53,11 +53,19 @@ struct SettingsPage: View {
                 .padding(.bottom, 2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        Text(store.settingsTab.title)
-                            .font(.display(28))
-                            .textCase(.uppercase)
-                            .tracking(1.2)
-                            .foregroundStyle(Theme.text)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(store.settingsTab.title)
+                                .font(.display(28))
+                                .textCase(.uppercase)
+                                .tracking(1.2)
+                                .foregroundStyle(Theme.text)
+                            if let profiles = store.app?.profiles, profiles.profiles.count > 1 {
+                                Text("Settings for the \(store.ownerProfile.label) profile. Appearance, tab restore and the assistant setup apply to every profile.")
+                                    .font(.ui(TypeScale.footnote))
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                         switch store.settingsTab {
                         case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)

@@ -20,6 +20,8 @@ import WebKit
 ///   fill | passwords   – Fill from Clipboard / Open Passwords (same as the menu items)
 ///   login              – log whether the page shows a password field
 ///   pagejs:<code>      – run JS in the page's own world (like the site's scripts would)
+///   draft:<text>       – focus the address bar and type text (logs suggestions)
+///   pick:<n>[,cmd|,cmdshift] – real click on suggestion row n
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -95,6 +97,17 @@ enum DebugAutomation {
                 case "pagejs":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg, in: nil, contentWorld: .page)
                     log("  pagejs -> \(String(describing: r))")
+                case "rightclick": await rightClick(selector: arg, store: store)
+                case "hovered": log("  hoveredLink=\(store.selectedTab?.hoveredLink?.debugDescription ?? "nil")")
+                case "history":
+                    let back = store.selectedTab?.historyMenu(forward: false).map { "\($0.delta):\($0.title)" } ?? []
+                    let fwd = store.selectedTab?.historyMenu(forward: true).map { "\($0.delta):\($0.title)" } ?? []
+                    log("  back=\(back) forward=\(fwd)")
+                case "gohistory": store.selectedTab?.goHistory(delta: Int(arg) ?? 0)
+                case "viewsource": store.viewSource()
+                case "inspect": store.showDeveloperTools(console: arg == "console")
+                case "draft": await typeInAddressField(arg, store: store)
+                case "pick": await clickSuggestion(arg, store: store)
                 case "quit": NSApp.terminate(nil)
                 default: log("unknown command \(cmd)")
                 }
@@ -117,6 +130,76 @@ enum DebugAutomation {
             }
         }
         if let main = NSApp.mainMenu { walk(main, "") }
+    }
+
+    /// Right-clicks the centre of the first element matching `selector` (or the page's bottom-left
+    /// corner when empty), logs the menu Parallax built, and closes it.
+    private static func rightClick(selector: String, store: TabStore) async {
+        guard let web = store.selectedTab?.webView, let window = web.window else { log("  no web view"); return }
+        var point = CGPoint(x: 8, y: web.bounds.height - 8)
+        if !selector.isEmpty {
+            let js = "(() => { const r = document.querySelector(\(String(reflecting: selector))).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
+            guard let xy = try? await web.evaluateJavaScript(js) as? [Double], xy.count == 2 else { log("  no element"); return }
+            point = CGPoint(x: xy[0], y: xy[1])
+        }
+        // WKWebView is flipped: page coordinates map straight onto its bounds.
+        let inWindow = web.convert(point, to: nil)
+        ParallaxWebView.debugMenuObserver = { menu, rewritten in
+            let titles = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
+            log("  menu(rewritten=\(rewritten)): \(titles)")
+            RunLoop.main.perform(inModes: [.eventTracking, .default, .modalPanel]) { menu.cancelTracking() }
+        }
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: inWindow, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: 1) {
+                window.sendEvent(event)
+            }
+        }
+        try? await Task.sleep(for: .seconds(1.5))
+        ParallaxWebView.debugMenuObserver = nil
+    }
+
+    /// Focuses the address field and types `text` into its field editor, as a person would.
+    private static func typeInAddressField(_ text: String, store: TabStore) async {
+        store.requestAddressFocus()
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let editor = store.window?.firstResponder as? NSTextView else { log("  address field not focused"); return }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        try? await Task.sleep(for: .seconds(0.5))
+        log("  suggestions=\(store.historySuggestions().map(\.url.absoluteString))")
+    }
+
+    /// Sends a real mouse down/up to suggestion row `n` (from the top). `n,cmd` or `n,cmdshift` adds modifiers.
+    private static func clickSuggestion(_ arg: String, store: TabStore) async {
+        let parts = arg.split(separator: ",")
+        let n = Int(parts.first ?? "0") ?? 0
+        var flags: NSEvent.ModifierFlags = []
+        if parts.count > 1, parts[1].contains("cmd") { flags.insert(.command) }
+        if parts.count > 1, parts[1].contains("shift") { flags.insert(.shift) }
+        guard let window = store.window, let root = window.contentView else { log("  no window"); return }
+        func rows(in view: NSView) -> [NSView] {
+            (String(describing: type(of: view)).contains("PressView") ? [view] : []) + view.subviews.flatMap(rows)
+        }
+        let found = rows(in: root).sorted {
+            $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
+        }
+        guard found.indices.contains(n) else { log("  only \(found.count) rows"); return }
+        let frame = found[n].convert(found[n].bounds, to: nil)
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        log("  hit=\(root.hitTest(root.superview?.convert(point, from: nil) ?? point).map { String(describing: type(of: $0)) } ?? "nil")")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: 1) {
+                window.sendEvent(event)
+            }
+        }
+        try? await Task.sleep(for: .seconds(1.5))
+        log("  tabs=\(store.tabs.count) selected=\(store.selectedTab?.displayURL?.absoluteString ?? "nil") focused=\(store.addressFocused)")
     }
 
     private static func split(_ s: String) -> (String, String) {

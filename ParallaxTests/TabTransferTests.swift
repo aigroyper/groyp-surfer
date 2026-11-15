@@ -67,7 +67,8 @@ final class TabTearOutGeometryTests: XCTestCase {
         XCTAssertEqual(WindowRequest(value: "work#abc"), WindowRequest(profile: .work, token: "abc"))
         XCTAssertEqual(WindowRequest(value: "private"), WindowRequest(profile: .private, token: nil))
         XCTAssertEqual(WindowRequest(value: nil).profile, .personal)
-        XCTAssertEqual(WindowRequest(value: "nonsense#x").profile, .personal)
+        // Any id parses; the app model maps an unknown profile to the default one.
+        XCTAssertEqual(WindowRequest(value: "nonsense#x").profile.rawValue, "nonsense")
         XCTAssertEqual(WindowRequest(profile: .work, token: "t").value, "work#t")
         XCTAssertEqual(WindowRequest(value: WindowRequest(profile: .personal, token: "9").value).token, "9")
     }

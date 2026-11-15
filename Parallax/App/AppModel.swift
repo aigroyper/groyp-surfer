@@ -2,8 +2,8 @@ import AppKit
 import WebKit
 import SwiftUI
 
-/// Owns every browser window. Personal and Work share the assistant settings and nothing else.
-/// Private windows are left out of the saved session.
+/// Owns every browser window. Each local profile keeps its own data (see `ProfileContext`);
+/// appearance and the assistant setup are app-wide. Private windows are left out of the saved session.
 @MainActor
 final class AppModel: ObservableObject {
     enum Timing {
@@ -17,13 +17,15 @@ final class AppModel: ObservableObject {
 
     static weak var current: AppModel?
 
+    /// App-wide settings (appearance, restore, assistant). The default profile's settings object;
+    /// app-wide values are kept the same in every profile's settings.
     let settings: BrowserSettings
-    private let personalHistory: HistoryStore
-    private let workHistory: HistoryStore
-    private let personalBookmarks: BookmarkStore
-    private let workBookmarks: BookmarkStore
-    private let personalSites: SiteSettingsStore
-    private let workSites: SiteSettingsStore
+    /// The local profiles, in the order the menu lists them.
+    let profiles: ProfileStore
+    private var contexts: [BrowserProfile: ProfileContext] = [:]
+    private let makeContext: (BrowserProfile) -> ProfileContext
+    /// False in tests: deleting a profile leaves the disk alone.
+    private let erasesDeletedProfiles: Bool
     private let persistsWindows: Bool
     private var pending: [SessionDocument.Window] = []
     private var didOpenExtras = false
@@ -43,22 +45,39 @@ final class AppModel: ObservableObject {
     @Published private(set) var revision = 0
     weak var keyStore: TabStore?
 
-    init(settings: BrowserSettings,
-         personalHistory: HistoryStore, workHistory: HistoryStore,
-         personalBookmarks: BookmarkStore? = nil, workBookmarks: BookmarkStore? = nil,
-         personalSites: SiteSettingsStore, workSites: SiteSettingsStore,
-         document: SessionDocument?, restore: Bool, persistsWindows: Bool) {
+    init(settings: BrowserSettings, profiles: ProfileStore, contexts: [ProfileContext] = [],
+         makeContext: @escaping (BrowserProfile) -> ProfileContext,
+         document: SessionDocument?, restore: Bool, persistsWindows: Bool, erasesDeletedProfiles: Bool = false) {
         self.settings = settings
-        self.personalHistory = personalHistory
-        self.workHistory = workHistory
-        self.personalBookmarks = personalBookmarks ?? BookmarkStore()
-        self.workBookmarks = workBookmarks ?? BookmarkStore()
-        self.personalSites = personalSites
-        self.workSites = workSites
+        self.profiles = profiles
+        self.makeContext = makeContext
         self.persistsWindows = persistsWindows
+        self.erasesDeletedProfiles = erasesDeletedProfiles
+        ProfileStore.current = profiles
+        for context in contexts { self.contexts[context.profile] = context }
         if restore, let document {
             pending = document.windows.filter { $0.profile != BrowserProfile.private.rawValue && !$0.tabs.isEmpty }
         }
+    }
+
+    /// Personal and Work with the given stores, as before profiles. Tests build the app this way.
+    convenience init(settings: BrowserSettings,
+                     personalHistory: HistoryStore, workHistory: HistoryStore,
+                     personalBookmarks: BookmarkStore? = nil, workBookmarks: BookmarkStore? = nil,
+                     personalSites: SiteSettingsStore, workSites: SiteSettingsStore,
+                     document: SessionDocument?, restore: Bool, persistsWindows: Bool) {
+        self.init(settings: settings, profiles: ProfileStore(profiles: ProfileStore.standardSeed()),
+                  contexts: [
+                    ProfileContext(profile: .personal, settings: settings, history: personalHistory,
+                                   bookmarks: personalBookmarks ?? BookmarkStore(), sites: personalSites),
+                    ProfileContext(profile: .work, settings: settings, history: workHistory,
+                                   bookmarks: workBookmarks ?? BookmarkStore(), sites: workSites),
+                  ],
+                  makeContext: { profile in
+                      ProfileContext(profile: profile, settings: settings.makeEphemeralProfileSettings(),
+                                     history: HistoryStore(), bookmarks: BookmarkStore(), sites: SiteSettingsStore())
+                  },
+                  document: document, restore: restore, persistsWindows: persistsWindows)
     }
 
     /// The running app. Tests and the automation flag get a store that does not touch saved windows.
@@ -74,25 +93,40 @@ final class AppModel: ObservableObject {
             current = model
             return model
         }
-        let settings = BrowserSettings()
+        let profiles = ProfileStore.live()
+        let first = ProfileContext.live(profiles.defaultProfile)
+        let settings = first.settings
         // Once windows.json exists it is the only source, even when it holds no windows, so a
         // closed-out session never falls back to the old single-window key.
         let document = Self.documentExists ? Self.loadDocument() : SessionStore.standard.load().map {
             SessionDocument(windows: [.init(profile: BrowserProfile.personal.rawValue, tabs: $0.tabs, selectedIndex: $0.selectedIndex)])
         }
         VaultRemoval.removeLeftovers()
-        let model = AppModel(settings: settings,
-                              personalHistory: HistoryStore(fileURL: AppSupport.file("history-personal.json")),
-                              workHistory: HistoryStore(fileURL: AppSupport.file("history-work.json")),
-                              personalBookmarks: BookmarkStore(fileURL: AppSupport.file("bookmarks-personal.json")),
-                              workBookmarks: BookmarkStore(fileURL: AppSupport.file("bookmarks-work.json")),
-                              personalSites: SiteSettingsStore(fileURL: AppSupport.file("sites-personal.json")),
-                              workSites: SiteSettingsStore(fileURL: AppSupport.file("sites-work.json")),
-                              document: document, restore: settings.restoreTabsOnLaunch, persistsWindows: true)
+        let model = AppModel(settings: settings, profiles: profiles, contexts: [first],
+                              makeContext: ProfileContext.live,
+                              document: document, restore: settings.restoreTabsOnLaunch,
+                              persistsWindows: true, erasesDeletedProfiles: true)
         current = model
         model.startAudioPoll()
         model.startInteractionSnapshots()
         return model
+    }
+
+    /// The stores one profile shares across its windows. Made on first use.
+    func context(for profile: BrowserProfile) -> ProfileContext {
+        let id = profile.isPrivate ? profiles.defaultProfile : profiles.resolve(profile)
+        if let context = contexts[id] { return context }
+        let context = makeContext(id)
+        context.downloads.onNotice = { [weak self] notice in self?.postDownloadNotice(notice, profile: id) }
+        contexts[id] = context
+        return context
+    }
+
+    /// A download notice goes to the profile's key window, else any of its windows.
+    private func postDownloadNotice(_ notice: Notice, profile: BrowserProfile) {
+        let mine = stores.filter { $0.profile == profile }
+        let target = mine.first { $0 === keyStore } ?? mine.first
+        target?.post(notice)
     }
 
     /// Takes the window queued under `token`, else the next saved window, else a fresh one for `requested`.
@@ -104,7 +138,7 @@ final class AppModel: ObservableObject {
         }
         if !pending.isEmpty {
             let window = pending.removeFirst()
-            let profile = BrowserProfile(rawValue: window.profile) ?? requested
+            let profile = profiles.resolve(BrowserProfile(rawValue: window.profile) ?? requested)
             let snap = SessionSnapshot(tabs: window.tabs, selectedIndex: window.selectedIndex)
             let store = build(profile: profile, snapshot: SessionStore.cleaned(snap))
             attach(store)
@@ -115,8 +149,10 @@ final class AppModel: ObservableObject {
         return store
     }
 
+    /// A private window borrows the settings of the profile in front, as Incognito does.
     func openWindow(profile: BrowserProfile, url: URL? = nil) {
-        open(PendingWindow(profile: profile, url: url))
+        let owner = profile.isPrivate ? (keyStore?.ownerProfile ?? profiles.defaultProfile) : profile
+        open(PendingWindow(profile: profiles.resolve(profile), url: url, owner: owner))
     }
 
     /// Moves a live tab out of `source` into a new window at `frame`. The page keeps running.
@@ -124,7 +160,8 @@ final class AppModel: ObservableObject {
     @discardableResult
     func detach(_ tab: BrowserTab, from source: TabStore, frame: NSRect?) -> TabStore? {
         guard source.tabs.count > 1, source.release(tab) else { return nil }
-        return open(PendingWindow(profile: source.profile, adopting: tab, dataStore: source.dataStore, frame: frame))
+        return open(PendingWindow(profile: source.profile, adopting: tab, dataStore: source.dataStore, frame: frame,
+                                 owner: source.ownerProfile))
     }
 
     /// Moves a live tab into another window's strip at `index`. A window left with no tabs closes.
@@ -191,7 +228,7 @@ final class AppModel: ObservableObject {
         didOpenExtras = true
         let extras = pending
         for window in extras {
-            let profile = BrowserProfile(rawValue: window.profile) ?? .personal
+            let profile = profiles.resolve(BrowserProfile(rawValue: window.profile) ?? profiles.defaultProfile)
             openHandler?(WindowRequest(profile: profile, token: UUID().uuidString).value)
         }
     }
@@ -207,7 +244,7 @@ final class AppModel: ObservableObject {
 
     func saveNow() {
         guard persistsWindows, settings.restoreTabsOnLaunch else { return }
-        let windows = stores.filter { $0.profile.persistsSession }.map { store in
+        let windows = stores.filter { $0.profile.persistsSession && profiles.contains($0.profile) }.map { store in
             let snap = store.snapshot()
             return SessionDocument.Window(profile: store.profile.rawValue, tabs: snap.tabs, selectedIndex: snap.selectedIndex)
         }
@@ -263,21 +300,121 @@ final class AppModel: ObservableObject {
     }
 
     private func build(_ request: PendingWindow) -> TabStore {
-        let store = build(profile: request.profile, snapshot: nil, adopting: request.adopting, dataStore: request.dataStore)
+        let store = build(profile: request.profile, snapshot: nil, adopting: request.adopting,
+                          dataStore: request.dataStore, owner: request.owner)
         store.pendingFrame = request.frame
         if let url = request.url { store.selectedTab?.load(url) }
         return store
     }
 
     private func build(profile: BrowserProfile, snapshot: SessionSnapshot?,
-                       adopting: BrowserTab? = nil, dataStore: WKWebsiteDataStore? = nil) -> TabStore {
-        let history = profile == .work ? workHistory : personalHistory
-        let bookmarks = profile == .work ? workBookmarks : personalBookmarks
-        let sites = profile == .work ? workSites : (profile == .private ? SiteSettingsStore() : personalSites)
-        return TabStore(session: nil, prompter: AlertPrompter(), restore: false,
-                        settings: settings, profile: profile,
-                        history: history, bookmarks: bookmarks, siteSettings: sites, restored: snapshot,
-                        adopting: adopting, dataStore: dataStore)
+                       adopting: BrowserTab? = nil, dataStore: WKWebsiteDataStore? = nil,
+                       owner: BrowserProfile? = nil) -> TabStore {
+        let profile = profiles.resolve(profile)
+        let ownerProfile = profile.isPrivate
+            ? profiles.resolve(owner ?? keyStore?.ownerProfile ?? profiles.defaultProfile)
+            : profile
+        let context = context(for: ownerProfile)
+        let store = TabStore(session: nil, prompter: AlertPrompter(),
+                             downloads: profile.isPrivate ? nil : context.downloads, restore: false,
+                             settings: context.settings, profile: profile,
+                             history: context.history, bookmarks: context.bookmarks,
+                             siteSettings: profile.isPrivate ? SiteSettingsStore() : context.sites,
+                             restored: snapshot, adopting: adopting, dataStore: dataStore, ownerProfile: ownerProfile)
+        if !profile.isPrivate {
+            // The list is shared, so its notices go to whichever window of the profile is in front.
+            context.downloads.onNotice = { [weak self] notice in self?.postDownloadNotice(notice, profile: profile) }
+        }
+        return store
+    }
+
+    // MARK: Profiles
+
+    /// Makes a profile and, unless told not to, opens a window in it.
+    @discardableResult
+    func createProfile(name: String, color: ProfileColor? = nil, openWindow open: Bool = true) -> ProfileInfo {
+        let info = profiles.create(name: name, color: color)
+        revision += 1
+        if open { openWindow(profile: info.id) }
+        return info
+    }
+
+    func renameProfile(_ profile: BrowserProfile, to name: String) {
+        profiles.rename(profile, to: name)
+        refreshWindowTitles()
+    }
+
+    func recolorProfile(_ profile: BrowserProfile, to color: ProfileColor) {
+        profiles.recolor(profile, to: color)
+        revision += 1
+    }
+
+    /// Brings a window of `profile` to the front, or opens one. Chrome does the same when you
+    /// pick a profile from its menu.
+    func switchTo(_ profile: BrowserProfile) {
+        let profile = profiles.resolve(profile)
+        if let store = stores.first(where: { $0.profile == profile && $0 === keyStore }) ?? stores.first(where: { $0.profile == profile }),
+           let window = store.window {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            openWindow(profile: profile)
+        }
+    }
+
+    /// Windows of `profile`, including private windows opened from it.
+    func windowCount(of profile: BrowserProfile) -> Int {
+        stores.filter { $0.ownerProfile == profile }.count
+    }
+
+    /// Closes the profile's windows (and private windows opened from it), then erases its
+    /// cookies and site data, history, bookmarks, site permissions and settings. The last
+    /// profile can't be deleted.
+    @discardableResult
+    func deleteProfile(_ profile: BrowserProfile) -> Bool {
+        guard !profile.isPrivate, profiles.contains(profile), profiles.profiles.count > 1 else { return false }
+        let doomed = stores.filter { $0.ownerProfile == profile }
+        let keepsWindows = stores.contains { $0.ownerProfile != profile }
+        if let context = contexts[profile] {
+            for item in context.downloads.items where item.isActive { item.cancel() }
+        }
+        profiles.remove(profile)
+        settings.forgetAgentGrants(for: profile)
+        pending.removeAll { $0.profile == profile.rawValue }
+        contexts[profile] = nil
+        // Open a window in another profile first, or closing the last window quits the app.
+        if !keepsWindows { openWindow(profile: profiles.defaultProfile) }
+        let close = { [weak self] in
+            for store in doomed {
+                if let window = store.window {
+                    window.close()
+                } else {
+                    self?.stores.removeAll { $0 === store }
+                    for tab in store.tabs { tab.tearDown() }
+                }
+            }
+            if let self, self.erasesDeletedProfiles { ProfileEraser.erase(profile) }
+            self?.saveNow()
+        }
+        if keepsWindows || openHandler == nil {
+            close()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { close() } }
+        }
+        revision += 1
+        return true
+    }
+
+    /// The title macOS shows for a window: in the Window menu and Mission Control.
+    static func windowTitle(for store: TabStore) -> String {
+        if store.profile.isPrivate { return "Parallax — Private" }
+        let multiple = (ProfileStore.current?.profiles.count ?? 1) > 1
+        return multiple ? "Parallax — \(store.profile.label)" : "Parallax"
+    }
+
+    private func refreshWindowTitles() {
+        for store in stores { store.window?.title = Self.windowTitle(for: store) }
+        revision += 1
     }
 
     private func startAudioPoll() {
@@ -322,6 +459,8 @@ struct PendingWindow {
     var adopting: BrowserTab? = nil
     var dataStore: WKWebsiteDataStore? = nil
     var frame: NSRect? = nil
+    /// For a private window, the profile whose settings it borrows.
+    var owner: BrowserProfile? = nil
 }
 
 /// The value a browser window is opened with: `profile#token`. The token makes every request

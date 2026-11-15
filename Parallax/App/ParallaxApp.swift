@@ -18,7 +18,10 @@ struct ParallaxApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 820)
-        .commands { BrowserCommands(app: app) }
+        .commands {
+            BrowserCommands(app: app)
+            DeveloperCommands(app: app)
+        }
     }
 }
 

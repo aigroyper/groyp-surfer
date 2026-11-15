@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 import Combine
 
@@ -40,11 +41,16 @@ final class TabStore: ObservableObject, TabHost {
     @Published private(set) var closedTabs: [ClosedTab] = []
     @Published var notice: Notice?
     @Published var isFindBarVisible = false
-    /// The in-window settings page (cog button, ⌘,). Covers the content area until closed.
-    @Published private(set) var isSettingsVisible = false
+    /// The selected tab shows Settings (browser menu, ⌘, or `parallax://settings`).
+    var isSettingsVisible: Bool {
+        if case .settings = selectedTab?.internalPage { return true }
+        return false
+    }
     @Published var settingsTab: SettingsTab = .general
     /// Incremented to ask the address bar to take focus (Cmd+L, Cmd+T).
     @Published private(set) var addressFocusToken = 0
+    /// Bumped when the address field should drop its draft and show the page's address again.
+    @Published private(set) var addressRevertToken = 0
     @Published private(set) var findFocusToken = 0
     /// What the address field currently contains, so history suggestions can sit above the page.
     @Published var addressDraft = ""
@@ -52,8 +58,8 @@ final class TabStore: ObservableObject, TabHost {
     @Published var suggestionIndex = -1
     @Published var isTabSearchVisible = false
     @Published var tabSearchQuery = ""
-    @Published var isHistoryVisible = false
-    @Published var isBookmarksVisible = false
+    /// The downloads popover under the toolbar button. The browser menu opens it too.
+    @Published var isDownloadsVisible = false
     /// White edge glow on the page while an agent is reading or driving it.
     @Published private(set) var agentAttention = false
     /// A tab of this strip being dragged: where it is, or that it has left the strip.
@@ -71,6 +77,9 @@ final class TabStore: ObservableObject, TabHost {
     let prompter: UserPrompting
     let settings: BrowserSettings
     let profile: BrowserProfile
+    /// The local profile whose settings this window uses. A private window's is the profile
+    /// it was opened from; every other window's is its own profile.
+    let ownerProfile: BrowserProfile
     let dataStore: WKWebsiteDataStore
     let assistant: AssistantSession
     let pageScripts: PageScriptHost
@@ -104,13 +113,14 @@ final class TabStore: ObservableObject, TabHost {
          bookmarks: BookmarkStore? = nil,
          siteSettings: SiteSettingsStore? = nil, pageScripts: PageScriptHost? = nil,
          restored: SessionSnapshot? = nil, adopting: BrowserTab? = nil,
-         dataStore: WKWebsiteDataStore? = nil) {
+         dataStore: WKWebsiteDataStore? = nil, ownerProfile: BrowserProfile? = nil) {
         self.session = session
         self.prompter = prompter
         self.downloads = downloads ?? DownloadManager()
         let settings = settings ?? BrowserSettings(defaults: UserDefaults(suiteName: "parallax.ephemeral.\(UUID().uuidString)")!)
         self.settings = settings
         self.profile = profile
+        self.ownerProfile = ownerProfile ?? profile
         // A window made from a torn-off private tab keeps that tab's private session.
         self.dataStore = dataStore ?? profile.makeDataStore()
         self.history = profile.recordsHistory ? history : nil
@@ -214,39 +224,144 @@ final class TabStore: ObservableObject, TabHost {
 
     func isBookmarked(_ url: URL?) -> Bool { bookmarks?.contains(url) ?? false }
 
-    /// ⌘D and the star button. Adds the page, or removes it when it is already bookmarked.
+    /// ⌘D and the star button, as in Chrome: saves the page if it isn't saved yet, then opens the
+    /// edit bubble under the star (name, folder, Remove).
     func toggleBookmark() {
-        guard let bookmarks, let tab = selectedTab, !tab.isStartPage else { return }
+        guard let bookmarks, let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
         let url = tab.url ?? tab.displayURL
-        guard SessionStore.sanitize(url) != nil else {
+        guard let clean = SessionStore.sanitize(url) else {
             post(Notice(text: "Only web pages can be bookmarked", symbol: "star", kind: .error))
             return
         }
-        let title = tab.title
-        if bookmarks.toggle(url: url, title: title) {
-            post(Notice(text: "Bookmarked", symbol: "star.fill", kind: .success,
-                        actionTitle: "Undo", action: { [weak bookmarks] in bookmarks?.remove(url: url) }))
-        } else {
-            post(Notice(text: "Bookmark removed", symbol: "star", kind: .info,
-                        actionTitle: "Undo", action: { [weak bookmarks] in bookmarks?.add(url: url, title: title) }))
+        bookmarkEditorIsNew = !bookmarks.contains(clean)
+        if bookmarkEditorIsNew { bookmarks.add(url: clean, title: tab.title) }
+        bookmarkEditorURL = clean
+    }
+
+    /// The edit dialog for a bookmark or folder (bar, menu and manager "Edit…"). Nil when closed.
+    @Published var bookmarkEdit: BookmarkEditTarget?
+
+    /// The page whose edit bubble is open under the star. Nil when closed.
+    @Published var bookmarkEditorURL: URL?
+    /// The bubble was opened by saving the page just now ("Bookmark added" rather than "Edit bookmark").
+    @Published private(set) var bookmarkEditorIsNew = false
+
+    /// ⇧⌘D: saves every web page in this window into a new folder on the bookmarks bar.
+    func bookmarkAllTabs() {
+        guard let bookmarks else { return }
+        let pages = tabs.filter { !$0.isStartPage }.map { (url: $0.url ?? $0.displayURL, title: $0.title) }
+        guard pages.contains(where: { SessionStore.sanitize($0.url) != nil }) else {
+            post(Notice(text: "No open web pages to bookmark", symbol: "star", kind: .error))
+            return
+        }
+        let suggested = "Tabs from " + Date().formatted(date: .abbreviated, time: .omitted)
+        prompter.textInput(title: "Bookmark all tabs", message: "Name the new folder on your bookmarks bar.",
+                           defaultText: suggested) { [weak self, weak bookmarks] name in
+            guard let self, let bookmarks, let name else { return }
+            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if bookmarks.bookmarkAll(pages, folderTitle: title.isEmpty ? suggested : title) != nil {
+                self.post(Notice(text: "Bookmarked \(pages.count) tabs", symbol: "star.fill", kind: .success,
+                                 actionTitle: "Show", action: { [weak self] in self?.showBookmarks() }))
+            }
         }
     }
 
+    /// ⇧⌘B.
+    func toggleBookmarksBar() { settings.showBookmarksBar.toggle() }
+
+    /// parallax://bookmarks, the bookmark manager, in its own tab.
     func showBookmarks() {
         guard bookmarks != nil else { return }
-        isSettingsVisible = false
-        isTabSearchVisible = false
-        isFindBarVisible = false
-        isHistoryVisible = false
-        isBookmarksVisible = true
+        open(.bookmarks)
     }
 
-    func hideBookmarks() { isBookmarksVisible = false }
+    /// Opens a bookmark the Chrome way: in this tab, or a new tab with ⌘ (in front with ⇧⌘).
+    func openBookmark(_ url: URL, newTab: Bool = false, inBackground: Bool = true) {
+        if newTab {
+            self.newTab(url: url, select: !inBackground, after: selectedTab, focusAddressBar: false)
+        } else {
+            navigateSelected(to: url)
+        }
+    }
 
-    func chooseSuggestion(_ entry: HistoryEntry) {
+    /// "Open all" on a folder: each bookmark in a new tab.
+    func openAll(inFolder folder: String) {
+        guard let bookmarks else { return }
+        let urls = bookmarks.allBookmarks(in: folder).map(\.url)
+        guard !urls.isEmpty else { return }
+        let open = { [weak self] in
+            guard let self else { return }
+            var after = self.selectedTab
+            for (i, url) in urls.enumerated() {
+                after = self.newTab(url: url, select: i == 0, after: after, focusAddressBar: false)
+            }
+        }
+        if urls.count > 15 {
+            prompter.confirm(title: "Open \(urls.count) tabs?", message: "Every bookmark in this folder opens in a new tab.",
+                             confirmTitle: "Open", cancelTitle: "Cancel", style: .informational) { if $0 { open() } }
+        } else {
+            open()
+        }
+    }
+
+    /// Reads a bookmarks .html file exported from Chrome, Safari or Firefox.
+    func importBookmarks() {
+        guard let bookmarks else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import Bookmarks"
+        panel.message = "Choose a bookmarks HTML file exported from Chrome, Safari or Firefox."
+        panel.allowedContentTypes = [.html]
+        panel.allowsMultipleSelection = false
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak bookmarks] response in
+            guard response == .OK, let url = panel.url, let bookmarks else { return }
+            guard let html = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else {
+                self?.post(Notice(text: "Couldn’t read that file", symbol: "star", kind: .error))
+                return
+            }
+            let count = bookmarks.importHTML(html)
+            self?.post(Notice(text: count == 0 ? "No new bookmarks in that file" : "Imported \(count) bookmark\(count == 1 ? "" : "s")",
+                              symbol: "star.fill", kind: count == 0 ? .info : .success))
+        }
+        if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// Writes every bookmark to an HTML file other browsers can import.
+    func exportBookmarks() {
+        guard let bookmarks else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.html]
+        panel.nameFieldStringValue = "Parallax Bookmarks.html"
+        panel.canCreateDirectories = true
+        let html = bookmarks.exportHTML()
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try html.write(to: url, atomically: true, encoding: .utf8)
+                self?.post(Notice(text: "Exported bookmarks", symbol: "star.fill", kind: .success))
+            } catch {
+                self?.post(Notice(text: "Couldn’t save the file", symbol: "star", kind: .error))
+            }
+        }
+        if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// Opens an address-bar suggestion. Plain click or Return: this tab. ⌘: a background tab,
+    /// ⌘⇧: a foreground tab, like Chrome. A new tab leaves this tab's address showing its own page.
+    func chooseSuggestion(_ entry: HistoryEntry, modifiers: NSEvent.ModifierFlags = []) {
         addressFocused = false
         suggestionIndex = -1
-        navigateSelected(to: entry.url)
+        guard modifiers.contains(.command) else {
+            navigateSelected(to: entry.url)
+            return
+        }
+        addressRevertToken += 1
+        if let page = InternalPage(url: entry.url) {
+            open(page, inSelectedTab: false)
+        } else if let opener = selectedTab {
+            openInNewTab(entry.url, from: opener, select: modifiers.contains(.shift))
+        } else {
+            newTab(url: entry.url, focusAddressBar: false)
+        }
     }
 
     // MARK: Queries
@@ -270,8 +385,8 @@ final class TabStore: ObservableObject, TabHost {
 
     func select(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
-        isSettingsVisible = false
         if selectedID != tab.id {
+            printJob = nil // the preview belongs to the page it was opened on
             let previous = selectedTab
             selectedID = tab.id
             scheduleSave()
@@ -325,19 +440,37 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
+    /// parallax://history in its own tab. Private windows keep no history.
     func showHistory() {
         guard history != nil else { return }
-        isSettingsVisible = false
-        isTabSearchVisible = false
-        isFindBarVisible = false
-        isBookmarksVisible = false
-        isHistoryVisible = true
+        open(.history)
     }
 
-    func hideHistory() { isHistoryVisible = false }
+    /// parallax://downloads in its own tab.
+    func showDownloads() {
+        isDownloadsVisible = false
+        open(.downloads)
+    }
 
+    /// The print preview on screen (⌘P), Chrome style. Nil when closed.
+    @Published private(set) var printJob: PrintJob?
+
+    /// ⌘P: opens the print preview for the selected tab's page.
     func printPage() {
-        guard let tab = selectedTab, !tab.isStartPage else { return }
+        guard let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil, tab.webView.window != nil else { return }
+        isFindBarVisible = false
+        printJob = PrintJob(webView: tab.webView, title: tab.displayTitle, pageURL: tab.url ?? tab.displayURL)
+    }
+
+    func closePrintPreview() {
+        printJob = nil
+        if let tab = selectedTab { tab.webView.window?.makeFirstResponder(tab.webView) }
+    }
+
+    /// ⌥⌘P: the macOS print panel, without the preview.
+    func printWithSystemDialog() {
+        printJob = nil
+        guard let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
         let info = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo.shared
         info.horizontalPagination = .automatic
         info.verticalPagination = .automatic
@@ -397,7 +530,7 @@ final class TabStore: ObservableObject, TabHost {
 
     func closeTab(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        if tabs.count == 1, tab.isStartPage, let quit = onCloseLastStartPage {
+        if tabs.count == 1, tab.isStartPage, tab.internalPage == nil, let quit = onCloseLastStartPage {
             quit()
             return
         }
@@ -593,7 +726,6 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func showTabSearch() {
-        isHistoryVisible = false
         isTabSearchVisible = true
         tabSearchQuery = ""
     }
@@ -634,8 +766,12 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func navigateSelected(to url: URL) {
+        if let page = InternalPage(url: url) {
+            open(page, inSelectedTab: true)
+            return
+        }
         guard let tab = selectedTab ?? tabs.first else { return }
-        isSettingsVisible = false
+        if tab.internalPage != nil { setInternalPage(nil, on: tab) }
         if url.scheme?.lowercased() == "http" { tab.armTypedHTTP() }
         tab.load(url)
         tab.webView.window?.makeFirstResponder(tab.webView)
@@ -643,23 +779,72 @@ final class TabStore: ObservableObject, TabHost {
 
     func requestAddressFocus() { addressFocusToken += 1 }
 
-    // MARK: Settings page
+    // MARK: Internal pages (parallax://)
 
-    func showSettings(_ tab: SettingsTab? = nil) {
-        if let tab { settingsTab = tab }
+    /// Opens a browser page in a tab of its own, as Chrome does: switches to a tab that already
+    /// shows that page, else uses the selected tab if it is a blank new tab, else opens a new tab.
+    /// `inSelectedTab` is for an address typed into the address bar: that tab turns into the page.
+    func open(_ page: InternalPage, inSelectedTab: Bool = false) {
+        if case .settings(let section) = page { settingsTab = section }
         isFindBarVisible = false
-        isHistoryVisible = false
-        isSettingsVisible = true
-        NSApp.keyWindow?.makeFirstResponder(nil) // keys go to settings, not the page underneath
+        isTabSearchVisible = false
+        if let current = selectedTab, let shown = current.internalPage, shown.isSameKind(as: page) {
+            // Already there; only the settings section can change.
+        } else if !inSelectedTab, let existing = tabs.first(where: { $0.internalPage?.isSameKind(as: page) == true }) {
+            select(existing)
+        } else if let current = selectedTab, inSelectedTab || (current.isStartPage && current.internalPage == nil) {
+            setInternalPage(page, on: current)
+        } else {
+            let tab = newTab(select: true, after: selectedTab, focusAddressBar: false)
+            setInternalPage(page, on: tab)
+        }
+        addressFocused = false
+        NSApp.keyWindow?.makeFirstResponder(nil) // keys go to the page, not the web view underneath
+    }
+
+    /// Leaves the browser page in the selected tab and shows what is underneath: the web page, or the new-tab page.
+    func closeInternalPage() {
+        guard let tab = selectedTab, tab.internalPage != nil else { return }
+        setInternalPage(nil, on: tab)
+        tab.webView.window?.makeFirstResponder(tab.webView)
+    }
+
+    private func setInternalPage(_ page: InternalPage?, on tab: BrowserTab) {
+        guard tab.internalPage != page else { return }
+        objectWillChange.send() // `isSettingsVisible` and `internalPage` are derived from the tab
+        tab.internalPage = page
+    }
+
+    /// What the address bar shows while a browser page covers the selected tab.
+    var internalPage: InternalPage? {
+        switch selectedTab?.internalPage {
+        case .settings: .settings(settingsTab)
+        case let page: page
+        }
+    }
+
+    func showSettings(_ section: SettingsTab? = nil, inSelectedTab: Bool = false) {
+        open(.settings(section ?? settingsTab), inSelectedTab: inSelectedTab)
     }
 
     func hideSettings() {
         guard isSettingsVisible else { return }
-        isSettingsVisible = false
-        if let tab = selectedTab { tab.webView.window?.makeFirstResponder(tab.webView) }
+        closeInternalPage()
     }
 
     func toggleSettings() { isSettingsVisible ? hideSettings() : showSettings() }
+
+    /// History ▸ Clear Data for This Site and the browser menu item of the same name.
+    func confirmClearSiteData() {
+        guard let tab = selectedTab, let host = SiteHost.key(for: tab.url ?? tab.displayURL) else { return }
+        prompter.confirm(
+            title: "Clear data for \(host)?",
+            message: "Removes cookies and site data for this site in this profile. Saved passwords stay.",
+            confirmTitle: "Clear", cancelTitle: "Cancel", style: .warning
+        ) { [weak self] ok in
+            if ok { self?.clearWebsiteData(matching: host) }
+        }
+    }
 
     func showFindBar() {
         isFindBarVisible = true

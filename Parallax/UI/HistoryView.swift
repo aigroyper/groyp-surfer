@@ -1,174 +1,146 @@
 import SwiftUI
 
-/// Searchable visit list for the current profile. Private windows have no history.
-struct HistoryOverlay: View {
+/// parallax://history — every page this profile visited, by day, in a tab of its own.
+/// Private windows keep no history and show a note instead.
+struct HistoryPage: View {
     @ObservedObject var store: TabStore
-    @ObservedObject var history: HistoryStore
     @State private var query = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
-        let entries = history.browse(matching: query)
-        ZStack {
-            Theme.scrim
-                .onTapGesture { store.hideHistory() }
-            VStack(spacing: 0) {
-                HStack {
-                    Text("History")
-                        .font(.display(13))
-                        .textCase(.uppercase)
-                        .tracking(1.2)
-                        .foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(store.profile.label)
-                        .font(.ui(TypeScale.caption, .semibold))
-                        .textCase(.uppercase)
-                        .tracking(1)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 8)
-                TextField("Search history", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.ui(14))
-                    .foregroundStyle(Theme.text)
-                    .focused($focused)
-                    .onExitCommand { store.hideHistory() }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                Rectangle().fill(Theme.stroke).frame(height: 1)
-                ScrollView {
-                    if entries.isEmpty {
-                        Text(query.isEmpty ? "No history yet." : "No matching pages.")
-                            .font(.ui(13))
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(sections(entries), id: \.title) { section in
-                                Text(section.title)
-                                    .font(.ui(TypeScale.caption, .semibold))
-                                    .textCase(.uppercase)
-                                    .tracking(1.1)
-                                    .foregroundStyle(Theme.textTertiary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 14)
-                                    .padding(.bottom, 4)
-                                ForEach(section.entries) { entry in
-                                    HistoryRow(entry: entry) {
-                                        store.hideHistory()
-                                        store.navigateSelected(to: entry.url)
-                                    } onDelete: {
-                                        history.remove(url: entry.url)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.bottom, 8)
-                    }
-                }
-                Rectangle().fill(Theme.stroke).frame(height: 1)
-                HStack(spacing: 8) {
-                    clearButton("Last hour", .lastHour)
-                    clearButton("Today", .today)
-                    clearButton("Everything", .everything)
-                    Spacer()
-                }
-                .padding(12)
+        BrowserPageFrame(title: "History", searchPrompt: "Search history", query: $query) {
+            if let history = store.history {
+                ClearHistoryMenu(store: store, history: history)
             }
-            .frame(maxWidth: 640, maxHeight: 520)
-            .background(Theme.surface)
-            .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
-            .padding(16)
-        }
-        .onAppear { focused = true }
-    }
-
-    private func clearButton(_ title: String, _ range: HistoryRank.ClearRange) -> some View {
-        Button(title) {
-            let message: String
-            switch range {
-            case .lastHour: message = "Removes pages visited in the last hour."
-            case .today: message = "Removes pages visited today."
-            case .everything: message = "Removes every page in this profile’s history."
-            }
-            store.prompter.confirm(
-                title: "Clear \(title.lowercased())?",
-                message: message + " Saved passwords stay.",
-                confirmTitle: "Clear", cancelTitle: "Cancel", style: .warning
-            ) { ok in
-                if ok { history.clear(range) }
-            }
-        }
-        .buttonStyle(.plain)
-        .font(.ui(12))
-        .foregroundStyle(Theme.textSecondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Rectangle().fill(Theme.surfaceRaised))
-        .disabled(history.entries.isEmpty)
-    }
-
-    private func sections(_ entries: [HistoryEntry]) -> [(title: String, entries: [HistoryEntry])] {
-        var result: [(String, [HistoryEntry])] = []
-        let calendar = Calendar.current
-        for entry in entries {
-            let title = label(entry.lastVisit, calendar: calendar)
-            if result.last?.0 == title {
-                result[result.count - 1].1.append(entry)
+        } content: {
+            if let history = store.history {
+                HistoryList(store: store, history: history, query: query)
             } else {
-                result.append((title, [entry]))
+                BrowserPageEmpty(symbol: "eye.slash", text: "Private windows don’t keep history.")
             }
         }
-        return result
-    }
-
-    private func label(_ date: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(date: .abbreviated, time: .omitted)
     }
 }
 
-private struct HistoryRow: View {
+private struct HistoryList: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var history: HistoryStore
+    let query: String
+
+    var body: some View {
+        let entries = history.browse(matching: query)
+        if entries.isEmpty {
+            BrowserPageEmpty(symbol: "clock.arrow.circlepath",
+                             text: query.isEmpty ? "Pages you visit will appear here." : "No pages match “\(query)”.")
+        } else {
+            // A search is ranked by match, so it is one list. Browsing is newest first, by day.
+            let groups = query.trimmingCharacters(in: .whitespaces).isEmpty
+                ? DayLabel.group(entries, date: \.lastVisit)
+                : [(title: "Search results", items: entries)]
+            ForEach(groups, id: \.title) { group in
+                BrowserPageSection(title: group.title) {
+                    ForEach(Array(group.items.enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { RowDivider() }
+                        HistoryPageRow(entry: entry, showsDate: !query.isEmpty) {
+                            openFromBrowserPage(entry.url, store: store)
+                        } onDelete: {
+                            history.remove(url: entry.url)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ClearHistoryMenu: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var history: HistoryStore
+
+    var body: some View {
+        Menu {
+            Button("Last Hour") { confirm("the last hour", .lastHour, "Removes pages visited in the last hour.") }
+            Button("Today") { confirm("today", .today, "Removes pages visited today.") }
+            Button("Everything") { confirm("everything", .everything, "Removes every page in this profile’s history.") }
+        } label: {
+            Text("Clear History")
+        }
+        .menuStyle(.button)
+        .buttonStyle(SettingsButtonStyle())
+        .fixedSize()
+        .disabled(history.entries.isEmpty)
+    }
+
+    private func confirm(_ label: String, _ range: HistoryRank.ClearRange, _ message: String) {
+        store.prompter.confirm(
+            title: "Clear history from \(label)?",
+            message: message + " Cookies and saved passwords stay.",
+            confirmTitle: "Clear", cancelTitle: "Cancel", style: .warning
+        ) { ok in
+            if ok { history.clear(range) }
+        }
+    }
+}
+
+private struct HistoryPageRow: View {
     let entry: HistoryEntry
+    let showsDate: Bool
     let onOpen: () -> Void
     let onDelete: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 14) {
+                    Text(timeText)
+                        .font(.dataMono(TypeScale.footnote))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(width: showsDate ? 120 : 64, alignment: .leading)
+                    Image(systemName: "globe")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textTertiary)
                     Text(entry.title.isEmpty ? (entry.url.host() ?? entry.url.absoluteString) : entry.title)
-                        .font(.ui(13, .medium))
+                        .font(.ui(TypeScale.body, .medium))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
-                    Text(entry.url.absoluteString)
-                        .font(.dataMono(11))
-                        .foregroundStyle(Theme.textSecondary)
+                        .layoutPriority(1)
+                    Text(HostDisplay.string(for: entry.url))
+                        .font(.dataMono(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 9)
+                .padding(.leading, 16)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Text(entry.lastVisit.formatted(date: .omitted, time: .shortened))
-                .font(.dataMono(11))
-                .foregroundStyle(Theme.textTertiary)
-            Button(action: onDelete) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("Remove")
+            .help(entry.url.absoluteString)
+            ChromeButton(symbol: "xmark", help: "Remove from history", size: 24, action: onDelete)
+                .opacity(hovering ? 1 : 0)
+                .padding(.trailing, 10)
+                .accessibilityLabel("Remove \(entry.title) from history")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(hovering ? Theme.surfaceHover : Color.clear)
+        .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+        .overlay(alignment: .leading) {
+            if hovering { Rectangle().fill(Theme.glow).frame(width: 2) }
+        }
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Open") { onOpen() }
+            Button("Copy Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.url.absoluteString, forType: .string)
+            }
+            Divider()
+            Button("Remove from History", action: onDelete)
+        }
+    }
+
+    private var timeText: String {
+        showsDate
+            ? entry.lastVisit.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            : entry.lastVisit.formatted(date: .omitted, time: .shortened)
     }
 }

@@ -83,9 +83,14 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     private func handleLink(_ message: WKScriptMessage) {
         guard let webView = message.webView,
               let body = message.body as? [String: Any],
-              let hit = LinkContext.hit(from: body),
               let tab = tabForWebView?(webView) else { return }
-        LinkContext.present(hit, from: tab, host: tab.controller.host)
+        if body["type"] as? String == "hover" {
+            tab.setHoveredLink(LinkContext.hoverText(from: body))
+            return
+        }
+        guard let hit = LinkContext.hit(from: body) else { return }
+        // Read by the web view when WebKit opens its menu for this click.
+        (webView as? ParallaxWebView)?.noteContextHit(hit, tab: tab)
     }
 
     private func handleQuote(_ message: WKScriptMessage) {

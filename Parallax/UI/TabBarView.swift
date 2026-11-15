@@ -192,7 +192,10 @@ struct TabBarView: View {
         .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 10)
         .overlay(alignment: .trailing) {
-            if store.profile != .personal {
+            if let profiles = store.app?.profiles {
+                ProfileBadge(profiles: profiles, profile: store.profile, owner: store.ownerProfile)
+                    .padding(.trailing, 12)
+            } else if store.profile != .personal {
                 Text(store.profile.label.uppercased())
                     .spaceLabel(10, tracking: 2.4)
                     .foregroundStyle(store.profile == .private ? Theme.warning : Theme.textSecondary)
@@ -326,7 +329,7 @@ private struct TabPill: View {
     private var showsAudio: Bool { !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) }
 
     /// A blank new tab has no glyph, including one you came back to. Loading and other pages do.
-    private var showsIcon: Bool { !tab.isStartPage }
+    private var showsIcon: Bool { !tab.isStartPage || tab.internalPage != nil }
 }
 
 /// Holds a menu action for the life of the menu. `NSMenuItem.target` does not retain.
@@ -349,7 +352,10 @@ struct TabIcon: View {
 
     var body: some View {
         Group {
-            if tab.isLoading && tab.favicon == nil {
+            if let page = tab.internalPage {
+                Image(systemName: page.symbol).foregroundStyle(Theme.textSecondary)
+                    .font(.system(size: 11, weight: .semibold))
+            } else if tab.isLoading && tab.favicon == nil {
                 ProgressView().controlSize(.mini).scaleEffect(0.8)
             } else if let icon = tab.favicon {
                 Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)

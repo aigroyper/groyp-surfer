@@ -1,43 +1,71 @@
 import SwiftUI
+import AppKit
 
 struct HistorySuggestions: View {
     @ObservedObject var store: TabStore
+    @State private var hovered: HistoryEntry.ID?
 
     var body: some View {
         let matches = store.historySuggestions()
         VStack(spacing: 0) {
             ForEach(Array(matches.enumerated()), id: \.element.id) { index, entry in
-                Button {
-                    store.chooseSuggestion(entry)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: store.isBookmarked(entry.url) ? "star.fill" : "clock")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.textTertiary)
-                            .frame(width: 16)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(entry.title.isEmpty ? entry.url.host() ?? entry.url.absoluteString : entry.title)
-                                .font(.ui(TypeScale.footnote, .medium))
-                                .foregroundStyle(Theme.text)
-                                .lineLimit(1)
-                            Text(entry.url.absoluteString)
-                                .font(.dataMono(11))
-                                .foregroundStyle(Theme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    Image(systemName: store.isBookmarked(entry.url) ? "star.fill" : "clock")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.title.isEmpty ? entry.url.host() ?? entry.url.absoluteString : entry.title)
+                            .font(.ui(TypeScale.footnote, .medium))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text(entry.url.absoluteString)
+                            .font(.dataMono(11))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
                     }
+                    Spacer(minLength: 0)
+                }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == store.suggestionIndex ? Theme.surfaceRaised : Color.clear)
-                }
-                .buttonStyle(.plain)
+                    .background(index == store.suggestionIndex || hovered == entry.id
+                                ? Theme.surfaceRaised : Color.clear)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hovered = entry.id } else if hovered == entry.id { hovered = nil }
+                    }
+                    // A SwiftUI Button fires on mouse-up, but the press already pulls focus out of the
+                    // address field, which closes this list first. The row takes the press itself.
+                    .overlay(SuggestionPressCatcher { modifiers in
+                        store.chooseSuggestion(entry, modifiers: modifiers)
+                    })
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { store.chooseSuggestion(entry) }
             }
         }
         .background(Theme.surface)
         .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
         .themeShadow(Theme.shadowSmall)
+    }
+}
+
+/// Clear AppKit view over a suggestion row. It never becomes first responder, so the address
+/// field keeps focus (and the list stays up) while the row acts on the press.
+private struct SuggestionPressCatcher: NSViewRepresentable {
+    let action: (NSEvent.ModifierFlags) -> Void
+
+    func makeNSView(context: Context) -> PressView { PressView() }
+    func updateNSView(_ view: PressView, context: Context) { view.action = action }
+
+    final class PressView: NSView {
+        var action: ((NSEvent.ModifierFlags) -> Void)?
+        override var acceptsFirstResponder: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            action?(event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+        }
     }
 }
 
