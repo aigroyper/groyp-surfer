@@ -30,9 +30,6 @@ struct ToolbarView: View {
             if let bookmarks = store.bookmarks, onPage {
                 BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
             }
-            if onPage && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
-                PasswordsButton(store: store, tab: tab)
-            }
             DownloadsButton(store: store, downloads: downloads)
             ToolbarDivider()
             if onPage, tab.readerAvailable || tab.readerArticle != nil {
