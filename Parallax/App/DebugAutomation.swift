@@ -22,6 +22,7 @@ import WebKit
 ///   attach:<path>      – attach a file to the assistant composer
 ///   blockdownloads:<on|off> – Advanced security measures ▸ Block all downloads (saved; turn it off again)
 ///   hidetab:<n> | unhidetab:<n> | hiddentabs – hide or show tab n / open the hidden-tabs list
+///   clickhidden | hoverhidden | clickhiddenrow:<n> – real click / hover on the hidden-tabs button, click a list row
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -223,6 +224,9 @@ enum DebugAutomation {
                     }
                 case "hidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.hideTab(store.tabs[Int(arg)!]) }
                 case "unhidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.unhideTab(store.tabs[Int(arg)!]) }
+                case "clickhidden": await clickHiddenTabsButton(store: store)
+                case "hoverhidden": await clickHiddenTabsButton(store: store, hover: true)
+                case "clickhiddenrow": await clickHiddenRow(Int(arg) ?? 0, store: store)
                 case "hiddentabs":
                     store.isHiddenTabsVisible = true
                     log("  hidden=\(store.hiddenTabs.map(\.displayTitle)) button=\(store.hideButtonFrame)")
@@ -309,6 +313,57 @@ enum DebugAutomation {
         editor.insertText(text, replacementRange: editor.selectedRange())
         try? await Task.sleep(for: .seconds(0.5))
         log("  suggestions=\(store.historySuggestions().map(\.url.absoluteString))")
+    }
+
+    /// A real mouse down/up on the hidden-tabs button, through the window as a click would arrive.
+    /// `hover` instead tells the view under that point the pointer entered it, as its tracking area would.
+    private static func clickHiddenTabsButton(store: TabStore, hover: Bool = false) async {
+        guard let window = store.window, let content = window.contentView, let frameView = content.superview else {
+            log("  no window"); return
+        }
+        let f = store.hideButtonFrame
+        let point = CGPoint(x: f.midX, y: content.bounds.height - f.midY)
+        let hit = frameView.hitTest(frameView.convert(point, from: nil))
+        log("  button=\(f) hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+        if hover {
+            if let event = NSEvent.enterExitEvent(with: .mouseEntered, location: point, modifierFlags: [],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil,
+                                                  eventNumber: 0, trackingNumber: 0, userData: nil) {
+                hit?.mouseEntered(with: event)
+            }
+            try? await Task.sleep(for: .seconds(0.6))
+            log("  peek=\(store.hiddenTabsPeek)")
+            return
+        }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: 1) {
+                window.sendEvent(event)
+            }
+        }
+        try? await Task.sleep(for: .seconds(0.8))
+        log("  visible=\(store.isHiddenTabsVisible) peek=\(store.hiddenTabsPeek) popupWindows=\(NSApp.windows.filter { $0.parent === window && $0.isVisible }.count)")
+    }
+
+    /// A real click on hidden-tab row `n` in the open hidden-tabs list.
+    private static func clickHiddenRow(_ n: Int, store: TabStore) async {
+        guard let panel = NSApp.windows.first(where: { $0.parent === store.window && $0.isVisible }),
+              let content = panel.contentView else { log("  no list"); return }
+        // Header ~32pt, rows 30pt each, from the top.
+        let point = CGPoint(x: 60, y: content.bounds.height - (32 + 15 + CGFloat(n) * 30))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: 1) {
+                panel.sendEvent(event)
+            }
+        }
+        try? await Task.sleep(for: .seconds(0.8))
+        log("  visible=\(store.isHiddenTabsVisible) hidden=\(store.hiddenTabs.count) selected=\(store.selectedTab?.displayURL?.absoluteString ?? "nil")")
     }
 
     /// Sends a real mouse down/up to suggestion row `n` (from the top). `n,cmd` or `n,cmdshift` adds modifiers.

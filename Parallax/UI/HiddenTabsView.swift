@@ -7,10 +7,13 @@ import AppKit
 struct HiddenTabsButton: View {
     @ObservedObject var store: TabStore
     @State private var hovering = false
+    @State private var peekWork: DispatchWorkItem?
 
     var body: some View {
         let hidden = store.hiddenTabs
         let targeted = store.hideDropTargeted
+        // Everything drawn here is decoration; the AppKit button on top takes the click. A SwiftUI
+        // shape over it (even a clear outline) would make the hosting view take the click instead.
         Icon(.archive, size: 15)
             .foregroundStyle(hovering || targeted || !hidden.isEmpty ? Theme.text : Theme.textSecondary)
             .frame(width: 28, height: 28)
@@ -25,7 +28,6 @@ struct HiddenTabsButton: View {
                         .frame(minWidth: 11, minHeight: 11)
                         .background(Theme.controlShape.fill(Theme.text))
                         .offset(x: 1, y: -1)
-                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -34,11 +36,11 @@ struct HiddenTabsButton: View {
                     ForEach(hidden, id: \.id) { HiddenAudioMark(tab: $0) }
                 }
                 .offset(x: 1, y: 1)
-                .allowsHitTesting(false)
             }
-            .background {
-                TitlebarButton(help: hidden.isEmpty ? "Hidden tabs" : "Hidden tabs (\(hidden.count))",
-                               onHover: { hovering = $0 }) {
+            .allowsHitTesting(false)
+            .overlay {
+                TitlebarButton(help: "", onHover: hover) {
+                    cancelPeek()
                     store.isHiddenTabsVisible = true
                 }
             }
@@ -51,6 +53,96 @@ struct HiddenTabsButton: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { store.isHiddenTabsVisible = true }
             .animation(.easeOut(duration: 0.12), value: targeted)
+            .onChange(of: store.isHiddenTabsVisible) { _, open in if open { cancelPeek() } }
+    }
+
+    /// Resting on the button shows the hidden tabs under it, as a tab's hover card does.
+    private func hover(_ inside: Bool) {
+        hovering = inside
+        guard inside else { return cancelPeek() }
+        peekWork?.cancel()
+        let work = DispatchWorkItem { [store] in
+            MainActor.assumeIsolated {
+                if !store.isHiddenTabsVisible && store.stripDrag == nil { store.hiddenTabsPeek = true }
+            }
+        }
+        peekWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func cancelPeek() {
+        peekWork?.cancel()
+        peekWork = nil
+        if store.hiddenTabsPeek { store.hiddenTabsPeek = false }
+    }
+}
+
+/// What resting the pointer on the hidden-tabs button shows: a compact list of the hidden tabs
+/// (icon, title, speaker) right under the button, inside the window. Click the button for the
+/// full list, where a tab can be brought back.
+struct HiddenTabsPeek: View {
+    @ObservedObject var store: TabStore
+    static let width: CGFloat = 260
+
+    var body: some View {
+        let hidden = store.hiddenTabs
+        VStack(alignment: .leading, spacing: 0) {
+            Text(hidden.isEmpty ? "No Hidden Tabs" : "Hidden Tabs")
+                .font(.ui(TypeScale.caption, .semibold))
+                .labelCase(tracking: 1.2)
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.bottom, hidden.isEmpty ? 0 : 4)
+            if hidden.isEmpty {
+                Text("Right-click a tab ▸ Hide Tab, or drag a tab here.")
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            ForEach(hidden.prefix(8), id: \.id) { tab in
+                HiddenPeekRow(tab: tab)
+            }
+            if hidden.count > 8 {
+                Text("\(hidden.count - 8) more")
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(width: Self.width, alignment: .leading)
+        .background(Theme.surface)
+        .clipShape(Theme.panelShape)
+        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+        .themeShadow(Theme.shadowSmall)
+    }
+
+    /// Right edge under the button's right edge, kept inside the window.
+    static func origin(below button: CGRect, in window: CGSize, gap: CGFloat = 4, margin: CGFloat = 8) -> CGPoint {
+        let x = min(max(margin, button.maxX - width), window.width - width - margin)
+        return CGPoint(x: x, y: button.maxY + gap)
+    }
+}
+
+private struct HiddenPeekRow: View {
+    @ObservedObject var tab: BrowserTab
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TabIcon(tab: tab)
+            Text(tab.displayTitle)
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            if !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) {
+                Icon(tab.isAudioMuted ? .volumeX : .volume, size: 11)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .frame(height: 24)
     }
 }
 

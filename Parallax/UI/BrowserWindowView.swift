@@ -80,6 +80,20 @@ struct BrowserWindowView: View {
             .allowsHitTesting(false)
         }
         .animation(.easeOut(duration: 0.12), value: store.hoverCard?.id)
+        // Hidden tabs, shown while the pointer rests on their button. Window coordinates, like the hover card.
+        .overlay(alignment: .topLeading) {
+            GeometryReader { geo in
+                if store.hiddenTabsPeek && !store.isHiddenTabsVisible {
+                    let origin = HiddenTabsPeek.origin(below: store.hideButtonFrame, in: geo.size)
+                    HiddenTabsPeek(store: store)
+                        .offset(x: origin.x, y: origin.y)
+                        .transition(.opacity)
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
+        .animation(.easeOut(duration: 0.12), value: store.hiddenTabsPeek)
         .overlay(alignment: .bottom) {
             NoticeView(store: store)
                 .padding(.bottom, 18)

@@ -74,6 +74,8 @@ final class TabStore: ObservableObject, TabHost {
     @Published var isHiddenTabsVisible = false
     /// A tab is being dragged over the hidden-tabs button, which lights up to take it.
     @Published var hideDropTargeted = false
+    /// The pointer rests on the hidden-tabs button: a small list of them shows under it.
+    @Published var hiddenTabsPeek = false
     /// The hidden-tabs button in window coordinates (top-left origin), for the tab drag.
     var hideButtonFrame: CGRect = .zero
     /// The tab whose hover card is showing, and the tab's frame in the window.
