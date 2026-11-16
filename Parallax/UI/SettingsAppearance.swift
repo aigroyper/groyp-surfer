@@ -5,12 +5,13 @@ import UniformTypeIdentifiers
 // MARK: - Appearance (themes)
 
 /// Settings ▸ Appearance: light/dark mode, theme presets, and the live theme editor.
-/// Edits apply to every window as you make them; the window itself is the preview.
+/// Edits apply to this profile's windows as you make them; the window itself is the preview.
 struct AppearanceSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @Binding var modal: SettingsModal?
-    private var themes: ThemeManager { ThemeManager.shared }
+    /// This window's profile's theme. Editing it leaves other profiles' windows alone.
+    private var themes: ThemeManager { settings.theme }
     /// The theme active when this page opened, for Revert.
     @State private var original: ThemeSpec?
     @State private var saveName = ""
@@ -42,7 +43,7 @@ struct AppearanceSettings: View {
 
     private var presets: some View {
         SettingsCard(title: "Themes",
-                     footer: "Themes apply to every window and profile. Right-click a saved theme to export, duplicate or delete it.") {
+                     footer: "The theme and mode apply to this profile’s windows only. Saved themes are offered in every profile. Right-click one to export, duplicate or delete it.") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
                 ForEach(themes.allThemes) { theme in
                     ThemeTile(theme: theme, isActive: theme.id == themes.spec.id,
@@ -596,7 +597,7 @@ struct ThemeBackdrop: View {
                 LinearGradient(colors: [Color(nsColor: bg.color.ns), Color(nsColor: bg.gradientEnd.ns)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             case .image:
-                if let image = ThemeManager.shared.wallpaper {
+                if let image = ThemeManager.current.wallpaper {
                     GeometryReader { geo in
                         Image(nsImage: image)
                             .resizable()

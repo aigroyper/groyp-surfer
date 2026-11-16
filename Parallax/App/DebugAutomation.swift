@@ -24,7 +24,9 @@ import WebKit
 ///   hidetab:<n> | unhidetab:<n> | hiddentabs – hide or show tab n / open the hidden-tabs list
 ///   clickhidden | hoverhidden | clickhiddenrow:<n> – real click / hover on the hidden-tabs button, click a list row
 ///   wait:<seconds>
-///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
+///   snap:<name>        – save <container tmp>/ng-automation/<name>.png (the current window)
+///   use:<n> | profilewindow[:<id>] | themes | themeprobe – target window n / open a window in a new profile
+///                      (or <id>) / log each window's theme / log theme reads made without a window
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
 ///   copy:<text> | clip – set / log the clipboard
 ///   fill | passwords   – Fill from Clipboard / Open Passwords (same as the menu items)
@@ -51,6 +53,8 @@ enum DebugAutomation {
 
     static func run(_ commands: [String], store: TabStore) {
         Task { @MainActor in
+            // `use:<n>` points the commands after it at window n of the app.
+            var store = store
             try? await Task.sleep(for: .seconds(1.5))
             log("=== run \(Date()) ===")
             for raw in commands {
@@ -69,9 +73,10 @@ enum DebugAutomation {
                 case "appearance":
                     if let a = AppAppearance(rawValue: arg) { store.settings.appearance = a }
                 case "theme":
-                    if let t = ThemeManager.shared.allThemes.first(where: { $0.id == arg }) { ThemeManager.shared.apply(t) }
+                    let themes = store.settings.theme
+                    if let t = themes.allThemes.first(where: { $0.id == arg }) { themes.apply(t) }
                 case "radius":
-                    if let r = Double(arg) { ThemeManager.shared.update { $0.cornerRadius = r } }
+                    if let r = Double(arg) { store.settings.theme.update { $0.cornerRadius = r } }
                 case "scrollpage":
                     // Scrolls the tallest SwiftUI/AppKit scroll view in the window (a settings page) to y.
                     func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(scrolls) }
@@ -87,15 +92,15 @@ enum DebugAutomation {
                     }
                 case "grokbar": store.settings.showAssistantPrompt = arg != "off"
                 case "panel": store.setAssistantPanelOpen(arg != "off")
-                case "menu":
-                    store.assistant.openMenu = switch arg {
-                    case "plus": .plus
-                    case "models": .models
                 case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : store.profile)
                 case "windows":
                     for (i, s) in (store.app?.stores ?? [store]).enumerated() {
                         log("window \(i) \(s.profile.rawValue) panel=\(s.assistantPanelOpen ? "open" : "closed") draft=\(s.assistant.draft.debugDescription)")
                     }
+                case "menu":
+                    store.assistant.openMenu = switch arg {
+                    case "plus": .plus
+                    case "models": .models
                     case "sessions": .sessions
                     default: nil
                     }
@@ -114,7 +119,20 @@ enum DebugAutomation {
                     try? await Task.sleep(for: .milliseconds(300))
                     store.findInPage(backwards: false)
                 case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
-                case "snap": await snapshot(name: arg)
+                case "snap": await snapshot(name: arg, window: store.window)
+                case "use":
+                    if let stores = store.app?.stores, let n = Int(arg), stores.indices.contains(n) { store = stores[n] }
+                case "profilewindow":
+                    // Opens a window in the Work profile (or the profile named by id).
+                    if arg.isEmpty { _ = store.app?.createProfile(name: "Automation") }
+                    else { store.app?.openWindow(profile: BrowserProfile(rawValue: arg) ?? .work) }
+                case "themeprobe":
+                    log("  unscoped reads \(ThemeProbe.unscoped), passes with two themes waiting \(ThemeProbe.multi), forced \(ThemeProbe.forced)")
+                    ThemeProbe.unscoped = 0; ThemeProbe.multi = 0; ThemeProbe.forced = 0
+                case "themes":
+                    for (i, s) in (store.app?.stores ?? [store]).enumerated() {
+                        log("window \(i) \(s.profile.rawValue) theme=\(s.settings.theme.spec.id) mode=\(s.settings.appearance.rawValue) windowAppearance=\(s.window?.appearance?.name.rawValue ?? "nil") bg=\(s.window.map { ThemeManager.forWindow($0).spec.id } ?? "-")")
+                    }
                 case "dump": await dump(label: arg, store: store)
                 case "menus": dumpMenus()
                 case "sleepall": store.sleepIdleTabs(force: true)
@@ -436,8 +454,8 @@ enum DebugAutomation {
         log("  probe=\((result as? String) ?? "nil")")
     }
 
-    private static func snapshot(name: String) async {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.parent == nil }),
+    private static func snapshot(name: String, window preferred: NSWindow? = nil) async {
+        guard let window = preferred ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.parent == nil }),
               let content = window.contentView else { log("no window"); return }
         let bounds = content.bounds
         guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else { return }

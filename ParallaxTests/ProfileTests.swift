@@ -120,7 +120,7 @@ final class ProfileAppTests: XCTestCase {
         XCTAssertFalse(window.siteSettings === personal.siteSettings)
     }
 
-    func testSettingsArePerProfileButAppearanceIsShared() {
+    func testSettingsAndThemeArePerProfileButAssistantSetupIsShared() {
         let app = app()
         let school = newProfile(app, "School")
         let personal = app.claim(requested: .personal)
@@ -132,8 +132,14 @@ final class ProfileAppTests: XCTestCase {
         window.settings.blockTrackers = false
         XCTAssertTrue(personal.settings.blockTrackers)
 
+        personal.settings.appearance = .dark
         window.settings.appearance = .light
-        XCTAssertEqual(personal.settings.appearance, .light, "appearance is app-wide")
+        XCTAssertEqual(personal.settings.appearance, .dark, "light or dark is per profile")
+        window.settings.readerFontSize = 26
+        XCTAssertNotEqual(personal.settings.readerFontSize, 26, "reader text size is per profile")
+        XCTAssertFalse(window.settings.theme === personal.settings.theme)
+        window.settings.theme.update { $0.cornerRadius = 22 }
+        XCTAssertNotEqual(personal.settings.theme.spec.cornerRadius, 22, "the theme is per profile")
         personal.settings.assistantPreamble = "Shared note"
         XCTAssertEqual(window.settings.assistantPreamble, "Shared note", "assistant setup is app-wide")
     }
@@ -164,6 +170,18 @@ final class ProfileAppTests: XCTestCase {
         XCTAssertFalse(priv.dataStore.isPersistent)
         XCTAssertNil(priv.history)
         XCTAssertFalse(priv.downloads === window.downloads, "private downloads stay with the private window")
+    }
+
+    func testWindowThemeFollowsItsProfile() {
+        let app = app()
+        let school = newProfile(app, "School")
+        let personal = app.claim(requested: .personal)
+        let window = app.claim(requested: school)
+        app.windowDidBecomeKey(window)
+        XCTAssertTrue(app.theme(forWindowValue: school.rawValue) === window.settings.theme)
+        XCTAssertTrue(app.theme(forWindowValue: BrowserProfile.personal.rawValue) === personal.settings.theme)
+        XCTAssertTrue(app.theme(forWindowValue: BrowserProfile.private.rawValue) === window.settings.theme,
+                      "a private window takes the theme of the profile in front")
     }
 
     func testDeleteClosesItsWindowsAndKeepsTheLastProfile() {

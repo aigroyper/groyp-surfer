@@ -29,10 +29,17 @@ struct ThemeTokens {
     func nsColor(_ role: ColorRole) -> NSColor { nsColors[role] ?? .clear }
 }
 
-/// The active chrome theme and the user's saved themes. App-wide: every window and profile shares it
-/// (see docs/THEMING.md). `Theme.*` tokens read `tokens`, so SwiftUI re-renders views that used them.
+/// One profile's chrome theme, plus the saved themes every profile can pick from.
+///
+/// Each profile has its own active theme (stored in the profile's settings suite), so changing
+/// the theme in one profile's window leaves the others alone. The saved-theme library is
+/// app-wide: a theme saved or imported in one profile is offered in all of them.
+/// `Theme.*` tokens read `ThemeManager.current.tokens` (see `ThemeScope`), so SwiftUI re-renders
+/// the views that used them when this profile's theme changes.
 @Observable
 final class ThemeManager {
+    /// A standalone theme for code that runs with no profile at all: unit tests, and the
+    /// moment before the first window exists. Never written to.
     static let shared = ThemeManager(defaults: sharedDefaults)
 
     /// Real settings normally. Unit tests and DEBUG automation runs get a throwaway store, so they
@@ -47,16 +54,37 @@ final class ThemeManager {
         return d
     }
 
-    /// Posted after the active theme changes, for AppKit views that cache colors or fonts.
+    /// The theme to draw with now: the window being laid out or handling an event, else the
+    /// key window's, else the default profile's.
+    static var current: ThemeManager {
+        if let scoped = ThemeScope.stack.last ?? ThemeScope.ambient { return scoped }
+        #if DEBUG
+        ThemeProbe.unscoped += 1
+        #endif
+        if let key = ThemeScope.manager(for: NSApp?.keyWindow ?? NSApp?.mainWindow) { return key }
+        return fallback?() ?? shared
+    }
+
+    /// The default profile's theme, used when no window is in play. Set by the app model.
+    nonisolated(unsafe) static var fallback: (() -> ThemeManager?)?
+
+    /// The theme of `window` (a browser window or one of its popups), else `current`.
+    static func forWindow(_ window: NSWindow?) -> ThemeManager { ThemeScope.manager(for: window) ?? current }
+
+    /// Posted after a profile's active theme changes, for AppKit views that cache colors or
+    /// fonts. The object is the `ThemeManager` that changed.
     static let didChange = Notification.Name("ParallaxThemeDidChange")
 
     private(set) var tokens: ThemeTokens
-    /// Themes the user saved or imported, newest last.
+    /// Themes the user saved or imported, newest last. Shared by every profile.
     private(set) var customThemes: [ThemeSpec]
 
     var spec: ThemeSpec { tokens.spec }
 
+    /// This profile's settings: the active theme.
     @ObservationIgnored private let defaults: UserDefaults
+    /// App-wide settings: the saved-theme library. The same store as `defaults` for Personal.
+    @ObservationIgnored private let library: UserDefaults
     @ObservationIgnored private let directory: URL?
     @ObservationIgnored private var wallpaperCache: (file: String, image: NSImage)?
 
@@ -65,15 +93,34 @@ final class ThemeManager {
         static let custom = "theme.custom"
     }
 
-    /// `directory` holds background images; nil keeps them in memory only (tests).
-    init(defaults: UserDefaults, directory: URL? = ThemeManager.defaultDirectory) {
+    /// `defaults` holds the profile's active theme and `library` the saved themes (nil: the same
+    /// store). `directory` holds background images; nil keeps them in memory only (tests).
+    init(defaults: UserDefaults, library: UserDefaults? = nil, directory: URL? = ThemeManager.defaultDirectory) {
         self.defaults = defaults
+        self.library = library ?? defaults
         self.directory = directory
         let decoder = JSONDecoder()
         let active = defaults.data(forKey: Keys.active).flatMap { try? decoder.decode(ThemeSpec.self, from: $0) }
         tokens = ThemeTokens(spec: active.flatMap(Self.migrate) ?? ThemePresets.parallax)
-        customThemes = defaults.data(forKey: Keys.custom).flatMap { try? decoder.decode([ThemeSpec].self, from: $0) } ?? []
+        customThemes = self.library.data(forKey: Keys.custom).flatMap { try? decoder.decode([ThemeSpec].self, from: $0) } ?? []
+        Self.peers.removeAll { $0.value == nil }
+        Self.peers.append(Weak(value: self))
     }
+
+    // MARK: Profiles
+
+    private struct Weak { weak var value: ThemeManager? }
+    /// Live managers, so a theme saved in one profile shows up in the others' lists.
+    nonisolated(unsafe) private static var peers: [Weak] = []
+
+    /// Other profiles' managers that share this one's saved-theme library.
+    private var libraryPeers: [ThemeManager] {
+        Self.peers.compactMap(\.value).filter { $0 !== self && $0.library === library }
+    }
+
+    /// Keys this manager keeps in a profile's own settings, copied once from the app-wide store
+    /// when an existing profile first gets a theme of its own.
+    static let profileKeys = [Keys.active]
 
     /// Maps a saved active theme onto the themes that ship now. Retired presets fall back to the default;
     /// the default's old "Orbit" id becomes Parallax, keeping edits like corner radius or fonts but
@@ -101,6 +148,7 @@ final class ThemeManager {
         guard spec != tokens.spec else { return }
         tokens = ThemeTokens(spec: spec)
         if let data = try? JSONEncoder().encode(spec) { defaults.set(data, forKey: Keys.active) }
+        wallpaperCache = nil
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
@@ -148,15 +196,18 @@ final class ThemeManager {
         guard let theme = customThemes.first(where: { $0.id == id }) else { return }
         customThemes.removeAll { $0.id == id }
         persistCustom()
-        if spec.id == id { apply(ThemePresets.parallax) }
+        // A profile still using the deleted theme goes back to the default, as this one does.
+        for manager in [self] + libraryPeers where manager.spec.id == id { manager.apply(ThemePresets.parallax) }
+        let inUse = ([self] + libraryPeers).contains { $0.spec.background.imageFile == theme.background.imageFile }
         if let file = theme.background.imageFile, !allThemes.contains(where: { $0.background.imageFile == file }),
-           spec.background.imageFile != file, let directory {
+           !inUse, let directory {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
         }
     }
 
     private func persistCustom() {
-        if let data = try? JSONEncoder().encode(customThemes) { defaults.set(data, forKey: Keys.custom) }
+        if let data = try? JSONEncoder().encode(customThemes) { library.set(data, forKey: Keys.custom) }
+        for peer in libraryPeers where peer.customThemes != customThemes { peer.customThemes = customThemes }
     }
 
     static func uniqueName(_ base: String, in names: [String]) -> String {
@@ -236,3 +287,13 @@ final class ThemeManager {
         return image
     }
 }
+
+#if DEBUG
+/// Counters for the `themeprobe` automation command: theme reads that had no window to go by,
+/// and how often windows of different themes were waiting to update at once.
+enum ThemeProbe {
+    nonisolated(unsafe) static var unscoped = 0
+    nonisolated(unsafe) static var multi = 0
+    nonisolated(unsafe) static var forced = 0
+}
+#endif

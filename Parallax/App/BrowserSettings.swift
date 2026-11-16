@@ -127,7 +127,7 @@ final class BrowserSettings: ObservableObject {
     @Published var memoryWarnings: Bool { didSet { shared.set(memoryWarnings, forKey: Keys.memoryWarnings); sync(\.memoryWarnings) } }
     static let sleepChoices = [0, 15, 30, 60, 120, 240]
     /// Reader text size in points.
-    @Published var readerFontSize: Int { didSet { shared.set(readerFontSize, forKey: Keys.readerFontSize); sync(\.readerFontSize) } }
+    @Published var readerFontSize: Int { didSet { defaults.set(readerFontSize, forKey: Keys.readerFontSize) } }
 
     /// Address-bar keywords such as `yt cats`. Per profile.
     @Published var siteSearches: [SiteSearch] {
@@ -152,8 +152,10 @@ final class BrowserSettings: ObservableObject {
 
     /// Engine for address-bar searches and “Search the Web for…”.
     @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
-    /// Light, dark, or follow macOS.
-    @Published var appearance: AppAppearance { didSet { shared.set(appearance.rawValue, forKey: Keys.appearance); sync(\.appearance) } }
+    /// Light, dark, or follow macOS. Per profile: each window follows its own profile's choice.
+    @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }
+    /// This profile's chrome theme. Its saved-theme library is app-wide (`shared`).
+    lazy var theme = ThemeManager(defaults: defaults, library: shared)
     /// Show the assistant prompt on the new-tab page.
     @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
     /// Whether the assistant column was open in the window used last. Only the first window of a
@@ -267,9 +269,9 @@ final class BrowserSettings: ObservableObject {
         sleepTabsAfterMinutes = shared.object(forKey: Keys.sleepTabsAfter) as? Int ?? 60
         keepAwakeSites = shared.stringArray(forKey: Keys.keepAwakeSites) ?? []
         memoryWarnings = sharedBool(Keys.memoryWarnings, true)
-        readerFontSize = min(30, max(14, shared.object(forKey: Keys.readerFontSize) as? Int ?? 19))
+        readerFontSize = min(30, max(14, defaults.object(forKey: Keys.readerFontSize) as? Int ?? 19))
         showBookmarksBar = bool(Keys.showBookmarksBar, true)
-        appearance = shared.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
+        appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
         let savedWidth = shared.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
@@ -449,8 +451,13 @@ final class BrowserSettings: ObservableObject {
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.blockAutoplaySound,
-        Keys.autofillAddresses, Keys.security,
+        Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
+
+    /// Settings that used to be app-wide and became per profile (theme, light or dark, reader
+    /// text size). A profile that existed before the change starts from the app-wide value, so
+    /// nobody's setup changes; a profile made after it starts from the defaults.
+    static let movedToProfileKeys: [String] = [Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active]
 
     /// The settings of one profile on disk. Personal keeps `.standard`, as before profiles.
     /// Work used to share Personal's settings, so the first time it gets its own suite it
@@ -459,14 +466,32 @@ final class BrowserSettings: ObservableObject {
         guard let suite = profile.defaultsSuiteName, let own = UserDefaults(suiteName: suite) else {
             return BrowserSettings()
         }
-        let seededKey = "settings.profile.seeded"
-        if profile == .work, !own.bool(forKey: seededKey) {
+        seed(own, profile: profile, from: .standard)
+        return BrowserSettings(defaults: own, shared: .standard)
+    }
+
+    static let seededKey = "settings.profile.seeded"
+    /// Set once a profile has its own copy of `movedToProfileKeys`.
+    static let seededV2Key = "settings.profile.seeded.v2"
+
+    /// One-time copies into a profile's own suite from the app-wide store `standard`.
+    /// - Work used to share Personal's settings, so its first suite copies all of them.
+    /// - A profile from before per-profile themes (already marked seeded) copies the settings
+    ///   that were app-wide until then, so its theme and mode stay what they were.
+    /// - A brand-new profile copies nothing and starts from the defaults, as in Chrome.
+    static func seed(_ own: UserDefaults, profile: BrowserProfile, from standard: UserDefaults) {
+        let existed = own.bool(forKey: seededKey)
+        if profile == .work, !existed {
             for key in profileKeys {
-                if let value = UserDefaults.standard.object(forKey: key) { own.set(value, forKey: key) }
+                if let value = standard.object(forKey: key) { own.set(value, forKey: key) }
+            }
+        } else if existed, !own.bool(forKey: seededV2Key) {
+            for key in movedToProfileKeys where own.object(forKey: key) == nil {
+                if let value = standard.object(forKey: key) { own.set(value, forKey: key) }
             }
         }
         own.set(true, forKey: seededKey)
-        return BrowserSettings(defaults: own, shared: .standard)
+        own.set(true, forKey: seededV2Key)
     }
 
     /// A new profile's settings kept in memory, sharing this object's app-wide store. For tests.

@@ -3,7 +3,7 @@ import WebKit
 import SwiftUI
 
 /// Owns every browser window. Each local profile keeps its own data (see `ProfileContext`);
-/// appearance and the assistant setup are app-wide. Private windows are left out of the saved session.
+/// tab restore and the assistant setup are app-wide; theme and light or dark mode are per profile. Private windows are left out of the saved session.
 @MainActor
 final class AppModel: ObservableObject {
     enum Timing {
@@ -32,7 +32,13 @@ final class AppModel: ObservableObject {
     private var didLaunchServices = false
     private var didSeedAssistantPanel = false
     private var saveWork: DispatchWorkItem?
-    private var incomingURL: URL?
+    /// Links that arrived before any window existed. The first window opens them.
+    private var incomingURLs: [URL] = []
+    /// Links handed to Parallax before the app model existed (a cold launch by a link).
+    static var launchURLs: [URL] = []
+    /// When each window last became key, to send links to the window used last.
+    private var activation: [ObjectIdentifier: Int] = [:]
+    private var activationCount = 0
     private var recentIncoming: [(URL, Date)] = []
     private var audioTimer: Timer?
     private var interactionTimer: Timer?
@@ -118,6 +124,7 @@ final class AppModel: ObservableObject {
                                   personalSites: SiteSettingsStore(), workSites: SiteSettingsStore(),
                                   document: nil, restore: false, persistsWindows: false)
             current = model
+            model.installThemeScope()
             return model
         }
         let profiles = ProfileStore.live()
@@ -134,6 +141,9 @@ final class AppModel: ObservableObject {
                               document: document, restore: settings.restoreTabsOnLaunch,
                               persistsWindows: true, erasesDeletedProfiles: true)
         current = model
+        model.installThemeScope()
+        for url in launchURLs { model.openIncoming(url) }
+        launchURLs = []
         model.startAudioPoll()
         model.startInteractionSnapshots()
         return model
@@ -229,11 +239,40 @@ final class AppModel: ObservableObject {
         return store
     }
 
-    func windowDidBecomeKey(_ store: TabStore) {
-        keyStore = store
     /// Something a menu title reads from the key window changed, such as its assistant column.
     func windowStateChanged() { revision += 1 }
 
+    /// Each window draws with its own profile's theme: a private window with the theme of the
+    /// profile it borrows settings from.
+    func installThemeScope() {
+        ThemeScope.resolver = { [weak self] window in
+            MainActor.assumeIsolated {
+                guard let self else { return nil }
+                if let store = self.stores.first(where: { $0.window === window }) { return store.settings.theme }
+                // A window still opening: its store doesn't know the window yet.
+                guard let id = ThemeScope.taggedProfile(window), let profile = BrowserProfile(rawValue: id) else { return nil }
+                let owner = profile.isPrivate ? (self.keyStore?.ownerProfile ?? self.profiles.defaultProfile) : self.profiles.resolve(profile)
+                return self.context(for: owner).settings.theme
+            }
+        }
+        // No key window: the app is starting (the newest window is the one being built) or inactive.
+        ThemeManager.fallback = { [weak self] in
+            MainActor.assumeIsolated { self?.stores.last?.settings.theme ?? self?.settings.theme }
+        }
+        ThemeScope.install()
+    }
+
+    /// The theme a window opened for `value` (a `WindowRequest` value) will use.
+    func theme(forWindowValue value: String) -> ThemeManager {
+        let profile = WindowRequest(value: value).profile
+        let owner = profile.isPrivate ? (keyStore?.ownerProfile ?? profiles.defaultProfile) : profiles.resolve(profile)
+        return context(for: owner).settings.theme
+    }
+
+    func windowDidBecomeKey(_ store: TabStore) {
+        keyStore = store
+        activationCount += 1
+        activation[ObjectIdentifier(store)] = activationCount
         revision += 1
     }
 
@@ -248,6 +287,7 @@ final class AppModel: ObservableObject {
         store.rememberInteractions()
         saveNow()
         stores.removeAll { $0 === store }
+        activation[ObjectIdentifier(store)] = nil
         if keyStore === store { keyStore = stores.first }
         for tab in store.tabs { tab.tearDown() }
     }
@@ -304,34 +344,58 @@ final class AppModel: ObservableObject {
             if self.stores.count <= 1 { NSApp.terminate(nil) }
             else { store.window?.close() }
         }
-        stores.append(store)
-        if keyStore == nil { keyStore = store }
-        revision += 1
-        if let incomingURL {
-            self.incomingURL = nil
-            store.newTab(url: incomingURL, select: true, focusAddressBar: false)
-        }
-    }
-
-    /// A link handed to Parallax by another app, or by the default-browser setting.
-    func openIncoming(_ url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         // The first window of a launch reopens the assistant column if it was open last time.
         // Every later window starts with it closed and keeps its own.
         if !didSeedAssistantPanel {
             didSeedAssistantPanel = true
             if !store.profile.isPrivate { store.assistantPanelOpen = store.settings.assistantPanelOpenAtLaunch }
         }
+        stores.append(store)
+        if keyStore == nil { keyStore = store }
+        revision += 1
+        if !incomingURLs.isEmpty {
+            let urls = incomingURLs
+            incomingURLs = []
+            for url in urls { openLink(url, in: store) }
+        }
+    }
+
+    /// The window an outside link opens in: the regular window used last, as in Chrome and
+    /// Safari. A private window only gets outside links when it is the only kind open, and then
+    /// the link opens in a new window of the profile it was opened from instead.
+    var windowForIncomingLinks: TabStore? {
+        stores.filter { !$0.profile.isPrivate && $0.window?.isMiniaturized != true }
+            .max { (activation[ObjectIdentifier($0)] ?? 0) < (activation[ObjectIdentifier($1)] ?? 0) }
+            ?? stores.first { !$0.profile.isPrivate }
+    }
+
+    /// Opens `url` in `store` as a new tab, or in place of a lone empty New Tab (a window that
+    /// was opened just to show the link).
+    private func openLink(_ url: URL, in store: TabStore) {
+        if store.tabs.count == 1, let only = store.tabs.first, only.isStartPage, only.internalPage == nil {
+            store.navigateSelected(to: url)
+        } else {
+            store.newTab(url: url, select: true, focusAddressBar: false)
+        }
+    }
+
+    /// A link handed to Parallax by another app, or by the default-browser setting.
+    func openIncoming(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         let now = Date()
         recentIncoming.removeAll { now.timeIntervalSince($0.1) > 1.5 }
         if recentIncoming.contains(where: { $0.0 == url }) { return }
         recentIncoming.append((url, now))
-        if let store = keyStore ?? stores.first {
-            store.newTab(url: url, select: true, focusAddressBar: false)
+        if let store = windowForIncomingLinks {
+            openLink(url, in: store)
             store.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+        } else if let privateStore = stores.first, openHandler != nil {
+            // Only private windows are open: keep the link out of them.
+            openWindow(profile: privateStore.ownerProfile, url: url)
+            NSApp.activate(ignoringOtherApps: true)
         } else {
-            incomingURL = url
+            incomingURLs.append(url)
         }
     }
 
@@ -545,6 +609,8 @@ struct WindowHost: View {
         Group {
             if let store {
                 BrowserWindowView(store: store)
+                    .modifier(ProfileColorScheme(settings: store.settings))
+                    .background(WindowProfileTag(profile: store.ownerProfile.rawValue))
                     .onAppear { appear(store) }
             } else {
                 Theme.window.onAppear {
@@ -553,13 +619,17 @@ struct WindowHost: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
-        .onReceive(app.settings.$appearance) { NSApp.appearance = $0.nsAppearance }
+        // An open window takes links from other apps, so SwiftUI doesn't make a new window for
+        // each one; `openIncoming` puts the link in the window used last. With no window open,
+        // SwiftUI makes one and the link opens in it.
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onOpenURL { app.openIncoming($0) }
     }
 
     private func appear(_ store: TabStore) {
         app.openHandler = { value in
-            openWindow(id: "browser", value: value)
+            // SwiftUI builds the new window's views inside this call: build them with its theme.
+            ThemeScope.run(app.theme(forWindowValue: value)) { openWindow(id: "browser", value: value) }
         }
         guard !didStart else { return }
         didStart = true

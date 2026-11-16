@@ -215,10 +215,12 @@ final class ThemeManagerTests: XCTestCase {
     }
 
     func testRadiusScale() {
-        // The shared manager drives `Theme`; leave it as found.
-        let shared = ThemeManager.shared
-        let before = shared.spec
-        defer { shared.apply(before) }
+        // `Theme` reads the manager in scope.
+        let shared = ThemeManager(defaults: defaults, directory: nil)
+        ThemeScope.run(shared) { radiusChecks(shared) }
+    }
+
+    private func radiusChecks(_ shared: ThemeManager) {
         shared.apply(ThemePresets.parallax)
         shared.update { $0.cornerRadius = 0; $0.fonts.uppercaseLabels = true; $0.density = .standard }
         XCTAssertEqual(Theme.Radius.control, 0)

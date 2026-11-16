@@ -131,6 +131,9 @@ final class PopupController: NSObject, NSWindowDelegate {
         let panel = PopupPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                                styleMask: [.borderless], backing: .buffered, defer: false)
         panel.contentView = host
+        // The popup is its own window: give it the parent's light or dark mode and theme.
+        panel.appearance = parent.appearance
+        ThemeScope.patchHostingView(host)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

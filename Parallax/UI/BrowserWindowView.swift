@@ -242,7 +242,9 @@ private struct WindowConfigurator: NSViewRepresentable {
                 window.titlebarAppearsTransparent = true
                 window.titleVisibility = .hidden
                 window.styleMask.insert(.fullSizeContentView)
-                window.backgroundColor = Theme.windowNS
+                // The theme follows this window's profile, not the app.
+                window.backgroundColor = store.settings.theme.tokens.nsColor(.window)
+                if let host = window.contentView { ThemeScope.patchHostingView(host) }
                 window.tabbingMode = .disallowed
                 window.isMovableByWindowBackground = false
                 WindowDragSwizzle.install(on: window)
@@ -275,9 +277,10 @@ private struct WindowConfigurator: NSViewRepresentable {
                 }
                 // The window background shows through the transparent title bar: follow theme edits.
                 let theme = NotificationCenter.default.addObserver(
-                    forName: ThemeManager.didChange, object: nil, queue: .main
-                ) { [weak window] _ in
-                    window?.backgroundColor = Theme.windowNS
+                    forName: ThemeManager.didChange, object: store.settings.theme, queue: .main
+                ) { [weak window] note in
+                    guard let manager = note.object as? ThemeManager else { return }
+                    window?.backgroundColor = manager.tokens.nsColor(.window)
                 }
                 // Remember the frame the person leaves the window at, per profile.
                 let saveFrame: (Notification) -> Void = { [weak window] _ in

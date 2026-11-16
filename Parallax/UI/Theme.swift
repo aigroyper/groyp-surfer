@@ -7,7 +7,7 @@ import CoreText
 /// adapts to the effective appearance (dark or light). Reading a token inside a view's body
 /// subscribes that view to theme changes.
 enum Theme {
-    static var tokens: ThemeTokens { ThemeManager.shared.tokens }
+    static var tokens: ThemeTokens { ThemeManager.current.tokens }
     static var spec: ThemeSpec { tokens.spec }
 
     static var window: Color { tokens.color(.window) }

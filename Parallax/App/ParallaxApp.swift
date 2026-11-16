@@ -41,7 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
-            for url in urls { AppModel.current?.openIncoming(url) }
+            for url in urls {
+                if let app = AppModel.current { app.openIncoming(url) } else { AppModel.launchURLs.append(url) }
+            }
         }
     }
 

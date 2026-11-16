@@ -34,14 +34,28 @@ So colors and fonts were already centralized; shapes, density and label case wer
 - `.textCase(Theme.labelCase)` replaces the hard-coded uppercase.
 - Built-in presets live in `ThemePresets`. Custom themes are saved app-wide. Import/export uses a
   `.parallaxtheme` JSON file; an image background is embedded as base64 so the file is self-contained.
-- Editor: Settings ▸ Appearance (`parallax://settings/appearance`). Edits apply live to every
-  window (the window is the preview) plus a mini preview card; "Revert" restores the theme that
+- Editor: Settings ▸ Appearance (`parallax://settings/appearance`). Edits apply live to the
+  profile's windows (the window is the preview) plus a mini preview card; "Revert" restores the theme that
   was active when you opened the page.
 
-## App-wide vs per-profile
+## Per profile
 
-Themes are **app-wide** for now, like the light/dark setting. Per-profile themes (Chrome's model)
-would need each window to read colors from its own environment instead of the static `Theme`
-tokens: changing ~600 call sites plus helpers typed as `Color`, so two windows of different
-profiles could show different themes side by side. The data model is ready for it (a spec per
-profile id would slot into `ThemeManager`); the cost is the view refactor.
+Each profile has its own active theme and light/dark mode, as in Chrome. The saved-theme library
+is shared, so a theme saved or imported in one profile can be picked in the others.
+
+- `BrowserSettings.theme` is the profile's `ThemeManager`. Its active theme lives in the profile's
+  settings suite (`theme.active`), the library in the app-wide store (`theme.custom`). Personal
+  keeps both in `.standard`, where they always were.
+- Light/dark is a window preference (`.preferredColorScheme`, `ProfileColorScheme`), not
+  `NSApp.appearance`, so windows of different profiles differ.
+- The `Theme.*` tokens stay static and read `ThemeManager.current` (`ThemeScope`): the window
+  AppKit is laying out, displaying or sending an event to, else the theme of the windows waiting
+  for SwiftUI's run-loop flush (`ThemeScope.ambient`; when windows of two themes wait at once,
+  the others are laid out first in their own scope, at most once a frame), else the key window's.
+  Popups and sheets use their parent window's theme.
+- Code outside a view body (a notification, a timer) should name its manager:
+  `ThemeManager.forWindow(window)` or `store.settings.theme`.
+- Migration: a profile that existed before this change copies the app-wide theme, mode and reader
+  text size once (`BrowserSettings.seed`); a new profile starts from the defaults.
+- DEBUG automation: `use:<n>`, `profilewindow`, `themes` and `themeprobe` (counts theme reads
+  that had no window to go by; it should stay 0 once windows are open).

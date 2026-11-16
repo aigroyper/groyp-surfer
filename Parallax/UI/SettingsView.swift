@@ -69,7 +69,7 @@ struct SettingsPage: View {
                                 .labelCase(tracking: 1.2)
                                 .foregroundStyle(Theme.text)
                             if let profiles = store.app?.profiles, profiles.profiles.count > 1 {
-                                Text("Settings for the \(store.ownerProfile.label) profile. Appearance, the theme, tab restore and the assistant setup apply to every profile.")
+                                Text("Settings for the \(store.ownerProfile.label) profile. Tab restore, tab sleeping and the assistant setup apply to every profile.")
                                     .font(.ui(TypeScale.footnote))
                                     .foregroundStyle(Theme.textTertiary)
                                     .fixedSize(horizontal: false, vertical: true)
