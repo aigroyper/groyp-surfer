@@ -70,6 +70,12 @@ final class TabStore: ObservableObject, TabHost {
     @Published var stripDrag: StripDrag?
     /// A tab from another window hovering over this strip, and the gap opened for it.
     @Published var incomingSlot: IncomingSlot?
+    /// The hidden-tabs list under the button at the right end of the strip.
+    @Published var isHiddenTabsVisible = false
+    /// A tab is being dragged over the hidden-tabs button, which lights up to take it.
+    @Published var hideDropTargeted = false
+    /// The hidden-tabs button in window coordinates (top-left origin), for the tab drag.
+    var hideButtonFrame: CGRect = .zero
     /// The tab whose hover card is showing, and the tab's frame in the window.
     @Published private(set) var hoverCard: (id: UUID, frame: CGRect)?
     private var hoverWork: DispatchWorkItem?
@@ -241,14 +247,22 @@ final class TabStore: ObservableObject, TabHost {
                 let tab = BrowserTab(pendingURL: saved.url, title: saved.title, pinned: saved.pinned,
                                       trail: saved.trail, trailIndex: saved.trailIndex,
                                       interaction: saved.interaction, host: self)
-                if let group = saved.group, !saved.pinned {
+                if let group = saved.group, !saved.pinned, !saved.hidden {
                     if !groups.contains(where: { $0.id == group.id }) { groups.append(group) }
                     tab.groupID = group.id
                 }
+                tab.isHiddenFromStrip = saved.hidden
                 append(tab, at: tabs.count)
             }
             let index = min(max(0, snap.selectedIndex), tabs.count - 1)
-            select(tabs[index])
+            // Hidden tabs are never selected. A session of only hidden tabs gets a new tab to show.
+            if !tabs[index].isHiddenFromStrip {
+                select(tabs[index])
+            } else if let shown = tabs.first(where: { !$0.isHiddenFromStrip }) {
+                select(shown)
+            } else {
+                newTab(select: true, focusAddressBar: false)
+            }
         } else {
             newTab(select: true, focusAddressBar: false)
         }
@@ -519,6 +533,8 @@ final class TabStore: ObservableObject, TabHost {
 
     func select(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        // Tab search, Task Manager and the assistant can pick a hidden tab: it comes back to the strip.
+        if tab.isHiddenFromStrip { returnToStrip(tab) }
         // Choosing a tab inside a collapsed group (⌘1, tab search, Task Manager) opens the group.
         if let id = tab.groupID, let i = groups.firstIndex(where: { $0.id == id }), groups[i].collapsed {
             groups[i].collapsed = false
@@ -544,19 +560,36 @@ final class TabStore: ObservableObject, TabHost {
         select(tabs[index])
     }
 
+    /// Hidden tabs (TabStore+Hidden.swift): clears the flag and moves the tab to the end of its part of the strip (the pins, or the
+    /// rest), so it lands where it can be seen and outside any group.
+    func returnToStrip(_ tab: BrowserTab) {
+        guard tab.isHiddenFromStrip, tabs.contains(where: { $0.id == tab.id }) else { return }
+        tabs.removeAll { $0.id == tab.id }
+        tab.isHiddenFromStrip = false
+        tabs.insert(tab, at: tab.isPinned ? firstUnpinnedIndex : tabs.count)
+        scheduleSave()
+    }
+
+    /// Tabs on the strip, including those in a collapsed group. Hidden tabs are left out.
+    var shownTabs: [BrowserTab] { tabs.filter { !$0.isHiddenFromStrip } }
+
     func selectNext() {
-        guard let i = selectedIndex, tabs.count > 1 else { return }
-        select(index: (i + 1) % tabs.count)
+        let shown = shownTabs
+        guard let i = shown.firstIndex(where: { $0.id == selectedID }), shown.count > 1 else { return }
+        select(shown[(i + 1) % shown.count])
     }
 
     func selectPrevious() {
-        guard let i = selectedIndex, tabs.count > 1 else { return }
-        select(index: (i - 1 + tabs.count) % tabs.count)
+        let shown = shownTabs
+        guard let i = shown.firstIndex(where: { $0.id == selectedID }), shown.count > 1 else { return }
+        select(shown[(i - 1 + shown.count) % shown.count])
     }
 
-    /// Cmd+1…8 select that tab; Cmd+9 selects the last tab (Safari/Chrome convention).
+    /// Cmd+1…8 select that tab; Cmd+9 selects the last tab (Safari/Chrome convention). Hidden tabs don't count.
     func selectNumbered(_ n: Int) {
-        if n == 9 { select(index: tabs.count - 1) } else { select(index: n - 1) }
+        let shown = shownTabs
+        let index = n == 9 ? shown.count - 1 : n - 1
+        if shown.indices.contains(index) { select(shown[index]) }
     }
 
     func closeSelected() {
@@ -573,10 +606,10 @@ final class TabStore: ObservableObject, TabHost {
         newTab(url: url, select: true, after: tab, focusAddressBar: false)
     }
 
-    /// Closes other unpinned tabs. Pinned tabs stay.
+    /// Closes other unpinned tabs. Pinned and hidden tabs stay.
     func closeOtherTabs(keeping tab: BrowserTab? = nil) {
         guard let tab = tab ?? selectedTab else { return }
-        let ids = tabs.filter { $0.id != tab.id && !$0.isPinned }.map(\.id)
+        let ids = tabs.filter { $0.id != tab.id && !$0.isPinned && !$0.isHiddenFromStrip }.map(\.id)
         for id in ids {
             if let other = tabs.first(where: { $0.id == id }) { closeTab(other) }
         }
@@ -769,11 +802,21 @@ final class TabStore: ObservableObject, TabHost {
         if tabs.isEmpty {
             // Only without a window to close (tests, detached stores): keep a start page.
             newTab(select: true)
+        } else if !tabs.contains(where: { !$0.isHiddenFromStrip }) {
+            // The last tab on the strip closed but hidden tabs are still running (music, a call).
+            // Keep the window with a new tab instead of closing them too.
+            newTab(select: true)
         } else if wasSelected {
-            // Prefer the tab to the right (now at `index`), else the one to the left.
-            select(tabs[min(index, tabs.count - 1)])
+            selectNeighbor(of: index)
         }
         scheduleSave()
+    }
+
+    /// Selects the shown tab nearest to the slot `index` just emptied: the one to the right, else the left.
+    func selectNeighbor(of index: Int) {
+        let right = tabs[min(index, tabs.count)...].first { !$0.isHiddenFromStrip }
+        let left = tabs[..<min(index, tabs.count)].last { !$0.isHiddenFromStrip }
+        if let next = right ?? left { select(next) }
     }
 
     func reopenLastClosed() {
@@ -799,7 +842,7 @@ final class TabStore: ObservableObject, TabHost {
         scheduleSave()
     }
 
-    private var firstUnpinnedIndex: Int { tabs.firstIndex { !$0.isPinned } ?? tabs.count }
+    var firstUnpinnedIndex: Int { tabs.firstIndex { !$0.isPinned } ?? tabs.count }
 
     /// New tabs land after the pinned ones. A popup from a normal tab opens beside its opener.
     private func insertionIndex(after opener: BrowserTab?) -> Int {
@@ -867,9 +910,12 @@ final class TabStore: ObservableObject, TabHost {
         if wasSelected {
             if tabs.isEmpty {
                 selectedID = nil
+            } else if !tabs.contains(where: { !$0.isHiddenFromStrip }) {
+                // Only hidden tabs are left: they stay here, behind a new tab.
+                newTab(select: true, focusAddressBar: false)
             } else {
                 // Same as closing: the tab to the right, else the one to the left.
-                select(tabs[min(index, tabs.count - 1)])
+                selectNeighbor(of: index)
             }
         }
         scheduleSave()
@@ -895,30 +941,37 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     /// Speaker icon for the visible tab and for background players.
-    /// Hidden quiet tabs are not asked. That request would wake a suspended web process.
+    /// Other quiet background tabs are not asked. That request would wake a suspended web process.
+    /// Hidden tabs are asked too: they are never suspended, and their speaker shows on the hidden-tabs button.
     /// A background player that goes quiet is not suspended: the gap between songs, a buffer,
     /// or a pause from the media keys would otherwise stop it for good.
     func sampleVisibleAudio() {
         if let selected = selectedTab, !selected.isStartPage {
             selected.refreshAudible()
         }
-        for tab in tabs where backgroundAudioIDs.contains(tab.id) && tab.id != selectedID {
+        for tab in tabs where (backgroundAudioIDs.contains(tab.id) || tab.isHiddenFromStrip) && tab.id != selectedID {
             tab.refreshAudible()
         }
     }
 
     /// A deselected tab keeps playing when it was playing. A quiet tab is checked once more
     /// shortly after, so a video that was buffering or a play clicked just before switching is not frozen.
-    private func park(_ tab: BrowserTab, recheck: Bool = true) {
+    func park(_ tab: BrowserTab, recheck: Bool = true) {
+        // A hidden tab was put away to keep running. It is never suspended.
+        if tab.isHiddenFromStrip {
+            tab.resumeFromHidden()
+            return
+        }
         tab.refreshAudible { [weak self] playing in
             guard let self, self.selectedID != tab.id, self.tabs.contains(where: { $0.id == tab.id }) else { return }
+            if tab.isHiddenFromStrip { return tab.resumeFromHidden() }
             if playing {
                 self.backgroundAudioIDs.insert(tab.id)
                 tab.resumeFromHidden()
             } else if recheck {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                     MainActor.assumeIsolated {
-                        guard let self, self.selectedID != tab.id else { return }
+                        guard let self, self.selectedID != tab.id, !tab.isHiddenFromStrip else { return }
                         self.park(tab, recheck: false)
                     }
                 }
@@ -943,9 +996,9 @@ final class TabStore: ObservableObject, TabHost {
         if slept { scheduleSave() }
     }
 
-    /// Playing tabs and sites on the keep-awake list stay loaded.
+    /// Playing tabs, hidden tabs and sites on the keep-awake list stay loaded.
     func mayAutoSleep(_ tab: BrowserTab) -> Bool {
-        guard tab.canSleep, !backgroundAudioIDs.contains(tab.id) else { return false }
+        guard tab.canSleep, !tab.isHiddenFromStrip, !backgroundAudioIDs.contains(tab.id) else { return false }
         if let host = SiteHost.key(for: tab.url ?? tab.displayURL),
            settings.keepAwakeSites.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return false }
         return true
@@ -1338,7 +1391,7 @@ final class TabStore: ObservableObject, TabHost {
         return SessionSnapshot(tabs: saved, selectedIndex: selected)
     }
 
-    private func scheduleSave() {
+    func scheduleSave() {
         // In the app, windows are saved together through AppModel; `session` is only set in tests.
         if let app {
             app.scheduleSave()
@@ -1402,7 +1455,7 @@ extension TabStore {
     var stripItems: [StripItem] {
         var items: [StripItem] = []
         var lastGroup: UUID?
-        for tab in tabs {
+        for tab in tabs where !tab.isHiddenFromStrip {
             if let id = tab.groupID, id != lastGroup, let group = groups.first(where: { $0.id == id }) {
                 items.append(.header(group))
             }
@@ -1484,8 +1537,8 @@ extension TabStore {
         let collapsing = !groups[i].collapsed
         if collapsing, let selected = selectedTab, selected.groupID == groupID {
             let index = tabs.firstIndex { $0.id == selected.id } ?? 0
-            let after = tabs[index...].first { $0.groupID != groupID && !isHiddenByGroup($0) }
-            let before = tabs[..<index].last { $0.groupID != groupID && !isHiddenByGroup($0) }
+            let after = tabs[index...].first { $0.groupID != groupID && !isHiddenByGroup($0) && !$0.isHiddenFromStrip }
+            let before = tabs[..<index].last { $0.groupID != groupID && !isHiddenByGroup($0) && !$0.isHiddenFromStrip }
             groups[i].collapsed = true
             if let next = after ?? before { select(next) } else { newTab(select: true, focusAddressBar: false) }
         } else {
@@ -1498,8 +1551,9 @@ extension TabStore {
     /// dropped away from the rest of its group leaves it.
     func regroupAfterMove(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }), !tab.isPinned else { return }
-        let left = index > 0 ? tabs[index - 1].groupID : nil
-        let right = index + 1 < tabs.count ? tabs[index + 1].groupID : nil
+        // Hidden tabs keep their place in `tabs` but have no group; look past them.
+        let left = tabs[..<index].last { !$0.isHiddenFromStrip }?.groupID
+        let right = tabs[(index + 1)...].first { !$0.isHiddenFromStrip }?.groupID
         if let left, left == right {
             tab.groupID = left
         } else if let own = tab.groupID, left != own, right != own {

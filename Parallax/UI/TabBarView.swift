@@ -118,7 +118,7 @@ struct TabBarView: View {
     /// Width the tabs can use, measured from the strip.
     @State private var stripWidth: CGFloat = 0
 
-    private var pinnedCount: Int { store.tabs.filter(\.isPinned).count }
+    private var pinnedCount: Int { store.visibleTabs.filter(\.isPinned).count }
     /// Unpinned tabs on screen. Tabs of a collapsed group take no room.
     private var openCount: Int { store.visibleTabs.count - pinnedCount }
     /// Room taken by group chips, which the tabs share the strip with.
@@ -201,8 +201,9 @@ struct TabBarView: View {
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            // Top right: the private marker (only private windows are marked), tab search,
+            // Top right: the private marker (only private windows are marked), hidden tabs,
             // and the profile avatar. The assistant toggle lives at the end of the toolbar.
+            // Tab search moved to ⇧⌘A, ⋮ ▸ Tabs, and the hidden-tabs list.
             if store.profile.isPrivate {
                 Text("PRIVATE")
                     .spaceLabel(10, tracking: 2.4)
@@ -210,10 +211,7 @@ struct TabBarView: View {
                     .fixedSize()
                     .padding(.horizontal, 4)
             }
-            StripCornerButton(help: "Search tabs (⇧⌘A)") { store.showTabSearch() } content: { hovering in
-                Icon(.chevronDown, size: 15)
-                    .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
-            }
+            HiddenTabsButton(store: store)
             StripCornerButton(help: "Profiles") { store.open(.profiles) } content: { _ in
                 ProfileAvatar(info: store.app?.profiles.info(for: store.ownerProfile),
                               isPrivate: store.profile.isPrivate, size: 20)
@@ -321,6 +319,7 @@ private struct TabPill: View {
                             menu.addItem(.separator())
                         }
                         menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
+                        menu.addItem(menuItem("Hide Tab") { store.hideTab(tab) })
                         let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                         mute.isEnabled = !tab.isStartPage
                         menu.addItem(mute)
@@ -375,12 +374,13 @@ private struct TabPill: View {
         .onChange(of: isDragging) { _, dragging in if dragging { store.hoverTab(nil, frame: frame) } }
         .contextMenu {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
+            Button("Hide Tab") { store.hideTab(tab) }
             Button("Duplicate Tab") { store.duplicateTab(tab) }
             Button(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                 .disabled(tab.isStartPage)
             Divider()
             Button("Close Other Tabs") { store.closeOtherTabs(keeping: tab) }
-                .disabled(!store.tabs.contains { $0.id != tab.id && !$0.isPinned })
+                .disabled(!store.tabs.contains { $0.id != tab.id && !$0.isPinned && !$0.isHiddenFromStrip })
             Button("Close Tab") { store.closeTab(tab) }
         }
         .shadow(color: isDragging ? Theme.shadowSmall.color : .clear, radius: isDragging ? 5 : 0, y: 1)

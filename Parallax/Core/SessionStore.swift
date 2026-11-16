@@ -20,9 +20,13 @@ struct SessionSnapshot: Codable, Equatable {
         var interaction: Data?
         /// The tab's group, repeated on each of its tabs. Nil for an ungrouped tab.
         var group: TabGroup?
+        /// Hidden from the strip. It comes back hidden, and loads when it is shown again.
+        var hidden: Bool
 
-        init(url: URL, title: String, pinned: Bool = false, trail: [Entry] = [], trailIndex: Int = 0, interaction: Data? = nil) {
+        init(url: URL, title: String, pinned: Bool = false, trail: [Entry] = [], trailIndex: Int = 0,
+             interaction: Data? = nil, hidden: Bool = false) {
             self.url = url
+            self.hidden = hidden
             self.title = title
             self.pinned = pinned
             self.trail = trail
@@ -31,7 +35,7 @@ struct SessionSnapshot: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case url, title, pinned, trail, trailIndex, interaction, group
+            case url, title, pinned, trail, trailIndex, interaction, group, hidden
         }
 
         init(from decoder: Decoder) throws {
@@ -43,6 +47,7 @@ struct SessionSnapshot: Codable, Equatable {
             trailIndex = try c.decodeIfPresent(Int.self, forKey: .trailIndex) ?? 0
             interaction = try c.decodeIfPresent(Data.self, forKey: .interaction)
             group = try? c.decodeIfPresent(TabGroup.self, forKey: .group)
+            hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         }
 
         func encode(to encoder: Encoder) throws {
@@ -54,6 +59,7 @@ struct SessionSnapshot: Codable, Equatable {
             try c.encode(trailIndex, forKey: .trailIndex)
             try c.encodeIfPresent(interaction, forKey: .interaction)
             try c.encodeIfPresent(group, forKey: .group)
+            if hidden { try c.encode(hidden, forKey: .hidden) }
         }
     }
 
@@ -106,7 +112,8 @@ struct SessionStore {
         }
         let index = trail.indices.contains(tab.trailIndex) ? tab.trailIndex : max(0, trail.count - 1)
         var clean = SessionSnapshot.Tab(url: url, title: tab.title, pinned: tab.pinned, trail: trail,
-                                        trailIndex: trail.isEmpty ? 0 : index, interaction: tab.interaction)
+                                        trailIndex: trail.isEmpty ? 0 : index, interaction: tab.interaction,
+                                        hidden: tab.hidden)
         clean.group = tab.pinned ? nil : tab.group
         return clean
     }
