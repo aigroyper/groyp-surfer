@@ -8,9 +8,11 @@ enum TabMetrics {
     static let spacing: CGFloat = 4
     static let pinnedWidth: CGFloat = 44
     /// Widest an unpinned tab gets, with room to spare.
-    static let openWidth: CGFloat = 240
+    static let openWidth: CGFloat = 200
     /// Narrowest an unpinned tab gets before the strip starts scrolling.
-    static let minOpenWidth: CGFloat = 100
+    static let minOpenWidth: CGFloat = 72
+    /// Below this an inactive tab drops its close button, as Chrome does, to keep room for the title.
+    static let closeButtonMinWidth: CGFloat = 96
     /// The new-tab button after the last tab.
     static let newTabWidth: CGFloat = 26
     /// Height of the strip across the top of the window, traffic lights included.
@@ -267,20 +269,20 @@ private struct TabPill: View {
     var body: some View {
         HStack(spacing: 0) {
             ZStack(alignment: .leading) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if showsIcon {
                         TabIcon(tab: tab)
                     }
                     if !tab.isPinned {
                         Text(tab.displayTitle)
-                            .font(.ui(TypeScale.body, isSelected ? .medium : .regular))
+                            .font(.ui(TypeScale.body, .regular))
                             .foregroundStyle(isSelected || hovering ? Theme.text : Theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.leading, tab.isPinned ? 8 : 12)
+                .padding(.leading, tab.isPinned ? 8 : 10)
                 .padding(.trailing, tab.isPinned && !showsAudio ? 8 : 0)
                 // The tab strip sits in the transparent title bar. This handle takes the
                 // click so a drag reorders the tab instead of moving the window.
@@ -347,10 +349,11 @@ private struct TabPill: View {
                                     .foregroundStyle(Theme.textSecondary)
                                     .allowsHitTesting(false)
                             }
-                            .opacity(isSelected || hovering ? 1 : 0)
+                            .opacity(showsClose ? 1 : 0)
+                            .allowsHitTesting(showsClose)
                     }
                 }
-                .padding(.leading, 8)
+                .padding(.leading, 4)
                 .padding(.trailing, tab.isPinned ? 8 : 6)
             }
         }
@@ -384,6 +387,9 @@ private struct TabPill: View {
         .shadow(color: isDragging ? Theme.shadowSmall.color : .clear, radius: isDragging ? 5 : 0, y: 1)
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
+
+    /// Close shows on the active tab always, and on others when hovered and wide enough.
+    private var showsClose: Bool { isSelected || (hovering && width >= TabMetrics.closeButtonMinWidth) }
 
     private var showsAudio: Bool { !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) }
 
