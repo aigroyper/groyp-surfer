@@ -10,46 +10,45 @@ struct BrowserWindowView: View {
         VStack(spacing: 0) {
             TabBarView(store: store)
             if let tab = store.selectedTab {
-                ToolbarView(store: store, tab: tab, downloads: store.downloads)
-                    .zIndex(2)
-                if let bookmarks = store.bookmarks {
-                    BookmarksBarSlot(store: store, settings: store.settings, bookmarks: bookmarks)
-                }
-                Rectangle().fill(Theme.stroke).frame(height: 1)
-                // One ZStack in both modes, so the web container keeps its identity when the layout
-                // switches. Wide windows dock the column beside the page; narrow ones float it over
-                // the page so the page never drops below `minimumPageWidth`.
-                GeometryReader { geo in
-                    let panelShown = store.settings.assistantPanelOpen && !store.isSettingsVisible
-                    let panelWidth = AssistantPanel.outerWidth(store.settings)
-                    let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
-                    ZStack(alignment: .trailing) {
-                        ContentArea(store: store, tab: tab)
-                            .overlay {
-                                ZStack {
-                                    if store.agentAttention {
-                                        AgentWindowGlow()
-                                    }
-                                }
-                                .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
-                                .allowsHitTesting(false)
-                            }
-                            .clipShape(
-                                UnevenRoundedRectangle(
-                                    topLeadingRadius: 0,
-                                    bottomLeadingRadius: 0,
-                                    bottomTrailingRadius: docked ? Theme.Radius.panel : 0,
-                                    topTrailingRadius: docked ? Theme.Radius.panel : 0,
-                                    style: .continuous
-                                )
-                            )
-                            .padding(.trailing, docked ? panelWidth : 0)
-                        AssistantPanel(store: store, tab: tab, hidden: store.isSettingsVisible)
-                            .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)
+                // The toolbar, page and assistant sit in one rounded frame, inset from the window edge.
+                VStack(spacing: 0) {
+                    ToolbarView(store: store, tab: tab, downloads: store.downloads)
+                        .zIndex(2)
+                    if let bookmarks = store.bookmarks {
+                        BookmarksBarSlot(store: store, settings: store.settings, bookmarks: bookmarks)
                     }
+                    Rectangle().fill(Theme.stroke).frame(height: 1)
+                    // One ZStack in both modes, so the web container keeps its identity when the layout
+                    // switches. Wide windows dock the column beside the page; narrow ones float it over
+                    // the page so the page never drops below `minimumPageWidth`.
+                    GeometryReader { geo in
+                        let panelShown = store.settings.assistantPanelOpen && !store.isSettingsVisible
+                        let panelWidth = AssistantPanel.outerWidth(store.settings)
+                        let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
+                        ZStack(alignment: .trailing) {
+                            ContentArea(store: store, tab: tab)
+                                .overlay {
+                                    ZStack {
+                                        if store.agentAttention {
+                                            AgentWindowGlow()
+                                        }
+                                    }
+                                    .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
+                                    .allowsHitTesting(false)
+                                }
+                                .padding(.trailing, docked ? panelWidth : 0)
+                            AssistantPanel(store: store, tab: tab, hidden: store.isSettingsVisible)
+                                .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.18), value: store.settings.assistantPanelOpen)
+                    .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
                 }
-                .animation(.easeOut(duration: 0.18), value: store.settings.assistantPanelOpen)
-                .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
+                .background(Theme.chrome)
+                .clipShape(Theme.frameShape)
+                .overlay(Theme.frameShape.strokeBorder(Theme.stroke).allowsHitTesting(false))
+                .padding(.horizontal, Theme.frameInset)
+                .padding(.bottom, Theme.frameInset)
             }
         }
         .background(Theme.window)

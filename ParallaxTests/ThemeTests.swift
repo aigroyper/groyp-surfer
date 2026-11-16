@@ -11,15 +11,13 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertNil(RGBA(hex: "zzzzzz"))
     }
 
-    func testDefaultThemeIsSquareAndMatchesOriginalPalette() {
-        let p = ThemePresets.parallax
-        XCTAssertEqual(p.cornerRadius, 0)
-        XCTAssertEqual(p.density, .standard)
-        XCTAssertTrue(p.fonts.uppercaseLabels)
-        XCTAssertEqual(p.dark[.window].hex, "#000000")
-        XCTAssertEqual(p.light[.window].hex, "#FFFFFF")
-        XCTAssertEqual(p.dark[.text].hex, "#FEFEFF")
-        XCTAssertEqual(p.fonts.display, .bundled(Typeface.aldrich))
+    func testOrbitIsTheOnlyPresetAndTheDefault() {
+        XCTAssertEqual(ThemePresets.all.map(\.id), [ThemePresets.defaultID])
+        let o = ThemePresets.orbit
+        XCTAssertEqual(o.id, "orbit")
+        XCTAssertEqual(o.cornerRadius, 10)
+        XCTAssertFalse(o.fonts.uppercaseLabels)
+        XCTAssertNil(ThemePresets.preset(id: "midnight"), "retired presets are gone")
     }
 
     func testEveryPresetHasFullPalettesAndUniqueIDs() {
@@ -44,7 +42,9 @@ final class ThemeSpecTests: XCTestCase {
     }
 
     func testFileRoundTrip() throws {
-        let theme = ThemePresets.lavender
+        var theme = ThemePresets.orbit.copy(named: "Round Trip")
+        theme.cornerRadius = 14
+        theme.background.kind = .gradient
         let decoded = try ThemeSpec.decodeFile(try theme.encodedFile())
         XCTAssertEqual(decoded, theme)
     }
@@ -55,8 +55,8 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertEqual(t.name, "Tiny")
         XCTAssertEqual(t.cornerRadius, ThemeSpec.radiusRange.upperBound, "radius is clamped")
         XCTAssertEqual(t.dark[.accent].hex, "#FF0000")
-        XCTAssertEqual(t.dark[.window], ThemePresets.parallaxDark[.window], "missing roles come from the default")
-        XCTAssertEqual(t.light, ThemePresets.parallaxLight)
+        XCTAssertEqual(t.dark[.window], ThemePresets.baseDark[.window], "missing roles come from the default")
+        XCTAssertEqual(t.light, ThemePresets.baseLight)
         XCTAssertEqual(t.fonts.body, .systemRounded)
         XCTAssertEqual(t.fonts.display, .bundled(Typeface.aldrich))
         XCTAssertEqual(t.density, .standard)
@@ -97,12 +97,19 @@ final class ThemeManagerTests: XCTestCase {
 
     func testApplyPersistsAndReloads() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        XCTAssertEqual(m.spec, ThemePresets.parallax)
-        m.apply(ThemePresets.midnight)
+        XCTAssertEqual(m.spec, ThemePresets.orbit, "a fresh install starts on Orbit")
         m.update { $0.cornerRadius = 9 }
         let reloaded = ThemeManager(defaults: defaults, directory: nil)
-        XCTAssertEqual(reloaded.spec.id, "midnight")
+        XCTAssertEqual(reloaded.spec.id, "orbit")
         XCTAssertEqual(reloaded.spec.cornerRadius, 9)
+    }
+
+    func testRetiredActivePresetFallsBackToOrbit() throws {
+        var old = ThemePresets.orbit
+        old.id = "midnight"
+        old.name = "Midnight"
+        defaults.set(try JSONEncoder().encode(old), forKey: ThemeManager.Keys.active)
+        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).spec, ThemePresets.orbit)
     }
 
     func testDidChangeIsPosted() {
@@ -114,32 +121,31 @@ final class ThemeManagerTests: XCTestCase {
 
     func testSavingAnEditedPresetMakesACustomCopy() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        m.apply(ThemePresets.ember)
         m.update { $0.cornerRadius = 12 }
         XCTAssertFalse(m.activeMatchesSaved)
-        let saved = m.saveActive(as: "My Ember")
-        XCTAssertNotEqual(saved.id, "ember")
-        XCTAssertEqual(saved.name, "My Ember")
+        let saved = m.saveActive(as: "My Orbit")
+        XCTAssertNotEqual(saved.id, "orbit")
+        XCTAssertEqual(saved.name, "My Orbit")
         XCTAssertTrue(m.isCustom(saved.id))
         XCTAssertTrue(m.activeMatchesSaved)
-        XCTAssertEqual(ThemePresets.ember.cornerRadius, 4, "the preset itself is unchanged")
+        XCTAssertEqual(ThemePresets.orbit.cornerRadius, 10, "the preset itself is unchanged")
         // Saving again overwrites the custom theme instead of copying it.
         m.update { $0.cornerRadius = 2 }
         m.saveActive()
         XCTAssertEqual(m.customThemes.count, 1)
         XCTAssertEqual(m.customThemes.first?.cornerRadius, 2)
-        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).customThemes.map(\.name), ["My Ember"])
+        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).customThemes.map(\.name), ["My Orbit"])
     }
 
     func testDeletingActiveCustomThemeFallsBackToDefault() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        m.apply(ThemePresets.forest)
+        m.update { $0.density = .comfortable }
         let saved = m.saveActive(as: "Mine")
         m.delete(id: saved.id)
         XCTAssertTrue(m.customThemes.isEmpty)
-        XCTAssertEqual(m.spec, ThemePresets.parallax)
-        m.delete(id: "forest")
-        XCTAssertNotNil(ThemePresets.preset(id: "forest"), "presets can't be deleted")
+        XCTAssertEqual(m.spec, ThemePresets.orbit)
+        m.delete(id: "orbit")
+        XCTAssertNotNil(ThemePresets.preset(id: "orbit"), "presets can't be deleted")
     }
 
     func testExportEmbedsImageAndImportRestoresIt() throws {
@@ -148,7 +154,6 @@ final class ThemeManagerTests: XCTestCase {
         let m = ThemeManager(defaults: defaults, directory: dir)
         let file = try m.storeImage(png())
         XCTAssertEqual(try m.storeImage(png()), file, "same bytes, same file")
-        m.apply(ThemePresets.paper)
         m.update { $0.background.kind = .image; $0.background.imageFile = file; $0.name = "Wallpaper" }
         XCTAssertNotNil(m.wallpaper)
         let data = try m.exportData(for: m.spec)
@@ -181,13 +186,16 @@ final class ThemeManagerTests: XCTestCase {
 
     func testTokensFollowTheActiveTheme() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        m.apply(ThemePresets.midnight)
+        var custom = ThemePresets.orbit.copy(named: "Accent")
+        custom.dark[.accent] = RGBA(0x6EA8FF)
+        custom.light[.accent] = RGBA(0x2558BA)
+        m.apply(custom)
         let dark = m.tokens.nsColor(.accent)
         var resolved = RGBA(.black)
         NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance { resolved = RGBA(dark) }
-        XCTAssertEqual(resolved.hex, ThemePresets.midnight.dark[.accent].hex)
+        XCTAssertEqual(resolved.hex, custom.dark[.accent].hex)
         NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { resolved = RGBA(dark) }
-        XCTAssertEqual(resolved.hex, ThemePresets.midnight.light[.accent].hex)
+        XCTAssertEqual(resolved.hex, custom.light[.accent].hex)
     }
 
     func testRadiusScale() {
@@ -195,7 +203,8 @@ final class ThemeManagerTests: XCTestCase {
         let shared = ThemeManager.shared
         let before = shared.spec
         defer { shared.apply(before) }
-        shared.apply(ThemePresets.parallax)
+        shared.apply(ThemePresets.orbit)
+        shared.update { $0.cornerRadius = 0; $0.fonts.uppercaseLabels = true; $0.density = .standard }
         XCTAssertEqual(Theme.Radius.control, 0)
         XCTAssertEqual(Theme.Radius.panel, 0)
         XCTAssertEqual(Theme.labelCase, .uppercase)

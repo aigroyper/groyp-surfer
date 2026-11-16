@@ -8,7 +8,7 @@ enum TabMetrics {
     static let spacing: CGFloat = 4
     static let pinnedWidth: CGFloat = 44
     /// Widest an unpinned tab gets, with room to spare.
-    static let openWidth: CGFloat = 196
+    static let openWidth: CGFloat = 240
     /// Narrowest an unpinned tab gets before the strip starts scrolling.
     static let minOpenWidth: CGFloat = 100
     /// The new-tab button after the last tab.
@@ -199,8 +199,8 @@ struct TabBarView: View {
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            // Top right: the private marker (only private windows are marked; profile names
-            // live in the ⋮ menu), then Ask in the corner.
+            // Top right: the private marker (only private windows are marked), tab search,
+            // and the profile avatar. The assistant toggle lives at the end of the toolbar.
             if store.profile.isPrivate {
                 Text("PRIVATE")
                     .spaceLabel(10, tracking: 2.4)
@@ -208,7 +208,14 @@ struct TabBarView: View {
                     .fixedSize()
                     .padding(.horizontal, 4)
             }
-            AskButton(store: store)
+            StripCornerButton(help: "Search tabs (⇧⌘A)") { store.showTabSearch() } content: { hovering in
+                Icon(.chevronDown, size: 15)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+            }
+            StripCornerButton(help: "Profiles") { store.open(.profiles) } content: { _ in
+                ProfileAvatar(info: store.app?.profiles.info(for: store.ownerProfile),
+                              isPrivate: store.profile.isPrivate, size: 20)
+            }
         }
         .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 8)
@@ -223,6 +230,28 @@ struct TabBarView: View {
                 }
             })
         }
+    }
+}
+
+/// A small control at the right end of the strip. The strip sits in the title bar, so an
+/// AppKit control takes the click (a SwiftUI button loses its first click to the window drag).
+private struct StripCornerButton<Content: View>: View {
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        content(hovering)
+            .frame(width: 28, height: 28)
+            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .background {
+                TitlebarButton(help: help, onHover: { hovering = $0 }, action: action)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(help)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
     }
 }
 
@@ -244,14 +273,14 @@ private struct TabPill: View {
                     }
                     if !tab.isPinned {
                         Text(tab.displayTitle)
-                            .spaceLabel(10.5, tracking: 1.1, weight: isSelected ? .semibold : .medium)
-                            .foregroundStyle(isSelected ? Theme.text : (hovering ? Theme.textSecondary : Theme.textTertiary))
+                            .font(.ui(TypeScale.body, isSelected ? .medium : .regular))
+                            .foregroundStyle(isSelected || hovering ? Theme.text : Theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.leading, tab.isPinned ? 8 : 10)
+                .padding(.leading, tab.isPinned ? 8 : 12)
                 .padding(.trailing, tab.isPinned && !showsAudio ? 8 : 0)
                 // The tab strip sits in the transparent title bar. This handle takes the
                 // click so a drag reorders the tab instead of moving the window.
@@ -313,7 +342,6 @@ private struct TabPill: View {
                     if !tab.isPinned {
                         TitlebarButton(help: "Close Tab (⌘W)") { store.closeTab(tab) }
                             .frame(width: 16, height: 16)
-                            .background(Theme.controlShape.strokeBorder(hovering ? Theme.strokeStrong : .clear))
                             .overlay {
                                 Icon(.x, size: 10)
                                     .foregroundStyle(Theme.textSecondary)
@@ -327,28 +355,16 @@ private struct TabPill: View {
             }
         }
         .frame(width: width, height: TabMetrics.tabHeight)
+        // Selected: a raised, softly outlined pill. Others are bare text that lifts on hover.
         .background(
-            LinearGradient(colors: [Theme.text.opacity(isSelected ? 0.0 : 0), Theme.text.opacity(isSelected ? 0.07 : (hovering ? 0.035 : 0))],
-                           startPoint: .top, endPoint: .bottom),
-            in: Theme.controlShape
+            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))
         )
-        // A grouped tab carries its group's color along the top edge, as Chrome's group line.
-        .overlay(alignment: .top) {
-            if let group = store.group(of: tab) {
-                Rectangle().fill(group.color.color).frame(height: 2)
-            }
-        }
-        // Selected tab: a bright bar along the bottom edge, like a lit console key.
+        .overlay(Theme.cardShape.strokeBorder(isSelected ? Theme.stroke : .clear))
+        // A grouped tab carries its group's color along the bottom edge, as Chrome's group line.
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Theme.text)
-                .frame(height: isSelected ? 2 : 1)
-                .opacity(isSelected ? 1 : (hovering ? 0.3 : 0))
-                .shadow(color: Theme.text.opacity(isSelected ? 0.5 : 0), radius: 4)
-        }
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 14)
-                .opacity(isSelected ? 0 : 1)
+            if let group = store.group(of: tab) {
+                Capsule().fill(group.color.color).frame(height: 2).padding(.horizontal, 10)
+            }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

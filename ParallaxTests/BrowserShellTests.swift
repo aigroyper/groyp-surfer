@@ -273,7 +273,7 @@ final class TabDragGestureTests: XCTestCase {
         XCTAssertEqual(handles.count, 2, "tab drag handles were not laid out")
         for handle in handles {
             XCTAssertGreaterThan(handle.bounds.width, 60, "handle width \(handle.bounds.width)")
-            XCTAssertLessThan(handle.bounds.width, 190, "handle width \(handle.bounds.width) covers the close button")
+            XCTAssertLessThan(handle.bounds.width, TabMetrics.openWidth - 20, "handle width \(handle.bounds.width) covers the close button")
             XCTAssertGreaterThan(handle.bounds.height, 16, "handle height \(handle.bounds.height)")
             XCTAssertFalse(handle.mouseDownCanMoveWindow)
         }
@@ -411,7 +411,7 @@ final class TabDragGestureTests: XCTestCase {
         XCTAssertEqual(store.tabs.count, 1)
         XCTAssertFalse(store.tabs.contains { $0.id == selected.id })
 
-        let plus = try XCTUnwrap(buttons.first { $0.bounds.width > 20 })
+        let plus = try XCTUnwrap(buttons.first { $0.toolTip == "New Tab (⌘T)" })
         click(plus, in: window)
         XCTAssertEqual(store.tabs.count, 2)
     }

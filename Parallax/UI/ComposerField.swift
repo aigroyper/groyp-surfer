@@ -18,8 +18,9 @@ enum ComposerCommand: Equatable {
 
 /// Return sends. Shift+Return inserts a newline. The SwiftUI text editor cannot make that split.
 struct ComposerField: NSViewRepresentable {
-    /// Same face and size as the placeholder drawn over it (`TypeScale.callout`).
-    static var font: NSFont { Typeface.uiFont(size: TypeScale.callout) }
+    /// Comet's composer text is large. The placeholder drawn over the field uses the same size.
+    static let size: CGFloat = TypeScale.headline
+    static var font: NSFont { Typeface.uiFont(size: size) }
 
     @Binding var text: String
     var focusToken: Int
@@ -27,6 +28,12 @@ struct ComposerField: NSViewRepresentable {
     var reportedHeight: CGFloat
     var onHeight: (CGFloat) -> Void
     var onSubmit: () -> Void
+    /// Files pasted from Finder.
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    /// An image on the pasteboard with no text (a copied screenshot or picture).
+    var onPasteImage: (NSImage) -> Void = { _ in }
+    /// Esc. Return true when it closed something, so the field doesn't pass it on.
+    var onEscape: () -> Bool = { false }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -78,6 +85,9 @@ struct ComposerField: NSViewRepresentable {
         textView.onSend = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
         }
+        textView.onPasteFiles = { [weak coordinator = context.coordinator] in coordinator?.parent.onPasteFiles($0) }
+        textView.onPasteImage = { [weak coordinator = context.coordinator] in coordinator?.parent.onPasteImage($0) }
+        textView.onEscape = { [weak coordinator = context.coordinator] in coordinator?.parent.onEscape() ?? false }
         scroll.onLayout = { [weak coordinator = context.coordinator] in
             guard let textView = coordinator?.textView else { return }
             coordinator?.publishHeight(textView)
@@ -153,6 +163,29 @@ final class ComposerScroll: NSScrollView {
 
 final class ComposerTextView: NSTextView {
     var onSend: (() -> Void)?
+    var onPasteFiles: (([URL]) -> Void)?
+    var onPasteImage: ((NSImage) -> Void)?
+    var onEscape: (() -> Bool)?
+
+    /// Files and pictures become attachments. Text, including text copied with an image, pastes as text.
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            onPasteFiles?(urls)
+            return
+        }
+        if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) {
+            onPasteImage?(image)
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if onEscape?() == true { return }
+        super.cancelOperation(sender)
+    }
 
     override func doCommand(by selector: Selector) {
         let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false

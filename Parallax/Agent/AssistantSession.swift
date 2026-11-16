@@ -18,6 +18,8 @@ struct PanelTranscript: Equatable {
         var effort: String = ""
         /// The question was already the page brief, so running it again must not wrap it a second time.
         var verbatim: Bool = false
+        /// Names of the images and files sent with this question. Not saved with the chat.
+        var attachments: [String] = []
 
         var line: String { toolDetail.isEmpty ? toolName : "\(toolName) \(toolDetail)" }
     }
@@ -78,11 +80,12 @@ struct PanelTranscript: Equatable {
         }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    mutating func appendUser(_ text: String, turn: String, model: String = "", effort: String = "", verbatim: Bool = false) {
+    mutating func appendUser(_ text: String, turn: String, model: String = "", effort: String = "", verbatim: Bool = false,
+                             attachments: [String] = []) {
         if spans[turn] == nil { spans[turn] = Span(started: Date()) }
         items.append(Item(
             id: "\(turn)-user", role: .user, text: text, turnID: turn,
-            model: model, effort: effort, verbatim: verbatim
+            model: model, effort: effort, verbatim: verbatim, attachments: attachments
         ))
     }
 
@@ -456,10 +459,25 @@ struct PanelLinkStatus: Equatable {
     var localCheckedKey = ""
 }
 
+/// The column's floating menus. Held here so only one is open and automation can open them.
+enum PanelMenu: Equatable {
+    /// The add menu above the composer.
+    case plus
+    /// The model picker.
+    case models
+    /// Recent threads, from the header's ⋯.
+    case sessions
+}
+
 /// Transcript and the localhost client for the assistant column.
 @MainActor
 final class AssistantSession: ObservableObject {
     @Published var draft = ""
+    /// Images and files for the next message. Cleared when it is sent or the thread ends.
+    @Published private(set) var attachments: [PanelAttachment] = []
+    /// Why the last attachment was refused. Cleared by the next change.
+    @Published var attachmentNotice = ""
+    @Published var openMenu: PanelMenu?
     @Published var transcript = PanelTranscript()
     @Published private(set) var busy = false
     @Published private(set) var status = PanelLinkStatus()
@@ -573,6 +591,46 @@ final class AssistantSession: ObservableObject {
         draft = text
     }
 
+    /// Adds what fits and notes the first thing that didn't.
+    func attach(_ items: [PanelAttachment]) {
+        var notice = ""
+        for item in items {
+            if attachments.count >= PanelAttachments.maxCount
+                || (item.isImage && attachments.filter(\.isImage).count >= PanelAttachments.maxImages) {
+                notice = PanelAttachmentError.full.localizedDescription
+                break
+            }
+            attachments.append(item)
+        }
+        attachmentNotice = notice
+    }
+
+    func attach(urls: [URL]) {
+        var loaded: [PanelAttachment] = []
+        var failure = ""
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do { loaded.append(try PanelAttachments.load(url: url)) } catch {
+                if failure.isEmpty { failure = error.localizedDescription }
+            }
+        }
+        attach(loaded)
+        if attachmentNotice.isEmpty { attachmentNotice = failure }
+    }
+
+    func removeAttachment(_ id: UUID) {
+        attachments.removeAll { $0.id == id }
+        attachmentNotice = ""
+    }
+
+    func takeAttachments() -> [PanelAttachment] {
+        let taken = attachments
+        attachments = []
+        attachmentNotice = ""
+        return taken
+    }
+
     func takeDraft() -> String {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
@@ -609,6 +667,15 @@ final class AssistantSession: ObservableObject {
 
     func newChat() {
         endConversation(keepDraft: false)
+    }
+
+    /// The model picker lists every backend's models. Picking one on another backend switches to it.
+    func choose(backend: String, model: String) {
+        if settings.assistantBackend != backend {
+            connect(backend)
+            guard settings.assistantBackend == backend else { return }
+        }
+        if backend == "claude" { setClaudeModel(model) } else if backend == "grok" { setGrokModel(model) }
     }
 
     /// Picks a Grok Build model. A different model ends the current chat. The composer draft stays.
@@ -698,6 +765,8 @@ final class AssistantSession: ObservableObject {
         settings.assistantSessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
         draft = ""
+        attachments = []
+        attachmentNotice = ""
         resetSharing()
     }
 
@@ -739,6 +808,8 @@ final class AssistantSession: ObservableObject {
         briefedSelection = ""
         if !keepDraft {
             draft = ""
+            attachments = []
+            attachmentNotice = ""
             sharedTabKey = ""
         }
     }
@@ -748,7 +819,8 @@ final class AssistantSession: ObservableObject {
         socket.send(stopMessage(id))
     }
 
-    func beginTurn(display: String, outbound: String, verbatim: Bool = false, image: String = "") {
+    func beginTurn(display: String, outbound: String, verbatim: Bool = false, images: [String] = [],
+                   attachmentNames: [String] = []) {
         let backend = settings.assistantBackend
         guard backend == "grok" || backend == "claude" || backend == "local" else { return }
         let id = UUID().uuidString
@@ -757,7 +829,8 @@ final class AssistantSession: ObservableObject {
         if backend == "grok", !sessionModel.isEmpty, sessionModel != model {
             settings.assistantSessionID = ""
         }
-        transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim)
+        transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim,
+                              attachments: attachmentNames)
         busy = true
         activeTurn = id
         refreshStatus()
@@ -782,9 +855,8 @@ final class AssistantSession: ObservableObject {
             message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
             message["key"] = settings.assistantLocalKey
         }
-        if !image.isEmpty && (backend == "grok" || backend == "local") {
-            message["image"] = image
-            message["image_type"] = "image/jpeg"
+        if !images.isEmpty {
+            message["images"] = images
         }
         socket.ensure(port: UInt16(port))
         socket.send(["type": "attach", "id": id, "token": linkToken])

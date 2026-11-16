@@ -15,6 +15,9 @@ import WebKit
 ///   theme:<id> | radius:<points>  – apply a theme / set the corner radius
 ///   winsize:<w>x<h> | scrollpage:<y> – resize the window / scroll the page's main scroll view
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
+///   panel:<on|off>     – open or close the assistant column
+///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
+///   attach:<path>      – attach a file to the assistant composer
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -77,6 +80,17 @@ enum DebugAutomation {
                         w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - wh[1], width: wh[0], height: wh[1]), display: true)
                     }
                 case "grokbar": store.settings.showAssistantPrompt = arg != "off"
+                case "panel": store.setAssistantPanelOpen(arg != "off")
+                case "menu":
+                    store.assistant.openMenu = switch arg {
+                    case "plus": .plus
+                    case "models": .models
+                    case "sessions": .sessions
+                    default: nil
+                    }
+                case "attach":
+                    store.assistant.attach(urls: [URL(fileURLWithPath: arg)])
+                    if !store.assistant.attachmentNotice.isEmpty { log("  notice: \(store.assistant.attachmentNotice)") }
                 case "addshortcut": store.settings.addShortcut(title: "", address: arg)
                 case "rmshortcut": store.settings.removeShortcut(id: arg)
                 case "newtab": store.newTab()

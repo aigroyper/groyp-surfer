@@ -1,0 +1,370 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// One row in the column's menus: icon, title, an optional badge, and a trailing mark.
+struct PanelMenuRow<Trailing: View>: View {
+    var icon: PanelMenuIcon?
+    let title: String
+    var badge: String?
+    var dimmed = false
+    var isEnabled = true
+    let action: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let icon {
+                    icon.view
+                        .foregroundStyle(dimmed ? Theme.textTertiary : (hovering ? Theme.text : Theme.textSecondary))
+                        .frame(width: 20, height: 20)
+                }
+                Text(title)
+                    .font(.ui(TypeScale.callout))
+                    .foregroundStyle(dimmed ? Theme.textTertiary : Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let badge {
+                    Text(badge)
+                        .font(.ui(TypeScale.caption, .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(Capsule().fill(Theme.surfaceHover))
+                        .fixedSize()
+                }
+                Spacer(minLength: Theme.Space.s)
+                trailing()
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(Theme.cardShape.fill(hovering && isEnabled ? Theme.surfaceHover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(badge.map { "\(title), \($0)" } ?? title)
+    }
+}
+
+extension PanelMenuRow where Trailing == EmptyView {
+    init(icon: PanelMenuIcon? = nil, title: String, badge: String? = nil, dimmed: Bool = false,
+         isEnabled: Bool = true, action: @escaping () -> Void) {
+        self.init(icon: icon, title: title, badge: badge, dimmed: dimmed, isEnabled: isEnabled, action: action) { EmptyView() }
+    }
+}
+
+/// A Lucide icon, or the Grok mark for Grok models.
+enum PanelMenuIcon {
+    case lucide(Lucide)
+    case grok
+
+    @ViewBuilder var view: some View {
+        switch self {
+        case .lucide(let symbol): Icon(symbol, size: 18)
+        case .grok:
+            Image("GrokMark").resizable().renderingMode(.template).scaledToFit().frame(width: 16, height: 16)
+        }
+    }
+
+    static func backend(_ id: String) -> PanelMenuIcon {
+        switch id {
+        case "grok": .grok
+        case "claude": .lucide(.asterisk)
+        default: .lucide(.laptop)
+        }
+    }
+}
+
+// MARK: Add menu
+
+/// The + menu: rises above the box inside the composer's card, like Comet's.
+struct PanelPlusMenu: View {
+    let store: TabStore
+    @ObservedObject var panel: AssistantSession
+    @ObservedObject var tab: BrowserTab
+
+    private var onPage: Bool { !tab.isStartPage && tab.displayURL?.host() != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelMenuRow(icon: .lucide(.paperclip), title: "Add images and files") {
+                panel.openMenu = nil
+                pickFiles()
+            }
+            PanelMenuRow(icon: .lucide(.focus), title: "Screenshot", dimmed: !onPage, isEnabled: onPage) {
+                panel.openMenu = nil
+                store.attachPageScreenshot()
+            }
+            if panel.isSharing(tab) {
+                PanelMenuRow(icon: .lucide(.appWindow), title: "Stop sharing this tab") {
+                    panel.openMenu = nil
+                    panel.stopSharing()
+                }
+            } else {
+                PanelMenuRow(icon: .lucide(.appWindow), title: "Share this tab", dimmed: !onPage, isEnabled: onPage) {
+                    panel.openMenu = nil
+                    panel.shareTab(tab)
+                }
+            }
+        }
+    }
+
+    private func pickFiles() {
+        let open = NSOpenPanel()
+        open.allowsMultipleSelection = true
+        open.canChooseDirectories = false
+        open.canChooseFiles = true
+        open.allowedContentTypes = PanelAttachments.openTypes
+        open.message = "Images go to the model as pictures; text files and PDFs as text."
+        open.prompt = "Attach"
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK else { return }
+            panel.attach(urls: open.urls)
+        }
+        if let window = store.window { open.beginSheetModal(for: window, completionHandler: finish) } else { open.begin(completionHandler: finish) }
+    }
+}
+
+// MARK: Model picker
+
+/// Every model the column can use, across Grok, Claude, and a local server. Picking a model on
+/// another backend switches to it. Backends that aren't installed or checked show a lock.
+struct PanelModelButton: View {
+    let store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var panel: AssistantSession
+    @State private var hovering = false
+
+    private var open: Binding<Bool> {
+        Binding(get: { panel.openMenu == .models },
+                set: { if !$0 && panel.openMenu == .models { panel.openMenu = nil } })
+    }
+
+    var body: some View {
+        Button { panel.openMenu = panel.openMenu == .models ? nil : .models } label: {
+            PanelMenuIcon.backend(settings.assistantBackend).view
+                .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(open.wrappedValue ? Theme.surfaceHover : (hovering ? Theme.surface : .clear)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel("Model: \(currentLabel)")
+        .windowPopup(isPresented: open, alignment: .trailing, edge: .above) {
+            PanelModelList(store: store, settings: settings, panel: panel)
+        }
+    }
+
+    private var currentLabel: String {
+        PanelModelList.entries(panel: panel, settings: settings).first(where: \.selected)?.title ?? panel.connectedName
+    }
+
+    private var help: String {
+        let destination = panel.destination.map { $0.onDevice ? "Runs on this Mac" : "Sent to \($0.label.replacingOccurrences(of: "Cloud: ", with: ""))" } ?? ""
+        return destination.isEmpty ? "Model: \(currentLabel)" : "Model: \(currentLabel) · \(destination)"
+    }
+}
+
+struct PanelModelList: View {
+    let store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var panel: AssistantSession
+
+    struct Entry: Identifiable {
+        var id: String { "\(backend)/\(model)" }
+        var backend: String
+        var model: String
+        var title: String
+        var badge: String?
+        var available: Bool
+        var selected: Bool
+    }
+
+    static func entries(panel: AssistantSession, settings: BrowserSettings) -> [Entry] {
+        let backend = settings.assistantBackend
+        let grokFound = !panel.status.grokPath.isEmpty
+        let claudeFound = !panel.status.claudePath.isEmpty
+        var list: [Entry] = GrokLaunch.models.map { choice in
+            Entry(backend: "grok", model: choice.id, title: "Grok \(choice.label)", badge: nil, available: grokFound,
+                  selected: backend == "grok" && settings.assistantGrokModel == choice.id)
+        }
+        list += ClaudeLaunch.models.map { choice in
+            Entry(backend: "claude", model: choice.id,
+                  title: choice.id == ClaudeLaunch.defaultModel ? "Claude" : "Claude \(choice.label)",
+                  badge: choice.id == ClaudeLaunch.defaultModel ? "Default" : nil, available: claudeFound,
+                  selected: backend == "claude" && settings.assistantClaudeModel == choice.id)
+        }
+        let localName = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        list.append(Entry(backend: "local", model: localName, title: localName.isEmpty ? "Local model" : localName,
+                          badge: "On-device", available: panel.localReady || backend == "local",
+                          selected: backend == "local"))
+        return list
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            manageRow
+                .padding(.bottom, 4)
+            ForEach(Self.entries(panel: panel, settings: settings)) { entry in
+                PanelMenuRow(icon: .backend(entry.backend), title: entry.title, badge: entry.badge,
+                             dimmed: !entry.available, isEnabled: entry.available) {
+                    panel.openMenu = nil
+                    panel.choose(backend: entry.backend, model: entry.model)
+                } trailing: {
+                    if !entry.available {
+                        Icon(.lock, size: 16)
+                    } else if entry.selected {
+                        Icon(.check, size: 16).foregroundStyle(Theme.accentInk)
+                    }
+                }
+                .help(entry.available ? "" : "Not set up on this Mac. Set it up in Settings › General.")
+            }
+            if PanelLaunch.hasMenus(settings.assistantBackend) {
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                effortRow
+            }
+        }
+        .padding(8)
+        .frame(width: 320)
+    }
+
+    /// Comet puts a banner on top of this list; here it leads to the assistant settings.
+    private var manageRow: some View {
+        Button {
+            panel.openMenu = nil
+            store.showSettings(.general)
+        } label: {
+            HStack {
+                Text("Manage assistants")
+                    .font(.ui(TypeScale.callout, .medium))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Icon(.arrowRight, size: 16)
+                    .foregroundStyle(Theme.accentInk)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(Theme.cardShape.fill(Theme.surfaceRaised))
+            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var effortRow: some View {
+        let backend = settings.assistantBackend
+        return HStack(spacing: 12) {
+            Icon(.gauge, size: 18)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 20, height: 20)
+            Text("Reasoning")
+                .font(.ui(TypeScale.callout))
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: Theme.Space.s)
+            Menu {
+                ForEach(PanelLaunch.efforts(backend)) { choice in
+                    Button {
+                        panel.setEffort(choice.id)
+                    } label: {
+                        if choice.id == panel.launchEffort {
+                            Label(choice.label, icon: .check)
+                        } else {
+                            Text(choice.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort))
+                    Icon(.chevronDown, size: 10)
+                }
+                .font(.ui(TypeScale.footnote, .medium))
+                .foregroundStyle(Theme.textSecondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Reasoning effort for the next message")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+    }
+}
+
+// MARK: Sessions
+
+/// The header's ⋯: the latest threads, and View all for the full list.
+struct PanelSessionsButton: View {
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var panel: AssistantSession
+    let showAll: () -> Void
+    let copyThread: (() -> Void)?
+    @State private var hovering = false
+
+    private var open: Binding<Bool> {
+        Binding(get: { panel.openMenu == .sessions },
+                set: { if !$0 && panel.openMenu == .sessions { panel.openMenu = nil } })
+    }
+
+    var body: some View {
+        Button { panel.openMenu = panel.openMenu == .sessions ? nil : .sessions } label: {
+            Icon(.ellipsis, size: 20)
+                .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
+                .frame(width: 40, height: 36)
+                .background(Theme.cardShape.fill(open.wrappedValue ? Theme.surfaceRaised : (hovering ? Theme.surface : .clear)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Threads")
+        .accessibilityLabel("Threads")
+        .windowPopup(isPresented: open, alignment: .trailing) {
+            list
+        }
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            let recent = Array(settings.assistantChats.prefix(5))
+            if recent.isEmpty {
+                Text("Threads you have with the assistant show up here.")
+                    .font(.ui(TypeScale.body))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+            ForEach(recent) { chat in
+                PanelMenuRow(title: chat.title) {
+                    panel.openMenu = nil
+                    panel.openChat(chat.id)
+                }
+                .help(chat.title)
+            }
+            if !recent.isEmpty {
+                PanelMenuRow(title: "View all…", dimmed: true) {
+                    panel.openMenu = nil
+                    showAll()
+                }
+            }
+            if let copyThread {
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                PanelMenuRow(icon: .lucide(.copy), title: "Copy thread") {
+                    panel.openMenu = nil
+                    copyThread()
+                }
+            }
+        }
+        .padding(8)
+        .frame(width: 300)
+    }
+}

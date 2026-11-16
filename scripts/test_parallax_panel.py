@@ -72,16 +72,17 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert body["content"][0]["text"] == "hello"
     assert body["content"][1]["mimeType"] == "image/jpeg"
     assert body["content"][1]["data"] == shot
-    huge, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, image="A" * 400_001)
+    huge, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, images=["A" * 400_001])
     assert huge[1] == "-p"
-    dirty, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, image="not an image")
+    dirty, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd, images=["not an image"])
     assert dirty[1] == "-p"
     blocks = panel.local_user_content("hello", shot)
     assert blocks[1]["image_url"]["url"].endswith(shot)
     assert panel.local_user_content("hello", "nope") == "hello"
     mcp = panel.ensure_claude_config(private / "cli")
-    claude, _ = panel.claude_command("/usr/bin/claude", "hello", "sid", mcp, cwd)
-    assert claude[1] == "-p"
+    claude, _, stdin = panel.claude_command("/usr/bin/claude", "hello", "sid", mcp, cwd)
+    assert stdin is None
+    assert claude[1] == "-p" and claude[2] == "hello"
     assert "--verbose" in claude
     assert claude[claude.index("--output-format") + 1] == "stream-json"
     assert "--mcp-config" in claude and str(mcp) in claude
@@ -94,11 +95,18 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert "--disable-slash-commands" in claude
     assert "bypassPermissions" not in claude and "--disallowedTools" not in claude
     assert "--model" not in claude and "--effort" not in claude
-    picked, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "opus", "high")
+    picked, _, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "opus", "high")
     assert picked[picked.index("--model") + 1] == "opus"
     assert picked[picked.index("--effort") + 1] == "high"
-    dropped, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "default", "ultra")
+    dropped, _, _ = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, "default", "ultra")
     assert "--model" not in dropped and "--effort" not in dropped
+    seen, _, piped = panel.claude_command("/usr/bin/claude", "hello", "", mcp, cwd, images=[shot, "bad"])
+    assert seen[1:4] == ["-p", "--input-format", "stream-json"] and "hello" not in seen
+    message = json.loads(piped)
+    assert message["type"] == "user"
+    content = message["message"]["content"]
+    assert content[0] == {"type": "text", "text": "hello"}
+    assert len(content) == 2 and content[1]["source"]["data"] == shot
     if before is not None:
         assert USER_CONFIG.read_bytes() == before
     subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
@@ -539,6 +547,23 @@ def test_local_retries_when_tools_are_rejected():
         subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
 
 
+def test_turn_images_keep_order_within_count_and_size():
+    panel = load_panel()
+    one, two = "abcd" * 20, "efgh" * 20
+    assert panel.turn_images({"image": one}) == [one]
+    assert panel.turn_images({"images": [one, "nope", two]}) == [one, two]
+    assert panel.turn_images({"images": "notalist"}) == []
+    many = panel.turn_images({"images": [one] * 9})
+    assert len(many) == panel.IMAGES_MAX
+    big = "A" * 300_000
+    assert panel.turn_images({"images": [big, big, big]}) == [big, big]
+    argv = panel.grok_prompt_args("hi", [one, two])
+    blocks = json.loads(argv[1])["content"]
+    assert [b["type"] for b in blocks] == ["text", "image", "image"]
+    parts = panel.local_user_content("hi", [one, two])
+    assert len(parts) == 3
+
+
 def main():
     test_argv_and_home_leave_the_user_server_alone()
     test_tool_manifest_outside_the_allow_list_is_refused()
@@ -551,6 +576,7 @@ def main():
     test_local_retries_when_tools_are_rejected()
     test_bridge_token_and_model_list()
     test_mcp_tools_do_not_offer_eval()
+    test_turn_images_keep_order_within_count_and_size()
     print("ok")
 
 
@@ -585,3 +611,4 @@ def load_tests(loader, tests, pattern):
 
 if __name__ == "__main__":
     main()
+

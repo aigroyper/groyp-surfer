@@ -164,11 +164,13 @@ final class AgentActionsTests: XCTestCase {
         let h = rep.pixelsHigh
         let midY = h / 2
         let midX = w / 2
-        let left = brightness(2, midY)
+        // The page sits in a frame inset from the window edge; sample just inside it.
+        let edge = Int(Theme.frameInset * (CGFloat(w) / host.bounds.width)) + 3
+        let left = brightness(edge, midY)
         let innerLeft = brightness(min(w / 4, 200), midY)
-        let right = brightness(w - 3, midY)
+        let right = brightness(w - 1 - edge, midY)
         let innerRight = brightness(w - min(w / 4, 200), midY)
-        let top = brightness(midX, h - 3)
+        let top = brightness(midX, h - 1 - edge)
         let innerTop = brightness(midX, h - min(h / 4, 160))
         // Bitmap rows count from the top. The glow rims the page, which starts below the tab bar and
         // toolbar, so look for the bright edge in the upper band rather than at the window's first row.

@@ -67,6 +67,12 @@ enum Theme {
     static var controlShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.control, style: .continuous) }
     static var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
     static var panelShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
+    /// Large soft surfaces: the window frame and the assistant composer.
+    static var largeShape: RoundedRectangle { RoundedRectangle(cornerRadius: (Radius.base * 1.6).rounded(), style: .continuous) }
+    /// The rounded frame holding the toolbar, page and assistant column.
+    static var frameShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
+    /// Gap between the window edge and that frame.
+    static let frameInset: CGFloat = 8
 
     /// Spacing scale, multiplied by the theme's density.
     enum Space {
@@ -112,6 +118,12 @@ enum Typeface {
     /// The body font at a variable weight (400 regular, 600 semibold), scaled by the theme.
     static func uiFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
         nsFont(Theme.spec.fonts.body, size: size * CGFloat(Theme.spec.fonts.scale), weight: weight)
+    }
+
+    /// The face assistant replies are read in: the theme's reading font, else the body font.
+    static func readingFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
+        let fonts = Theme.spec.fonts
+        return nsFont(fonts.reading ?? fonts.body, size: size * CGFloat(fonts.scale), weight: weight)
     }
 
     static func monoFont(size: CGFloat) -> NSFont {

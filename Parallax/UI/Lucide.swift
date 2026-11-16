@@ -41,6 +41,7 @@ enum Lucide: String, CaseIterable, Sendable {
     case undo = "undo-2"
     case history
     case pencil
+    case squarePen = "square-pen"
     case trash = "trash-2"
     case copy
     case copyPlus = "copy-plus"
@@ -139,8 +140,12 @@ enum Lucide: String, CaseIterable, Sendable {
     case clock
     case sparkles
     case messageSquareMore = "message-square-more"
+    case panelRight = "panel-right"
     case messageSquareText = "message-square-text"
     case messageCircleQuestion = "message-circle-question-mark"
+    case paperclip
+    case focus
+    case asterisk
 
     /// A sized template image. Use it where SwiftUI hands the label to AppKit, such as a
     /// `Menu` label, which draws an image at its own size and ignores `.frame`.

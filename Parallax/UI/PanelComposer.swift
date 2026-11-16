@@ -1,6 +1,9 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The message box at the bottom of the assistant column, with the share chip and the destination badge.
+/// The message box at the bottom of the assistant column, laid out like Comet's: the tab in view on
+/// a line above, then a large rounded box with attachments, the text, and a row of controls —
+/// + (add menu) on the left, the model picker and send on the right.
 ///
 /// `store` is not observed: this view only calls actions on it. Redraws come from the settings,
 /// the session, and the tab, so a tab-list or download change elsewhere does not rebuild the composer.
@@ -10,26 +13,81 @@ struct PanelComposer: View {
     @ObservedObject var panel: AssistantSession
     @ObservedObject var tab: BrowserTab
     @State private var fieldHeight: CGFloat = 28
+    @State private var dropTargeted = false
 
     private var canSend: Bool {
         !panel.busy && !panel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var plusOpen: Bool { panel.openMenu == .plus }
+
     private var placeholder: String {
         shared ? "Ask about this page…" : "Ask anything…"
     }
 
+    /// Comet's box is much rounder than the rest of the chrome. Square themes stay square.
+    static var boxShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: (Theme.Radius.base * 2.2).rounded(), style: .continuous)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !tab.isStartPage {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            // The tab the next message is about, just above the box. The add menu takes its place.
+            if !tab.isStartPage && !plusOpen {
                 sharing
-                    .padding(.horizontal, Theme.Space.s)
-                    .padding(.top, Theme.Space.s)
+                    .padding(.horizontal, Theme.Space.l)
+            }
+            if !panel.attachmentNotice.isEmpty {
+                notice
+            }
+            menuAndBox
+        }
+        .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
+        .animation(.easeOut(duration: 0.15), value: shared)
+        .animation(.easeOut(duration: 0.16), value: plusOpen)
+        .animation(.easeOut(duration: 0.16), value: panel.attachments)
+        .task(id: tab.id) { _ = await store.pageSelection() }
+        .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
+        .onChange(of: settings.assistantPanelOpen) { _, open in
+            if open { Task { _ = await store.pageSelection() } }
+        }
+    }
+
+    /// The add menu opens inside a darker card that also holds the box, so they read as one piece.
+    private var menuAndBox: some View {
+        VStack(spacing: Theme.Space.m) {
+            if plusOpen {
+                PanelPlusMenu(store: store, panel: panel, tab: tab)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            box
+        }
+        // The card reaches past the box on every side, so the box doesn't move when the menu opens.
+        .background {
+            if plusOpen {
+                Self.outerShape.fill(Theme.window)
+                    .overlay(Self.outerShape.strokeBorder(Theme.stroke))
+                    .padding(-Theme.Space.s)
+            }
+        }
+    }
+
+    private static var outerShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: (Theme.Radius.base * 2.6).rounded(), style: .continuous)
+    }
+
+    /// Attachments, the text, and the controls along the bottom.
+    private var box: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if !panel.attachments.isEmpty {
+                PanelAttachmentStrip(panel: panel)
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.top, Theme.Space.m)
             }
             ZStack(alignment: .topLeading) {
                 if panel.draft.isEmpty {
                     Text(placeholder)
-                        .font(.ui(TypeScale.callout))
+                        .font(.ui(ComposerField.size))
                         .foregroundStyle(Theme.textTertiary)
                         .padding(.leading, Theme.Space.xxs)
                         .allowsHitTesting(false)
@@ -41,69 +99,49 @@ struct PanelComposer: View {
                     isOpen: settings.assistantPanelOpen,
                     reportedHeight: fieldHeight,
                     onHeight: { fieldHeight = $0 },
-                    onSubmit: { store.sendPanelDraft() }
+                    onSubmit: { store.sendPanelDraft() },
+                    onPasteFiles: { panel.attach(urls: $0) },
+                    onPasteImage: { image in
+                        if let item = PanelAttachments.image(image, name: "Pasted image.jpg") { panel.attach([item]) }
+                    },
+                    onEscape: { if panel.openMenu != nil { panel.openMenu = nil; return true }; return false }
                 )
                 .frame(height: max(28, fieldHeight))
                 .accessibilityLabel(placeholder)
             }
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
-            .padding(.horizontal, Theme.Space.m)
-            .padding(.top, 10)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+            .padding(.horizontal, Theme.Space.l + Theme.Space.xxs)
+            .padding(.top, panel.attachments.isEmpty ? Theme.Space.l : Theme.Space.xxs)
             controls
-                .padding(.leading, Theme.Space.s)
-                .padding(.trailing, Theme.Space.s)
-                .padding(.bottom, Theme.Space.s)
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.bottom, Theme.Space.m)
         }
-        .background(Theme.cardShape.fill(Theme.window.opacity(0.65)))
-        .overlay(Theme.cardShape.strokeBorder(panel.draft.isEmpty ? Theme.strokeStrong : Theme.text.opacity(0.85)))
-        .overlay { if !panel.draft.isEmpty { CornerTicks(length: 6, inset: -4).allowsHitTesting(false) } }
-        .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
-        .task(id: tab.id) { _ = await store.pageSelection() }
-        .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
-        .onChange(of: settings.assistantPanelOpen) { _, open in
-            if open { Task { _ = await store.pageSelection() } }
-        }
+        .background(Self.boxShape.fill(Theme.surfaceRaised))
+        .overlay(Self.boxShape.strokeBorder(dropTargeted ? Theme.accentInk : (panel.draft.isEmpty ? Theme.stroke : Theme.strokeStrong)))
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: drop)
     }
 
-    /// Model and effort on the left, where messages go and send on the right.
+    /// + on the left; the model picker and send on the right.
     private var controls: some View {
-        HStack(spacing: Theme.Space.xs) {
-            if PanelLaunch.hasMenus(settings.assistantBackend) {
-                let backend = settings.assistantBackend
-                PanelLaunchMenu(
-                    label: PanelLaunch.modelLabel(backend, panel.launchModel),
-                    symbol: .cpu,
-                    help: backend == "grok"
-                        ? "Model. A different model starts a new chat."
-                        : "Model for the next message.",
-                    choices: PanelLaunch.models(backend),
-                    selected: panel.launchModel,
-                    choose: panel.setModel
-                )
-                PanelLaunchMenu(
-                    label: PanelLaunch.effortLabel(backend, panel.launchEffort),
-                    symbol: .gauge,
-                    help: "Reasoning effort for the next message.",
-                    choices: PanelLaunch.efforts(backend),
-                    selected: panel.launchEffort,
-                    choose: panel.setEffort
-                )
+        HStack(spacing: Theme.Space.s) {
+            PanelRoundButton(symbol: plusOpen ? .x : .plus, help: plusOpen ? "Close" : "Add images, files, or this tab",
+                             filled: plusOpen) {
+                panel.openMenu = plusOpen ? nil : .plus
             }
             Spacer(minLength: Theme.Space.xs)
-            destinationBadge
+            PanelModelButton(store: store, settings: settings, panel: panel)
             sendButton
         }
     }
 
     private var sendButton: some View {
         let live = canSend || panel.busy
-        return Button(action: panel.busy ? panel.stop : { store.sendPanelDraft() }) {
-            Icon(panel.busy ? .squareFill : .arrowUp, size: panel.busy ? 11 : 15)
+        return Button(action: panel.busy ? panel.stop : { panel.openMenu = nil; store.sendPanelDraft() }) {
+            Icon(panel.busy ? .squareFill : .arrowUp, size: panel.busy ? 12 : 18)
                 .foregroundStyle(live ? Theme.window : Theme.textTertiary)
-                .frame(width: 28, height: 28)
-                .background(Theme.controlShape.fill(live ? Theme.text : Color.clear))
-                .overlay(Theme.controlShape.strokeBorder(live ? Color.clear : Theme.stroke))
-                .contentShape(Rectangle())
+                .frame(width: 40, height: 40)
+                .background(sendShape.fill(live ? Theme.text : Theme.surfaceHover))
+                .contentShape(sendShape)
         }
         .buttonStyle(.plain)
         .disabled(!panel.busy && !canSend)
@@ -111,81 +149,99 @@ struct PanelComposer: View {
         .accessibilityLabel(panel.busy ? "Stop" : "Send")
     }
 
-    private var shared: Bool { panel.isSharing(tab) }
+    private var sendShape: AnyShape { Theme.Radius.base > 0 ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
 
-    /// The context chip and where messages go. Page content is sent only while the chip is on.
-    private var sharing: some View {
-        HStack(spacing: 6) {
-            if shared { sharedChip } else { shareButton }
+    private var notice: some View {
+        HStack(spacing: Theme.Space.s) {
+            Icon(.triangleAlert, size: 13)
+                .foregroundStyle(Theme.warning)
+            Text(panel.attachmentNotice)
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
             Spacer(minLength: 0)
+            PanelChipButton(symbol: .x, help: "Dismiss") { panel.attachmentNotice = "" }
         }
+        .padding(.horizontal, Theme.Space.l)
     }
 
-    private var shareButton: some View {
-        Button { panel.shareTab(tab) } label: {
-            HStack(spacing: 6) {
-                Icon(.plus, size: 11)
-                Text("Add “\(tab.displayTitle)”")
-                    .font(.ui(TypeScale.footnote))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .foregroundStyle(Theme.textSecondary)
-            .padding(.horizontal, Theme.Space.s)
-            .frame(height: 24)
-            .background(
-                Theme.controlShape
-                    .strokeBorder(Theme.strokeStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Send this page’s text, selection, and a screenshot with your next message")
-        .accessibilityLabel("Share this tab with the assistant")
-    }
-
-    private var sharedChip: some View {
-        HStack(spacing: 6) {
-            Group {
-                if let icon = tab.favicon {
-                    Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
-                } else {
-                    Icon(.globe, size: 12)
-                        .foregroundStyle(Theme.textSecondary)
+    /// Files from Finder arrive as URLs; an image dragged out of a page arrives as image data.
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in panel.attach(urls: [url]) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                handled = true
+                let name = provider.suggestedName.map { "\($0).jpg" } ?? "Dropped image.jpg"
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in
+                        guard let image = NSImage(data: data), let item = PanelAttachments.image(image, name: name) else {
+                            panel.attachmentNotice = "Couldn’t read that image."
+                            return
+                        }
+                        panel.attach([item])
+                    }
                 }
             }
-            .frame(width: 12, height: 12)
-            .accessibilityHidden(true)
-            Text(sharingTitle)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if !quotedSnippet.isEmpty {
-                PanelChipButton(symbol: .listX, help: "Remove selection", action: tab.clearQuotedSelection)
-            }
-            PanelChipButton(symbol: .x, help: "Stop sharing this tab", action: panel.stopSharing)
         }
-        .padding(.leading, Theme.Space.s)
-        .padding(.trailing, Theme.Space.xxs)
-        .frame(height: 24)
-        .background(Theme.controlShape.fill(Theme.surfaceRaised))
-        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+        return handled
     }
 
-    @ViewBuilder
-    private var destinationBadge: some View {
-        if let destination = panel.destination {
-            Icon(destination.onDevice ? .laptop : .cloud, size: 13)
-                .foregroundStyle(destination.onDevice ? Theme.success : Theme.textTertiary)
-                .frame(width: 24, height: 28)
-                .contentShape(Rectangle())
-                .accessibilityLabel(destination.label)
-            .help(destination.onDevice
-                  ? "Messages go to the model server on this Mac."
-                  : "Messages, and any page you share, are sent to \(destination.label.replacingOccurrences(of: "Cloud: ", with: "")).")
-            .accessibilityElement(children: .combine)
+    private var shared: Bool { panel.isSharing(tab) }
+
+    /// The tab in view: favicon and title. Dim until shared; page content is sent only while it is.
+    private var sharing: some View {
+        HStack(spacing: 10) {
+            if shared {
+                tabIcon
+                Text(sharingTitle)
+                    .font(.ui(TypeScale.callout))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !quotedSnippet.isEmpty {
+                    PanelChipButton(symbol: .listX, help: "Remove selection", action: tab.clearQuotedSelection)
+                }
+                PanelChipButton(symbol: .x, help: "Stop sharing this tab", action: panel.stopSharing)
+            } else {
+                Button { panel.shareTab(tab) } label: {
+                    HStack(spacing: 10) {
+                        tabIcon.opacity(0.55)
+                        Text(tab.displayTitle)
+                            .font(.ui(TypeScale.callout))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .foregroundStyle(Theme.textTertiary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Share this tab: its text, selection, and a screenshot go with your next message")
+                .accessibilityLabel("Share this tab with the assistant")
+            }
+            Spacer(minLength: 0)
         }
+        .frame(height: 24)
+    }
+
+    private var tabIcon: some View {
+        Group {
+            if let icon = tab.favicon {
+                Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
+            } else {
+                Icon(.globe, size: 16)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .frame(width: 20, height: 20)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .accessibilityHidden(true)
     }
 
     private var quotedSnippet: String {
@@ -194,55 +250,118 @@ struct PanelComposer: View {
     }
 
     private var sharingTitle: String {
-        let title = "Sharing “\(tab.displayTitle)”"
+        let title = tab.displayTitle
         guard !quotedSnippet.isEmpty else { return title }
         let short = quotedSnippet.count > 42 ? String(quotedSnippet.prefix(42)) + "…" : quotedSnippet
         return "\(title) · “\(short)”"
     }
 }
 
-/// A compact model or effort picker inside the composer.
-struct PanelLaunchMenu: View {
-    let label: String
+/// A 36 pt round icon button for the composer row. `filled` is the pressed look of the open + menu.
+struct PanelRoundButton: View {
     let symbol: Lucide
     let help: String
-    let choices: [GrokLaunch.Choice]
-    let selected: String
-    let choose: (String) -> Void
+    var filled = false
+    var isEnabled = true
+    let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Menu {
-            ForEach(choices) { choice in
-                Button {
-                    choose(choice.id)
-                } label: {
-                    if choice.id == selected {
-                        Label(choice.label, icon: .check)
-                    } else {
-                        Text(choice.label)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Icon(symbol, size: 12)
-                Text(label)
-                    .lineLimit(1)
-                Icon(.chevronDown, size: 8.5)
-            }
-            .font(.ui(TypeScale.caption, .medium))
-            .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
-            .padding(.horizontal, 7)
-            .frame(height: 24)
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceRaised : .clear))
-            .contentShape(Rectangle())
+        Button(action: action) {
+            Icon(symbol, size: 20)
+                .foregroundStyle(isEnabled ? (hovering || filled ? Theme.text : Theme.textSecondary) : Theme.textTertiary)
+                .frame(width: 38, height: 38)
+                .background(shape.fill(filled ? Theme.surfaceHover : (hovering && isEnabled ? Theme.surface : .clear)))
+                .contentShape(shape)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    private var shape: AnyShape { Theme.Radius.base > 0 ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
+}
+
+/// Thumbnails for images and chips for files, each with a remove button on hover.
+private struct PanelAttachmentStrip: View {
+    @ObservedObject var panel: AssistantSession
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Space.s) {
+                ForEach(panel.attachments) { item in
+                    PanelAttachmentTile(item: item) { panel.removeAttachment(item.id) }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+private struct PanelAttachmentTile: View {
+    let item: PanelAttachment
+    let remove: () -> Void
+    @State private var hovering = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Theme.Radius.base, style: .continuous)
+    }
+
+    var body: some View {
+        Group {
+            if item.isImage {
+                Group {
+                    if let thumb = item.thumbnail {
+                        Image(nsImage: thumb).resizable().interpolation(.high).scaledToFill()
+                    } else {
+                        Icon(.image, size: 20).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(shape)
+            } else {
+                HStack(spacing: 10) {
+                    Icon(.fileText, size: 20)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.controlShape.fill(Theme.surfaceHover))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.ui(TypeScale.footnote, .medium))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(item.typeLabel)
+                            .font(.ui(TypeScale.caption))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .frame(maxWidth: 140, alignment: .leading)
+                }
+                .padding(.horizontal, 11)
+                .frame(height: 56)
+                .background(shape.fill(Theme.surface))
+            }
+        }
+        .overlay(shape.strokeBorder(Theme.stroke))
+        .overlay(alignment: .topTrailing) {
+            Button(action: remove) {
+                Icon(.x, size: 11)
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Theme.window.opacity(0.9)))
+                    .overlay(Circle().strokeBorder(Theme.strokeStrong))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 5, y: -5)
+            .opacity(hovering ? 1 : 0)
+            .help("Remove \(item.name)")
+            .accessibilityLabel("Remove \(item.name)")
+        }
+        .padding(.top, 5)
+        .padding(.trailing, 5)
+        .onHover { hovering = $0 }
+        .help(item.name)
     }
 }

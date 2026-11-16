@@ -33,7 +33,25 @@ extension TabStore {
         guard !assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let text = assistant.takeDraft()
         guard !text.isEmpty else { return }
-        sendToPanel(question: text, verbatim: false)
+        sendToPanel(question: text, verbatim: false, attachments: assistant.takeAttachments())
+    }
+
+    /// The composer's + ▸ Screenshot: the visible part of the selected tab, as an image attachment.
+    func attachPageScreenshot() {
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        let config = WKSnapshotConfiguration()
+        config.afterScreenUpdates = true
+        let host = tab.displayURL?.host() ?? "page"
+        tab.webView.takeSnapshot(with: config) { [weak self] image, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard let image, let attachment = PanelAttachments.image(image, name: "Screenshot of \(host).jpg") else {
+                    self.assistant.attachmentNotice = "Couldn’t take a screenshot of this tab."
+                    return
+                }
+                self.assistant.attach([attachment])
+            }
+        }
     }
 
     /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
@@ -53,10 +71,9 @@ extension TabStore {
     /// Page text, controls, and a screenshot go out only when the person shares this tab, and the
     /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
     /// A verbatim turn (from a chat saved before this rule) is resent as written.
-    private func sendToPanel(question: String, verbatim: Bool) {
+    private func sendToPanel(question: String, verbatim: Bool, attachments: [PanelAttachment] = []) {
         let first = settings.assistantSessionID.isEmpty
         let template = settings.assistantPreamble
-        let backend = settings.assistantBackend
         let tab = selectedTab
         let shared = tab.map { assistant.isSharing($0) } ?? false
         let context = shared
@@ -70,16 +87,16 @@ extension TabStore {
             assistant.briefedSelection = ""
         }
         Task {
-            var body = question
-            var image = ""
+            var body = PanelAttachments.outbound(question: question, attachments: attachments)
+            var images = PanelAttachments.images(attachments)
             if !verbatim, shared, let tab {
                 let key = "\(tab.id.uuidString)|\(tab.displayURL?.absoluteString ?? "")"
                 let fresh = assistant.briefedTabKey != key
-                body = await composedPrompt(question, tab: tab, full: fresh)
+                body = await composedPrompt(body, tab: tab, full: fresh)
                 if fresh {
                     assistant.briefedTabKey = key
-                    if backend == "grok" || backend == "local" {
-                        image = await AgentActions.pageJPEG(tab) ?? ""
+                    if let shot = await AgentActions.pageJPEG(tab) {
+                        images.insert(shot, at: 0)
                     }
                 }
             } else if !verbatim, !shared, !assistant.briefedTabKey.isEmpty {
@@ -88,10 +105,11 @@ extension TabStore {
                 assistant.briefedSelection = ""
             }
             var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
-            if !image.isEmpty {
-                outbound += "\n\nA screenshot of this tab is attached."
+            if images.count > PanelAttachments.images(attachments).count {
+                outbound += "\n\nA screenshot of this tab is attached first."
             }
-            assistant.beginTurn(display: question, outbound: outbound, verbatim: verbatim, image: image)
+            assistant.beginTurn(display: question, outbound: outbound, verbatim: verbatim, images: images,
+                                attachmentNames: attachments.map(\.name))
         }
     }
 

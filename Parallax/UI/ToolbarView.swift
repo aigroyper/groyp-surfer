@@ -5,6 +5,8 @@ struct ToolbarView: View {
     @ObservedObject var tab: BrowserTab
     @ObservedObject var downloads: DownloadManager
 
+    private var onPage: Bool { !tab.isStartPage && tab.internalPage == nil }
+
     var body: some View {
         HStack(spacing: 4) {
             // Back from a browser page (Settings, History, Downloads) returns to the page it covers.
@@ -22,21 +24,26 @@ struct ToolbarView: View {
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
-            if !tab.isStartPage, tab.internalPage == nil, tab.readerAvailable || tab.readerArticle != nil {
+            if onPage {
+                ChromeButton(symbol: .link, help: "Copy link (⇧⌘C)") { store.copyPageLink() }
+            }
+            if let bookmarks = store.bookmarks, onPage {
+                BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
+            }
+            if onPage && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
+                PasswordsButton(store: store, tab: tab)
+            }
+            DownloadsButton(store: store, downloads: downloads)
+            ToolbarDivider()
+            if onPage, tab.readerAvailable || tab.readerArticle != nil {
                 ChromeButton(symbol: tab.readerArticle != nil ? .bookOpenCheck : .bookOpenText,
                              help: tab.readerArticle != nil ? "Hide Reader (⇧⌘R)" : "Show Reader (⇧⌘R)") {
                     store.toggleReader()
                 }
             }
-            if let bookmarks = store.bookmarks, !tab.isStartPage, tab.internalPage == nil {
-                BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
-            }
-            if !tab.isStartPage && tab.internalPage == nil && PasswordAssist.searchTerm(for: tab.displayURL) != nil {
-                PasswordsButton(store: store, tab: tab)
-            }
-            DownloadsButton(store: store, downloads: downloads)
-            // The assistant toggle is AskButton, at the top right of the tab strip.
             BrowserMenuButton(store: store, tab: tab)
+            AskButton(store: store)
+                .padding(.leading, 2)
         }
         .padding(.horizontal, 10)
         .frame(height: Theme.toolbarHeight)
@@ -44,6 +51,13 @@ struct ToolbarView: View {
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
         }
+    }
+}
+
+/// A short vertical hairline between toolbar button groups.
+private struct ToolbarDivider: View {
+    var body: some View {
+        Rectangle().fill(Theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 4)
     }
 }
 
@@ -98,6 +112,7 @@ struct AddressBar: View {
     @FocusState private var focused: Bool
     /// The inline completion on screen: what was typed and the full address shown.
     @State private var inlineCompleted: (base: String, full: String)?
+    @State private var hovering = false
 
     private var classification: AddressInput { InputClassifier.classify(inlineCompleted?.full ?? text) }
 
@@ -111,9 +126,9 @@ struct AddressBar: View {
                 leadingIcon
                     .frame(width: 16)
             }
-            TextField("Enter an address", text: $text)
+            TextField("Search or enter an address", text: $text)
                 .textFieldStyle(.plain)
-                .font(.dataMono(TypeScale.footnote))
+                .font(.dataMono(TypeScale.callout))
                 .foregroundStyle(Theme.text)
                 .focused($focused)
                 .onSubmit(submit)
@@ -137,27 +152,28 @@ struct AddressBar: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: Theme.fieldHeight)
+        // Reads as plain text (site icon and host) until hovered; a soft field while editing.
         .background(
             Theme.cardShape
-                .fill(focused ? Theme.surface : Theme.surface.opacity(0.6))
+                .fill(focused ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))
         )
         .overlay(
             Theme.cardShape
-                .strokeBorder(focused ? Theme.text.opacity(0.85) : Theme.stroke, lineWidth: 1)
+                .strokeBorder(focused ? Theme.strokeStrong : .clear, lineWidth: 1)
         )
         .overlay { if focused { CornerTicks().allowsHitTesting(false) } }
-        .shadow(color: focused ? Theme.accentInk.opacity(0.10) : .clear, radius: 8)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .onTapGesture { focused = true }
         .onAppear {
-            text = displayText
+            text = restingText
             AddressFieldMenu.install()
         }
-        .onChange(of: tab.id) { _, _ in text = displayText }
-        .onChange(of: tab.displayURL) { _, _ in if !focused { text = displayText } }
-        .onChange(of: store.internalPage) { _, _ in if !focused { text = displayText } }
+        .onChange(of: tab.id) { _, _ in text = restingText }
+        .onChange(of: tab.displayURL) { _, _ in if !focused { text = idleText } }
+        .onChange(of: store.internalPage) { _, _ in if !focused { text = idleText } }
         .onChange(of: text) { old, value in
             store.addressDraft = value
             store.suggestionIndex = -1
@@ -172,18 +188,32 @@ struct AddressBar: View {
             if isFocused { AddressFieldMenu.focusedStore = store }
             if !isFocused {
                 store.suggestionIndex = -1
-                if text.isEmpty || store.internalPage != nil { text = displayText }
+                if text.isEmpty || store.internalPage != nil || text == displayText { text = idleText }
             } else {
+                if text == idleText { text = displayText }
                 store.addressDraft = text
             }
         }
         .onChange(of: store.addressFocusToken) { _, _ in focused = true }
-        .onChange(of: store.addressRevertToken) { _, _ in text = displayText }
+        .onChange(of: store.addressRevertToken) { _, _ in text = restingText }
         .onChange(of: store.addressFocused) { _, isFocused in
             if !isFocused { focused = false }
         }
         .animation(.easeOut(duration: 0.15), value: focused)
     }
+
+    /// What the idle field shows: just the host (without "www."), as Chrome elides the address.
+    /// Focusing the field brings back the full address. Hosts keep their punycode form when
+    /// `HostDisplay` would show it, so lookalike domains stay visible.
+    private var idleText: String {
+        guard store.internalPage == nil, let url = tab.displayURL,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return displayText }
+        let full = displayText
+        guard let host = URLComponents(string: full)?.host, !host.isEmpty else { return full }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    private var restingText: String { focused ? displayText : idleText }
 
     private var displayText: String {
         if let page = store.internalPage { return page.url.absoluteString }

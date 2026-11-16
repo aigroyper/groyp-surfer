@@ -7,12 +7,18 @@ enum PopupAlignment {
     case leading, trailing
 }
 
+/// Whether a popup drops below its anchor (menus) or rises above it (pickers in the assistant composer).
+enum PopupEdge {
+    case below, above
+}
+
 extension View {
     /// Shows `content` as a square-cornered panel dropped from this view, without an arrow, kept inside
     /// the browser window. Replaces `.popover`: a click outside, Esc, or a click on the anchor closes it.
     func windowPopup<Content: View>(isPresented: Binding<Bool>, alignment: PopupAlignment = .trailing,
+                                    edge: PopupEdge = .below,
                                     @ViewBuilder content: @escaping () -> Content) -> some View {
-        background(PopupAnchor(isPresented: isPresented, alignment: alignment, content: content))
+        background(PopupAnchor(isPresented: isPresented, alignment: alignment, edge: edge, content: content))
     }
 }
 
@@ -25,6 +31,7 @@ private enum PopupMetrics {
 private struct PopupAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
     let alignment: PopupAlignment
+    let edge: PopupEdge
     let content: () -> Content
 
     func makeCoordinator() -> PopupController { PopupController() }
@@ -38,6 +45,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         let controller = context.coordinator
         controller.alignment = alignment
+        controller.edge = edge
         controller.onDismiss = { isPresented = false }
         if !isPresented {
             controller.suppressed = false
@@ -88,6 +96,7 @@ private final class PopupPanel: NSPanel {
 final class PopupController: NSObject, NSWindowDelegate {
     fileprivate weak var anchor: NSView?
     var alignment: PopupAlignment = .trailing
+    var edge: PopupEdge = .below
     var onDismiss: (() -> Void)?
     /// Set when the popup closes itself, until the owner's binding catches up and reads false.
     /// Without it, a view update that lands first would reopen the popup.
@@ -176,6 +185,12 @@ final class PopupController: NSObject, NSWindowDelegate {
         var x = alignment == .trailing ? anchorRect.maxX - size.width : anchorRect.minX
         x = min(x, bounds.maxX - size.width)
         x = max(x, bounds.minX)
+        if edge == .above {
+            let bottom = anchorRect.maxY + PopupMetrics.gap
+            let height = min(size.height, bounds.maxY - bottom)
+            panel.setFrame(NSRect(x: x, y: bottom, width: size.width, height: max(height, 1)), display: true)
+            return
+        }
         let top = anchorRect.minY - PopupMetrics.gap
         var y = top - size.height
         y = max(y, bounds.minY)

@@ -10,8 +10,11 @@ file does not open both listeners.
 
 App to bridge: turn (id, backend, session, text, token), stop (id, token),
 probe (id, endpoint, key, token). A local turn also carries endpoint, model, and key.
-A Grok turn may carry model, effort, and image (base64 JPEG). A Claude turn may carry
-model and effort. Unknown model and effort values are dropped. An image that is too large or not base64 is dropped.
+A turn may carry images (a list of base64 JPEGs; the older single `image` is still read).
+Grok gets them as ACP content blocks, Claude as a stream-json user message on stdin, and a
+local server as image_url parts. A Grok or Claude turn may carry model and effort. Unknown
+model and effort values are dropped. An image that is too large or not base64 is dropped, and
+images past the count or the total size are dropped, since Grok's argv must stay under ARG_MAX.
 Bridge to app: text (id, delta), thought (id, delta), tool (id, name, detail, state),
 done (id, session), error (id, text), probe (id, ok, models, error, endpoint).
 
@@ -71,6 +74,9 @@ GROK_ARGV_FLAGS = ["--verbatim", "--output-format", "streaming-json"]
 GROK_MODELS = {"grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"}
 GROK_EFFORTS = {"minimal", "low", "medium", "xhigh", "max"}
 GROK_IMAGE_LIMIT = 400_000
+# Base64 characters across all images in one turn, and how many. Grok takes them in argv (1 MB on macOS).
+IMAGES_TOTAL_LIMIT = 800_000
+IMAGES_MAX = 5
 _B64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
 CLAUDE_ARGV_FLAGS = ["--output-format", "stream-json"]
 # Aliases `claude --model` accepts on 2.1.319, and its --effort values. "default" omits the flag.
@@ -232,31 +238,63 @@ def valid_image(image):
     )
 
 
-def grok_prompt_args(prompt, image):
-    """`-p` text, or ACP content blocks when a JPEG is attached."""
-    if not valid_image(image):
+def image_list(value):
+    """Valid images from a turn, in order, within the count and total size."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    kept, total = [], 0
+    for image in value:
+        if len(kept) >= IMAGES_MAX:
+            break
+        if not valid_image(image) or total + len(image) > IMAGES_TOTAL_LIMIT:
+            continue
+        kept.append(image)
+        total += len(image)
+    return kept
+
+
+def turn_images(msg):
+    images = msg.get("images")
+    if images is None:
+        images = msg.get("image") or []
+    return image_list(images)
+
+
+def grok_prompt_args(prompt, images):
+    """`-p` text, or ACP content blocks when JPEGs are attached."""
+    images = image_list(images)
+    if not images:
         return ["-p", prompt]
     payload = json.dumps({
         "type": "acp",
-        "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image", "data": image, "mimeType": "image/jpeg"},
-        ],
+        "content": [{"type": "text", "text": prompt}]
+        + [{"type": "image", "data": image, "mimeType": "image/jpeg"} for image in images],
     }, ensure_ascii=False)
     return ["--prompt-json", payload]
 
 
-def local_user_content(text, image):
-    if not valid_image(image):
+def local_user_content(text, images):
+    images = image_list(images)
+    if not images:
         return text
-    return [
-        {"type": "text", "text": text},
-        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}},
+    return [{"type": "text", "text": text}] + [
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}} for image in images
     ]
 
 
-def grok_command(binary, prompt, session, home, cwd, model="", effort="", image=""):
-    argv = [binary, *grok_prompt_args(prompt, image), *GROK_ARGV_FLAGS,
+def claude_stdin(prompt, images):
+    """One stream-json user message: the prompt and its images. Closing stdin ends the turn."""
+    content = [{"type": "text", "text": prompt}] + [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}}
+        for image in images
+    ]
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}}, ensure_ascii=False) + "\n"
+
+
+def grok_command(binary, prompt, session, home, cwd, model="", effort="", images=()):
+    argv = [binary, *grok_prompt_args(prompt, images), *GROK_ARGV_FLAGS,
             "--tools", ",".join(GROK_TOOLS),
             "--disable-web-search",
             "--permission-mode", "bypassPermissions",
@@ -553,11 +591,14 @@ class OpenAIStream:
         return found
 
 
-def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""):
+def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort="", images=()):
+    """Argv, env, and what to write to stdin. With images the prompt goes over stdin as stream-json."""
     # cwd is the process working directory (Popen). Claude has no --cwd flag.
     del cwd
+    images = image_list(images)
+    prompt_args = ["-p", "--input-format", "stream-json"] if images else ["-p", prompt]
     # stream-json with -p requires --verbose on Claude Code 2.1.319.
-    argv = [binary, "-p", prompt, "--verbose", *CLAUDE_ARGV_FLAGS,
+    argv = [binary, *prompt_args, "--verbose", *CLAUDE_ARGV_FLAGS,
             "--include-partial-messages",
             "--mcp-config", str(mcp_config),
             "--strict-mcp-config",
@@ -575,7 +616,7 @@ def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""
         argv.extend(["--resume", session])
     env = os.environ.copy()
     env.pop("PARALLAX_VIA", None)
-    return argv, env
+    return argv, env, (claude_stdin(prompt, images) if images else None)
 
 
 def unexpected_tools(backend, line):
@@ -1113,8 +1154,7 @@ class Bridge:
             return
         turn_id = str(msg.get("id") or "")
         session, messages = self.load_chat(msg.get("session") or "")
-        image = msg.get("image") if isinstance(msg.get("image"), str) else ""
-        messages.append({"role": "user", "content": local_user_content(text, image)})
+        messages.append({"role": "user", "content": local_user_content(text, turn_images(msg))})
         holder = LocalCall()
         with self.lock:
             self.locals[turn_id] = holder
@@ -1213,6 +1253,8 @@ class Bridge:
             return
         root = cli_root()
         root.mkdir(parents=True, exist_ok=True)
+        stdin_text = None
+        images = turn_images(msg)
         try:
             if backend == "grok":
                 binary = grok_bin()
@@ -1222,8 +1264,7 @@ class Bridge:
                 home, cwd = ensure_grok_home(root)
                 model = msg.get("model") if isinstance(msg.get("model"), str) else ""
                 effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
-                image = msg.get("image") if isinstance(msg.get("image"), str) else ""
-                argv, env = grok_command(binary, text, session, home, cwd, model, effort, image)
+                argv, env = grok_command(binary, text, session, home, cwd, model, effort, images)
             else:
                 binary = claude_bin()
                 if not binary:
@@ -1234,7 +1275,7 @@ class Bridge:
                 cwd.mkdir(parents=True, exist_ok=True)
                 model = msg.get("model") if isinstance(msg.get("model"), str) else ""
                 effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
-                argv, env = claude_command(binary, text, session, mcp_config, cwd, model, effort)
+                argv, env, stdin_text = claude_command(binary, text, session, mcp_config, cwd, model, effort, images)
         except OSError as exc:
             emit({"type": "error", "text": str(exc)[:500]})
             return
@@ -1244,7 +1285,7 @@ class Bridge:
                 argv,
                 cwd=str(cwd),
                 env=env,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
@@ -1264,6 +1305,14 @@ class Bridge:
 
         stderr_thread = threading.Thread(target=read_stderr, daemon=True)
         stderr_thread.start()
+        if stdin_text and proc.stdin:
+            def write_stdin():
+                try:
+                    proc.stdin.write(stdin_text)
+                    proc.stdin.close()
+                except (OSError, ValueError):
+                    pass
+            threading.Thread(target=write_stdin, daemon=True).start()
         parser = StreamParser()
         refused = None
         if proc.stdout:

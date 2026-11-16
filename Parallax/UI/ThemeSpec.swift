@@ -250,6 +250,8 @@ struct ThemeFonts: Equatable, Codable {
     var display: FontChoice = .bundled(Typeface.aldrich)
     var body: FontChoice = .bundled(Typeface.openSans)
     var mono: FontChoice = .bundled(Typeface.geistMono)
+    /// Assistant replies. Nil reads them in the body face.
+    var reading: FontChoice?
     /// Multiplies every chrome font size (0.85–1.3).
     var scale: Double = 1
     /// The uppercase, tracked "console" voice on labels and buttons.
@@ -263,6 +265,7 @@ struct ThemeFonts: Equatable, Codable {
         display = (try? c.decodeIfPresent(FontChoice.self, forKey: .display)) ?? d.display
         body = (try? c.decodeIfPresent(FontChoice.self, forKey: .body)) ?? d.body
         mono = (try? c.decodeIfPresent(FontChoice.self, forKey: .mono)) ?? d.mono
+        reading = try? c.decodeIfPresent(FontChoice.self, forKey: .reading)
         scale = min(max((try? c.decodeIfPresent(Double.self, forKey: .scale)) ?? 1, 0.85), 1.3)
         uppercaseLabels = (try? c.decodeIfPresent(Bool.self, forKey: .uppercaseLabels)) ?? true
     }
@@ -328,8 +331,8 @@ struct ThemeSpec: Equatable, Codable, Identifiable {
          density: ThemeDensity = .standard, fonts: ThemeFonts = ThemeFonts(), background: ThemeBackground = ThemeBackground()) {
         self.id = id
         self.name = name
-        self.dark = dark.completed(with: ThemePresets.parallaxDark)
-        self.light = light.completed(with: ThemePresets.parallaxLight)
+        self.dark = dark.completed(with: ThemePresets.baseDark)
+        self.light = light.completed(with: ThemePresets.baseLight)
         self.cornerRadius = cornerRadius
         self.density = density
         self.fonts = fonts
@@ -340,10 +343,10 @@ struct ThemeSpec: Equatable, Codable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString.lowercased()
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Untitled"
-        dark = ((try? c.decodeIfPresent(ThemePalette.self, forKey: .dark)) ?? ThemePresets.parallaxDark)
-            .completed(with: ThemePresets.parallaxDark)
-        light = ((try? c.decodeIfPresent(ThemePalette.self, forKey: .light)) ?? ThemePresets.parallaxLight)
-            .completed(with: ThemePresets.parallaxLight)
+        dark = ((try? c.decodeIfPresent(ThemePalette.self, forKey: .dark)) ?? ThemePresets.baseDark)
+            .completed(with: ThemePresets.baseDark)
+        light = ((try? c.decodeIfPresent(ThemePalette.self, forKey: .light)) ?? ThemePresets.baseLight)
+            .completed(with: ThemePresets.baseLight)
         let radius = (try? c.decodeIfPresent(Double.self, forKey: .cornerRadius)) ?? 0
         cornerRadius = min(max(radius.isFinite ? radius : 0, Self.radiusRange.lowerBound), Self.radiusRange.upperBound)
         density = (try? c.decodeIfPresent(ThemeDensity.self, forKey: .density)) ?? .standard

@@ -71,7 +71,7 @@ final class ThemeManager {
         self.directory = directory
         let decoder = JSONDecoder()
         let active = defaults.data(forKey: Keys.active).flatMap { try? decoder.decode(ThemeSpec.self, from: $0) }
-        tokens = ThemeTokens(spec: active ?? ThemePresets.parallax)
+        tokens = ThemeTokens(spec: active.flatMap { ThemePresets.retiredIDs.contains($0.id) ? nil : $0 } ?? ThemePresets.orbit)
         customThemes = defaults.data(forKey: Keys.custom).flatMap { try? decoder.decode([ThemeSpec].self, from: $0) } ?? []
     }
 
@@ -134,7 +134,7 @@ final class ThemeManager {
         guard let theme = customThemes.first(where: { $0.id == id }) else { return }
         customThemes.removeAll { $0.id == id }
         persistCustom()
-        if spec.id == id { apply(ThemePresets.parallax) }
+        if spec.id == id { apply(ThemePresets.orbit) }
         if let file = theme.background.imageFile, !allThemes.contains(where: { $0.background.imageFile == file }),
            spec.background.imageFile != file, let directory {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))

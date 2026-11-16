@@ -220,7 +220,7 @@ enum PanelMarkdown {
 
     private static func listItem(_ marker: String, _ markdown: String, size: CGFloat, color: NSColor, indent: CGFloat) -> NSAttributedString {
         let lead = NSMutableAttributedString(string: marker, attributes: [
-            .font: Typeface.uiFont(size: size),
+            .font: Typeface.readingFont(size: size),
             .foregroundColor: color,
         ])
         lead.append(nsInline(markdown, size: size, color: color))
@@ -229,7 +229,7 @@ enum PanelMarkdown {
 
     private static func nsPlain(_ source: String, size: CGFloat, color: NSColor) -> NSMutableAttributedString {
         let text = NSMutableAttributedString(string: source, attributes: [
-            .font: Typeface.uiFont(size: size),
+            .font: Typeface.readingFont(size: size),
             .foregroundColor: color,
         ])
         applyBareURLNS(text, size: max(11, size - 2))
@@ -243,7 +243,7 @@ enum PanelMarkdown {
         let whole = NSRange(location: 0, length: (plain as NSString).length)
         if whole.length > 0 {
             text.addAttributes([
-                .font: Typeface.uiFont(size: size),
+                .font: Typeface.readingFont(size: size),
                 .foregroundColor: color,
             ], range: whole)
         }
@@ -254,9 +254,9 @@ enum PanelMarkdown {
             if intent.contains(.code) {
                 font = Typeface.monoFont(size: max(11, size - 2))
             } else if intent.contains(.stronglyEmphasized) {
-                font = Typeface.uiFont(size: size, weight: 600)
+                font = Typeface.readingFont(size: size, weight: 600)
             } else {
-                font = Typeface.uiFont(size: size)
+                font = Typeface.readingFont(size: size)
             }
             text.addAttribute(.font, value: font, range: range)
             if intent.contains(.emphasized) {
@@ -312,7 +312,7 @@ enum PanelMarkdown {
 /// inside the transcript scroll view does not select by drag.
 struct PanelMessage: View {
     var source: String
-    var size: CGFloat = 14.5
+    var size: CGFloat = 16
     var color: NSColor = Theme.textNS
     /// `http` and `https` only. The second value is true when Command is held.
     var onOpenLink: ((URL, Bool) -> Void)? = nil

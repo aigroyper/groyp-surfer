@@ -82,17 +82,42 @@ struct PanelTranscriptView: View {
 
     /// The question reads as the turn's title, with a hairline marker on the left.
     private func userBubble(_ item: PanelTranscript.Item) -> some View {
-        SelectableText(
-            attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
-            fillsWidth: true,
-            onOpenLink: openPanelLink
-        )
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            SelectableText(
+                attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
+                fillsWidth: true,
+                onOpenLink: openPanelLink
+            )
+            if !item.attachments.isEmpty {
+                attachmentChips(item.attachments)
+            }
+        }
         .padding(.leading, 10)
         .overlay(alignment: .leading) {
             Rectangle().fill(Theme.text).frame(width: 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(item.id)
+    }
+
+    /// What went with the question: one chip per image or file, by name.
+    private func attachmentChips(_ names: [String]) -> some View {
+        FlowRow(spacing: 6) {
+            ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                HStack(spacing: 5) {
+                    Icon(.paperclip, size: 12)
+                    Text(name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .font(.ui(TypeScale.caption))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .frame(maxWidth: 220)
+                .background(Capsule().fill(Theme.surfaceRaised))
+            }
+        }
     }
 
     /// A failure is not a reply. It gets its own callout with a way to retry or fix the setup.
