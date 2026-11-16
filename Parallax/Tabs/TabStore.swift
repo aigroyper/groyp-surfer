@@ -104,6 +104,7 @@ final class TabStore: ObservableObject, TabHost {
     private var agentAttentionGeneration = 0
 
     let downloads: DownloadManager
+    private var lastSecurityBlock: (block: SecurityBlock, at: Date)?
     let prompter: UserPrompting
     let settings: BrowserSettings
     let profile: BrowserProfile
@@ -127,6 +128,7 @@ final class TabStore: ObservableObject, TabHost {
     private var primeVideoAdsObserver: AnyCancellable?
     private var trackerObserver: AnyCancellable?
     private var trackingObserver: AnyCancellable?
+    private var securityObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     /// Background tabs that were playing when they were left. They keep playing; every other hidden tab has its media suspended.
@@ -162,6 +164,10 @@ final class TabStore: ObservableObject, TabHost {
         self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
         self.downloads.webViewForRestart = { [weak self] in self?.selectedTab?.webView }
+        // The message's Settings button opens the section in the window in front.
+        self.downloads.onOpenSecuritySettings = { [weak self] in
+            (AppModel.current?.keyStore ?? self)?.showSettings(.security)
+        }
         // A tab dragged to another window keeps this window's content controller, so look
         // in every window. This must keep working after this window is gone.
         self.pageScripts.tabForWebView = { [weak self] wv in
@@ -212,6 +218,13 @@ final class TabStore: ObservableObject, TabHost {
                 guard let self else { return }
                 PrivacyControls.setTrackingPrevention(on, for: self.dataStore)
             }
+        securityObserver = settings.$security
+            .receive(on: RunLoop.main)
+            .sink { [weak self] measures in
+                self?.downloads.blocksDownloads = measures.blockDownloads
+            }
+        // Set now as well: the sink above runs on the next turn of the run loop.
+        self.downloads.blocksDownloads = settings.security.blockDownloads
         trackerObserver = settings.$blockTrackers
             .dropFirst()
             .receive(on: RunLoop.main)
@@ -1252,6 +1265,18 @@ final class TabStore: ObservableObject, TabHost {
     func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
 
     var sendsGlobalPrivacyControl: Bool { settings.sendGlobalPrivacyControl }
+
+    var security: SecurityMeasures { settings.security }
+
+    /// A short message with a button to the switch that did it. At most one every few
+    /// seconds for the same kind, so a page retrying in a loop can't flood the window.
+    func noteSecurityBlock(_ block: SecurityBlock) {
+        let now = Date()
+        if let last = lastSecurityBlock, last.block == block, now.timeIntervalSince(last.at) < 3 { return }
+        lastSecurityBlock = (block, now)
+        post(Notice(text: block.text, symbol: block.symbol, kind: .info, actionTitle: "Settings",
+                    action: { [weak self] in self?.showSettings(.security) }))
+    }
 
     func allowsAudibleAutoplay(host: String?) -> Bool {
         let choice = host.map { siteSettings.policy(for: $0).autoplay } ?? .ask

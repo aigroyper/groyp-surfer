@@ -54,14 +54,17 @@ struct SettingsRow<Accessory: View>: View {
 struct ToggleRow: View {
     let title: String
     @Binding var isOn: Bool
+    /// A line under the title saying what the switch does.
+    var detail: String? = nil
 
     var body: some View {
-        SettingsRow(title: title) { SquareSwitch(isOn: $isOn, label: title) }
+        SettingsRow(title: title, detail: detail) { SquareSwitch(isOn: $isOn, label: title) }
             .contentShape(Rectangle())
             .onTapGesture { isOn.toggle() }
             // One element for VoiceOver: the row's title is the switch's name.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
+            .accessibilityHint(detail ?? "")
             .accessibilityValue(isOn ? "On" : "Off")
             .accessibilityAddTraits(.isToggle)
             .accessibilityAction { isOn.toggle() }

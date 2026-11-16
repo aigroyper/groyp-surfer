@@ -19,6 +19,7 @@ import WebKit
 ///   browsermenu:<page> – open the ⋮ menu at main|profiles|tabs|history|more|find|share|help|bookmarks
 ///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
 ///   attach:<path>      – attach a file to the assistant composer
+///   blockdownloads:<on|off> – Advanced security measures ▸ Block all downloads (saved; turn it off again)
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -120,6 +121,7 @@ enum DebugAutomation {
                     log("  sheets=\(NSApp.windows.compactMap { $0.attachedSheet }.map { ($0 as? NSPanel)?.title ?? String(describing: type(of: $0)) })")
                     for w in NSApp.windows { if let a = w.attachedSheet { log("  sheet text: \(a.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ") ?? "")") } }
                 case "showdownloads": store.isDownloadsVisible = true
+                case "blockdownloads": store.settings.security.blockDownloads = arg != "off"
                 case "browsermenu":
                     NotificationCenter.default.post(name: BrowserMenuPage.debugOpen, object: store,
                                                     userInfo: ["page": BrowserMenuPage.debugPage(arg)])

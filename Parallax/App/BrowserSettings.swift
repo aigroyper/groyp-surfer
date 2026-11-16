@@ -130,6 +130,10 @@ final class BrowserSettings: ObservableObject {
     @Published var preventCrossSiteTracking: Bool { didSet { defaults.set(preventCrossSiteTracking, forKey: Keys.crossSiteTracking) } }
     /// Sites may start video or audio with sound only after a click, unless allowed per site. Per profile.
     @Published var blockAutoplaySound: Bool { didSet { defaults.set(blockAutoplaySound, forKey: Keys.blockAutoplaySound) } }
+    /// Settings ▸ Advanced security measures. Every switch is off by default. Per profile.
+    @Published var security: SecurityMeasures {
+        didSet { defaults.set(try? JSONEncoder().encode(security), forKey: Keys.security) }
+    }
 
     /// Saved addresses for form autofill. Per profile.
     @Published var autofillAddresses: [AutofillAddress] {
@@ -219,6 +223,7 @@ final class BrowserSettings: ObservableObject {
         static let gpc = "settings.privacy.globalPrivacyControl"
         static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
         static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
+        static let security = "settings.security.measures"
         static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
         static let keepAwakeSites = "settings.performance.keepAwakeSites"
         static let memoryWarnings = "settings.performance.memoryWarnings"
@@ -242,6 +247,8 @@ final class BrowserSettings: ObservableObject {
         sendGlobalPrivacyControl = bool(Keys.gpc, true)
         preventCrossSiteTracking = bool(Keys.crossSiteTracking, true)
         blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
+        security = defaults.data(forKey: Keys.security)
+            .flatMap { try? JSONDecoder().decode(SecurityMeasures.self, from: $0) } ?? SecurityMeasures()
         autofillAddresses = defaults.data(forKey: Keys.autofillAddresses)
             .flatMap { try? JSONDecoder().decode([AutofillAddress].self, from: $0) } ?? []
         siteSearches = defaults.data(forKey: Keys.siteSearches)
@@ -398,7 +405,7 @@ final class BrowserSettings: ObservableObject {
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.blockAutoplaySound,
-        Keys.autofillAddresses,
+        Keys.autofillAddresses, Keys.security,
     ]
 
     /// The settings of one profile on disk. Personal keeps `.standard`, as before profiles.

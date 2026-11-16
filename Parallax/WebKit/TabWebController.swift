@@ -31,6 +31,10 @@ protocol TabHost: AnyObject {
     func allowsAudibleAutoplay(host: String?) -> Bool
     /// Add `Sec-GPC: 1` to loads the browser starts.
     var sendsGlobalPrivacyControl: Bool { get }
+    /// Settings ▸ Advanced security measures for this window's profile.
+    var security: SecurityMeasures { get }
+    /// Something an advanced security switch refused. Shows a short message.
+    func noteSecurityBlock(_ block: SecurityBlock)
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -57,6 +61,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             let isMain = navigationAction.targetFrame?.isMainFrame ?? true
             let page = isMain ? navigationAction.request.url : webView.url
             MediaAutoplay.apply(preferences, allowSound: host?.allowsAudibleAutoplay(host: SiteHost.key(for: page)) ?? true)
+            if isMain, let security = host?.security {
+                Self.applySecurity(security, to: preferences, for: page)
+            }
         }
         let replacement = pendingReplacement
         pendingReplacement = nil
@@ -64,6 +71,13 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if decision == .cancel, let replacement {
             webView.load(URLRequest(url: replacement))
         }
+    }
+
+    /// Page JavaScript and Lockdown Mode for a main-frame load. WebKit keeps both for the
+    /// whole page, frames included.
+    static func applySecurity(_ security: SecurityMeasures, to preferences: WKWebpagePreferences, for page: URL?) {
+        if !security.allowsJavaScript(on: page) { preferences.allowsContentJavaScript = false }
+        if security.lockdownMode { preferences.isLockdownModeEnabled = true }
     }
 
     private func navigationDecision(for navigationAction: WKNavigationAction, webView: WKWebView) -> WKNavigationActionPolicy {
@@ -99,7 +113,18 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
 
+        // HTTPS-only: what is still plain HTTP after the upgrade (a redirect loop back to http,
+        // a form post, a history step) doesn't load.
+        if isMainFrame, let security = host?.security, security.refusesMainFrame(url) {
+            host?.noteSecurityBlock(.insecurePage(url.host() ?? url.absoluteString))
+            return .cancel
+        }
+
         if navigationAction.shouldPerformDownload {
+            if host?.security.blockDownloads == true {
+                host?.downloads.noteBlocked(url)
+                return .cancel
+            }
             return .download
         }
 
@@ -134,9 +159,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let stripped = NavigationPolicy.droppingTrackers(from: url) {
             next = stripped
         }
-        let typed = tab?.consumeTypedHTTP() ?? false
+        let strict = host?.security.httpsOnly ?? false
+        let typed = (tab?.consumeTypedHTTP() ?? false) && !strict
         let key = SiteHost.key(for: next) ?? ""
-        let exception = key.isEmpty ? false : (host?.sitePolicy(for: key).allowHTTP ?? false)
+        let exception = key.isEmpty || strict ? false : (host?.sitePolicy(for: key).allowHTTP ?? false)
         var result: URL? = next == url ? nil : next
         if let https = NavigationPolicy.httpsUpgrade(of: next), !typed, !exception {
             result = https
@@ -164,7 +190,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                                          contentDisposition: disposition,
                                          frameDownloadsThisPage: frameDownloadsThisPage)
         if policy == .download, !navigationResponse.isForMainFrame { frameDownloadsThisPage += 1 }
-        decisionHandler(policy)
+        let security = host?.security ?? SecurityMeasures()
+        let filtered = security.filter(policy)
+        if filtered != policy { host?.downloads.noteBlocked(navigationResponse.response.url) }
+        decisionHandler(filtered)
     }
 
     /// Downloads started by an iframe on the current page. Reset when the main frame navigates.
@@ -206,7 +235,13 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func applyPopupPolicy(for url: URL, on webView: WKWebView) {
         guard let host, let site = SiteHost.key(for: url) else { return }
-        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = host.sitePolicy(for: site).popups == .allow
+        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically =
+            Self.opensWindowsAutomatically(site: host.sitePolicy(for: site).popups, security: host.security)
+    }
+
+    /// Pop-ups without a click: only on a site allowed to, and never with Block pop-ups on.
+    nonisolated static func opensWindowsAutomatically(site: SiteChoice, security: SecurityMeasures) -> Bool {
+        site == .allow && !security.blockPopups
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -332,6 +367,12 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         guard let host else { decisionHandler(.deny); return }
+        if host.security.blockDeviceAccess {
+            let what = type == .camera ? "the camera" : (type == .microphone ? "the microphone" : "the camera and microphone")
+            host.noteSecurityBlock(.deviceAccess(what, site: Self.describe(origin)))
+            decisionHandler(.deny)
+            return
+        }
         let what: String
         switch type {
         case .camera: what = "your camera"
@@ -381,6 +422,11 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let host else { decisionHandler(.deny); return }
         let key = SiteHost.stripWWW(origin.host)
         let site = Self.describe(origin)
+        if host.security.blockDeviceAccess {
+            host.noteSecurityBlock(.deviceAccess("your location", site: site))
+            decisionHandler(.deny)
+            return
+        }
         switch host.sitePolicy(for: key).location {
         case .allow:
             grantLocation(decisionHandler)
@@ -463,6 +509,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func askToOpenExternally(_ url: URL, from page: URL?) {
         guard let host, !externalPromptShowing else { return }
+        if host.security.blockExternalApps {
+            host.noteSecurityBlock(.externalApp(url.scheme ?? "app"))
+            return
+        }
         let scheme = url.scheme ?? "this"
         guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else {
             host.post(Notice(text: "No app on this Mac can open \(scheme): links", symbol: .badgeHelp, kind: .error))

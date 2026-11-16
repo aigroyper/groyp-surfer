@@ -200,7 +200,10 @@ struct DownloadsButton: View {
                 }
             }
             .windowPopup(isPresented: $store.isDownloadsVisible) {
-                DownloadsList(downloads: downloads) { store.showDownloads() }
+                DownloadsList(downloads: downloads, showAll: { store.showDownloads() }, openSecurity: {
+                    store.isDownloadsVisible = false
+                    store.showSettings(.security)
+                })
             }
     }
 }
@@ -208,6 +211,7 @@ struct DownloadsButton: View {
 private struct DownloadsList: View {
     @ObservedObject var downloads: DownloadManager
     let showAll: () -> Void
+    let openSecurity: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -221,6 +225,10 @@ private struct DownloadsList: View {
             }
             .padding(14)
             Divider().overlay(Theme.stroke)
+            if downloads.blocksDownloads {
+                DownloadsBlockedBanner(openSettings: openSecurity)
+                Divider().overlay(Theme.stroke)
+            }
             if downloads.items.isEmpty {
                 Text("No downloads yet")
                     .font(.ui(12)).foregroundStyle(Theme.textTertiary)

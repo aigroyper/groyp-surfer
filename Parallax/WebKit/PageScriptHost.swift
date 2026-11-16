@@ -38,6 +38,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         let key = [
             settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
             settings.sendGlobalPrivacyControl,
+            settings.security.blockClipboardRead, settings.security.blockThirdPartyFrames,
         ].map { $0 ? "1" : "0" }.joined()
         if key == appliedScriptKey { return }
         appliedScriptKey = key
@@ -50,6 +51,9 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(FocusedVideo.pageScript)
         if settings.sendGlobalPrivacyControl {
             contentController.addUserScript(PrivacyControls.gpcScript)
+        }
+        if settings.security.blockClipboardRead {
+            contentController.addUserScript(SecurityMeasures.clipboardScript)
         }
         if settings.blockYouTubeAds {
             contentController.addUserScript(YouTubeAdBlock.pageScript)
@@ -65,6 +69,9 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
                             controller: contentController)
         adBlockRules.update(identifier: WebAdBlock.ruleIdentifier,
                             json: settings.blockTrackers ? WebAdBlock.rulesJSON : nil,
+                            controller: contentController)
+        adBlockRules.update(identifier: SecurityMeasures.thirdPartyFrameRuleIdentifier,
+                            json: settings.security.blockThirdPartyFrames ? SecurityMeasures.thirdPartyFrameRulesJSON : nil,
                             controller: contentController)
     }
 

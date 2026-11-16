@@ -24,6 +24,11 @@ struct DownloadsPage: View {
             .fixedSize()
         } content: {
             let items = filtered
+            if downloads.blocksDownloads {
+                DownloadsBlockedBanner { store.showSettings(.security) }
+                    .clipShape(Theme.cardShape)
+                    .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            }
             if items.isEmpty {
                 BrowserPageEmpty(symbol: .circleArrowDown,
                                  text: query.isEmpty ? "Files you download will appear here." : "No downloads match “\(query)”.")

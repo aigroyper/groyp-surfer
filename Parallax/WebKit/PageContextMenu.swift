@@ -235,6 +235,7 @@ extension LinkMenuActions {
     @objc func saveLink(_ sender: Any?) {
         guard let url = hit.link else { return }
         let host = self.host
+        if let downloads = host?.downloads, downloads.blocksDownloads { downloads.noteBlocked(url); return }
         opener.webView.startDownload(using: URLRequest(url: url)) { download in
             host?.downloads.adopt(download)
         }

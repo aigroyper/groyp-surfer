@@ -72,6 +72,7 @@ extension TabStore {
     /// Save Page As: a Web Archive keeps images and styles; choosing .html saves the document only.
     func savePageAs(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageToolTab, !tab.isStartPage else { return }
+        if downloads.blocksDownloads { downloads.noteBlocked(nil); return }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [.webArchive, .html]

@@ -90,7 +90,35 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     /// A web view to resume or retry a download with, when the page that started it is gone.
     var webViewForRestart: (() -> WKWebView?)?
 
+    /// Settings ▸ Advanced security measures ▸ Block all downloads. Kept in step with the
+    /// profile's settings by its windows. While on, every download is refused here.
+    @Published var blocksDownloads = false
+    /// Downloads refused since launch, for the popup's notice.
+    @Published private(set) var blockedCount = 0
+    private var lastBlockedNotice = Date.distantPast
+
+    /// Records a refused download and shows a short message. Messages are at most one every
+    /// few seconds, so a page retrying in a loop can't flood the window.
+    func noteBlocked(_ url: URL?, now: Date = Date()) {
+        blockedCount += 1
+        guard now.timeIntervalSince(lastBlockedNotice) > 3 else { return }
+        lastBlockedNotice = now
+        let name = url.flatMap { $0.scheme == "data" || $0.scheme == "blob" ? nil : $0.lastPathComponent }
+        let block = SecurityBlock.download(name == "/" ? nil : name)
+        onNotice?(Notice(text: block.text, symbol: block.symbol, kind: .info,
+                         actionTitle: onOpenSecuritySettings == nil ? nil : "Settings",
+                         action: onOpenSecuritySettings))
+    }
+
+    /// Opens Settings ▸ Advanced security measures in the window that showed the message.
+    var onOpenSecuritySettings: (() -> Void)?
+
     func adopt(_ download: WKDownload) {
+        if blocksDownloads {
+            noteBlocked(download.originalRequest?.url)
+            download.cancel { _ in }
+            return
+        }
         download.delegate = self
         let item = DownloadItem(sourceURL: download.originalRequest?.url,
                                 filename: download.originalRequest?.url?.lastPathComponent ?? "Download")
@@ -101,6 +129,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     /// Continues a paused or interrupted download from its resume data.
     func resume(_ item: DownloadItem) {
+        if blocksDownloads { noteBlocked(item.sourceURL); return }
         guard item.canResume, let data = item.resumeData, let webView = item.download?.webView ?? webViewForRestart?() else {
             if item.canRetry || item.sourceURL != nil { retry(item) }
             return
@@ -117,6 +146,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     /// Starts a failed or cancelled download again from the beginning, into the same file name.
     func retry(_ item: DownloadItem) {
+        if blocksDownloads { noteBlocked(item.sourceURL); return }
         guard let source = item.sourceURL, let webView = item.download?.webView ?? webViewForRestart?() else { return }
         item.resumeData = nil
         item.restarting = item.destination != nil
@@ -186,6 +216,12 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let item = itemsByDownload[ObjectIdentifier(download)]
+        if blocksDownloads {
+            item?.state = .cancelled
+            noteBlocked(download.originalRequest?.url)
+            completionHandler(nil)
+            return
+        }
         // A retry writes to the file the person already chose, without asking again.
         if let item, item.restarting, let destination = item.destination {
             item.restarting = false
@@ -222,6 +258,13 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         }
 
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            // Turned on while the save panel was open: the file doesn't start.
+            if let self, self.blocksDownloads {
+                item?.state = .cancelled
+                completionHandler(nil)
+                self.noteBlocked(download.originalRequest?.url)
+                return
+            }
             guard let self, response == .OK, let url = self.chosenURL(panel) else {
                 item?.state = .cancelled
                 completionHandler(nil) // cancels the download

@@ -166,6 +166,7 @@ final class LinkMenuActions: NSObject {
 
     @objc func saveImage(_ sender: Any?) {
         guard let url = hit.image else { return }
+        if let downloads = host?.downloads, downloads.blocksDownloads { downloads.noteBlocked(url); return }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = PageImage.filename(for: url)

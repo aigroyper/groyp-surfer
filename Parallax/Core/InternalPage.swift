@@ -92,6 +92,7 @@ extension SettingsTab {
         case .appearance: "appearance"
         case .newTab: "new-tab"
         case .privacy: "privacy"
+        case .security: "security"
         case .autofill: "autofill"
         case .performance: "performance"
         }
