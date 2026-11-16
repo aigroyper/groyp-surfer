@@ -478,6 +478,10 @@ final class AssistantSession: ObservableObject {
     /// Why the last attachment was refused. Cleared by the next change.
     @Published var attachmentNotice = ""
     @Published var openMenu: PanelMenu?
+    /// This window's CLI session. Empty starts a new conversation. Each window has its own, so two
+    /// windows (or a private window and the one it came from) never write into one conversation.
+    /// Kept in memory only, so quitting the app does not resume the last chat.
+    @Published var sessionID = ""
     @Published var transcript = PanelTranscript()
     @Published private(set) var busy = false
     @Published private(set) var status = PanelLinkStatus()
@@ -656,7 +660,7 @@ final class AssistantSession: ObservableObject {
             return
         }
         if settings.assistantBackend != backend {
-            settings.assistantSessionID = ""
+            sessionID = ""
             transcript = PanelTranscript()
             activeTurn = nil
             busy = false
@@ -682,7 +686,7 @@ final class AssistantSession: ObservableObject {
     func setGrokModel(_ id: String) {
         guard let model = GrokLaunch.model(id), model != settings.assistantGrokModel else { return }
         settings.assistantGrokModel = model
-        if !settings.assistantSessionID.isEmpty || !transcript.items.isEmpty || activeTurn != nil {
+        if !sessionID.isEmpty || !transcript.items.isEmpty || activeTurn != nil {
             endConversation(keepDraft: true)
         }
     }
@@ -737,7 +741,7 @@ final class AssistantSession: ObservableObject {
         let nextModel = GrokLaunch.model(model) ?? settings.assistantGrokModel
         let nextEffort = GrokLaunch.effort(effort) ?? settings.assistantGrokEffort
         if settings.assistantBackend == "grok" && nextModel != sessionModel {
-            settings.assistantSessionID = ""
+            sessionID = ""
         }
         settings.assistantGrokModel = nextModel
         settings.assistantGrokEffort = nextEffort
@@ -762,7 +766,7 @@ final class AssistantSession: ObservableObject {
             if let model = ClaudeLaunch.model(chat.model) { settings.assistantClaudeModel = model }
             if let effort = ClaudeLaunch.effort(chat.effort) { settings.assistantClaudeEffort = effort }
         }
-        settings.assistantSessionID = chat.sessionID
+        sessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
         draft = ""
         attachments = []
@@ -775,16 +779,16 @@ final class AssistantSession: ObservableObject {
     }
 
     private var openArchiveID: String {
-        let session = settings.assistantSessionID.isEmpty ? transcript.sessionID : settings.assistantSessionID
+        let session = sessionID.isEmpty ? transcript.sessionID : sessionID
         return session.isEmpty ? transcript.archiveID : session
     }
 
     private func archiveTranscript() {
-        if settings.assistantSessionID.isEmpty && transcript.sessionID.isEmpty && transcript.archiveID.isEmpty
+        if sessionID.isEmpty && transcript.sessionID.isEmpty && transcript.archiveID.isEmpty
             && transcript.turns().contains(where: { !$0.responseText.isEmpty }) {
             transcript.archiveID = UUID().uuidString
         }
-        let session = settings.assistantSessionID.isEmpty ? transcript.sessionID : settings.assistantSessionID
+        let session = sessionID.isEmpty ? transcript.sessionID : sessionID
         guard let chat = AssistantChat.capture(
             backend: settings.assistantBackend,
             sessionID: session,
@@ -803,7 +807,7 @@ final class AssistantSession: ObservableObject {
         activeTurn = nil
         busy = false
         transcript = PanelTranscript()
-        settings.assistantSessionID = ""
+        sessionID = ""
         briefedTabKey = ""
         briefedSelection = ""
         if !keepDraft {
@@ -827,7 +831,7 @@ final class AssistantSession: ObservableObject {
         let model = PanelLaunch.hasMenus(backend) ? launchModel : ""
         let effort = PanelLaunch.hasMenus(backend) ? launchEffort : ""
         if backend == "grok", !sessionModel.isEmpty, sessionModel != model {
-            settings.assistantSessionID = ""
+            sessionID = ""
         }
         transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim,
                               attachments: attachmentNames)
@@ -842,7 +846,7 @@ final class AssistantSession: ObservableObject {
         }
         var message: [String: Any] = [
             "type": "turn", "id": id, "backend": backend,
-            "session": settings.assistantSessionID, "text": outbound, "token": linkToken,
+            "session": sessionID, "text": outbound, "token": linkToken,
         ]
         if backend == "grok" {
             message["model"] = settings.assistantGrokModel
@@ -998,7 +1002,7 @@ final class AssistantSession: ObservableObject {
         switch event {
         case .done(_, let session):
             if !session.isEmpty {
-                settings.assistantSessionID = session
+                sessionID = session
                 transcript.sessionID = session
             }
             busy = false

@@ -156,8 +156,12 @@ final class BrowserSettings: ObservableObject {
     @Published var appearance: AppAppearance { didSet { shared.set(appearance.rawValue, forKey: Keys.appearance); sync(\.appearance) } }
     /// Show the assistant prompt on the new-tab page.
     @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
-    /// Collapsible assistant column.
-    @Published var assistantPanelOpen: Bool { didSet { shared.set(assistantPanelOpen, forKey: Keys.panelOpen); sync(\.assistantPanelOpen) } }
+    /// Whether the assistant column was open in the window used last. Only the first window of a
+    /// launch starts from it. Each window then opens and closes its own column (`TabStore`).
+    var assistantPanelOpenAtLaunch: Bool {
+        get { shared.bool(forKey: Keys.panelOpen) }
+        set { shared.set(newValue, forKey: Keys.panelOpen) }
+    }
     /// Width of the assistant card, set by dragging its left edge. Clamped to `assistantPanelWidths`.
     @Published var assistantPanelWidth: Double {
         didSet { shared.set(assistantPanelWidth, forKey: Keys.assistantPanelWidth); sync(\.assistantPanelWidth) }
@@ -188,9 +192,6 @@ final class BrowserSettings: ObservableObject {
             sync(\.assistantLocalKey)
         }
     }
-    /// CLI session for the panel that is open now. Empty starts a new conversation.
-    /// Kept in memory only, so quitting the app does not resume the last chat.
-    @Published var assistantSessionID = ""
     static let defaultLocalEndpoint = "http://127.0.0.1:11434/v1"
     /// Hidden note prepended to the first message of a chat. Empty sends nothing extra.
     @Published var assistantPreamble: String { didSet { shared.set(assistantPreamble, forKey: Keys.assistantPreamble); sync(\.assistantPreamble) } }
@@ -271,7 +272,6 @@ final class BrowserSettings: ObservableObject {
         appearance = shared.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
-        assistantPanelOpen = sharedBool(Keys.panelOpen, false)
         let savedWidth = shared.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
         assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
         assistantBackend = shared.string(forKey: Keys.assistantBackend) ?? ""

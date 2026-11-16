@@ -82,7 +82,7 @@ extension TabStore {
     /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
     /// A verbatim turn (from a chat saved before this rule) is resent as written.
     private func sendToPanel(question: String, verbatim: Bool, attachments: [PanelAttachment] = []) {
-        let first = settings.assistantSessionID.isEmpty
+        let first = assistant.sessionID.isEmpty
         let template = settings.assistantPreamble
         let tab = selectedTab
         let shared = tab.map { assistant.isSharing($0) } ?? false
@@ -208,27 +208,20 @@ extension TabStore {
         }
     }
 
-    func toggleAssistantPanel() { setAssistantPanelOpen(!settings.assistantPanelOpen) }
+    func toggleAssistantPanel() { setAssistantPanelOpen(!assistantPanelOpen) }
 
     func openAssistantPanel() {
         setAssistantPanelOpen(true)
     }
 
-    /// Shows or hides the assistant column. Hiding it ends the chat, same as New chat.
+    /// Shows or hides this window's assistant column. Other windows keep theirs. Hiding it ends
+    /// this window's chat, same as New chat. The last choice seeds the first window of the next launch.
     func setAssistantPanelOpen(_ open: Bool) {
-        guard settings.assistantPanelOpen != open else { return }
-        settings.assistantPanelOpen = open
-        if !open { endAssistantConversations() }
-    }
-
-    /// Stops the current turn and drops the transcript so the next send is a new conversation.
-    func endAssistantConversations() {
-        if let app {
-            app.endAssistantConversations()
-            if !app.stores.contains(where: { $0 === self }) { assistant.newChat() }
-        } else {
-            assistant.newChat()
-        }
+        guard assistantPanelOpen != open else { return }
+        assistantPanelOpen = open
+        if !profile.isPrivate { settings.assistantPanelOpenAtLaunch = open }
+        if !open { assistant.newChat() }
+        app?.windowStateChanged()  // the menu bar's Assistant / Collapse Assistant title
     }
 
     /// Listens on localhost for the Parallax MCP bridge. Skipped under XCTest and automation.

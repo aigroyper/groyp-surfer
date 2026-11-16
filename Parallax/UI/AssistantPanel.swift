@@ -26,7 +26,7 @@ struct AssistantPanel: View {
         self.panel = store.assistant
     }
 
-    private var open: Bool { store.settings.assistantPanelOpen && !hidden }
+    private var open: Bool { store.assistantPanelOpen && !hidden }
     private var connected: Bool { !panel.connectedName.isEmpty }
 
     /// The column's width. BrowserWindowView uses this to decide whether to dock or float.
@@ -86,7 +86,7 @@ struct AssistantPanel: View {
                 PanelHistoryView(settings: store.settings, panel: panel) { showingHistory = false }
             } else {
                 conversation
-                PanelComposer(store: store, settings: store.settings, panel: panel, tab: tab)
+                PanelComposer(store: store, settings: store.settings, panel: panel, tab: tab, open: open)
                     .padding(.horizontal, Theme.Space.l)
                     .padding(.bottom, Theme.Space.l)
                     .padding(.top, Theme.Space.s)

@@ -12,6 +12,8 @@ struct PanelComposer: View {
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
     @ObservedObject var tab: BrowserTab
+    /// Whether this window's column is showing.
+    let open: Bool
     @State private var fieldHeight: CGFloat = 28
     @State private var dropTargeted = false
 
@@ -48,7 +50,7 @@ struct PanelComposer: View {
         .animation(.easeOut(duration: 0.16), value: panel.attachments)
         .task(id: tab.id) { _ = await store.pageSelection() }
         .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
-        .onChange(of: settings.assistantPanelOpen) { _, open in
+        .onChange(of: open) { _, open in
             if open { Task { _ = await store.pageSelection() } }
         }
     }
@@ -96,7 +98,7 @@ struct PanelComposer: View {
                 ComposerField(
                     text: $panel.draft,
                     focusToken: panel.composerFocusToken,
-                    isOpen: settings.assistantPanelOpen,
+                    isOpen: open,
                     reportedHeight: fieldHeight,
                     onHeight: { fieldHeight = $0 },
                     onSubmit: { store.sendPanelDraft() },

@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     private var pending: [SessionDocument.Window] = []
     private var didOpenExtras = false
     private var didLaunchServices = false
+    private var didSeedAssistantPanel = false
     private var saveWork: DispatchWorkItem?
     private var incomingURL: URL?
     private var recentIncoming: [(URL, Date)] = []
@@ -230,6 +231,9 @@ final class AppModel: ObservableObject {
 
     func windowDidBecomeKey(_ store: TabStore) {
         keyStore = store
+    /// Something a menu title reads from the key window changed, such as its assistant column.
+    func windowStateChanged() { revision += 1 }
+
         revision += 1
     }
 
@@ -312,6 +316,12 @@ final class AppModel: ObservableObject {
     /// A link handed to Parallax by another app, or by the default-browser setting.
     func openIncoming(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        // The first window of a launch reopens the assistant column if it was open last time.
+        // Every later window starts with it closed and keeps its own.
+        if !didSeedAssistantPanel {
+            didSeedAssistantPanel = true
+            if !store.profile.isPrivate { store.assistantPanelOpen = store.settings.assistantPanelOpenAtLaunch }
+        }
         let now = Date()
         recentIncoming.removeAll { now.timeIntervalSince($0.1) > 1.5 }
         if recentIncoming.contains(where: { $0.0 == url }) { return }

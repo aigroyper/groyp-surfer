@@ -22,7 +22,7 @@ struct BrowserWindowView: View {
                     // switches. Wide windows dock the column beside the page; narrow ones float it over
                     // the page so the page never drops below `minimumPageWidth`.
                     GeometryReader { geo in
-                        let panelShown = store.settings.assistantPanelOpen && !store.isSettingsVisible
+                        let panelShown = store.assistantPanelOpen && !store.isSettingsVisible
                         let panelWidth = AssistantPanel.outerWidth(store.settings)
                         let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
                         ZStack(alignment: .trailing) {
@@ -41,7 +41,7 @@ struct BrowserWindowView: View {
                                 .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)
                         }
                     }
-                    .animation(.easeOut(duration: 0.18), value: store.settings.assistantPanelOpen)
+                    .animation(.easeOut(duration: 0.18), value: store.assistantPanelOpen)
                     .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
                 }
                 .background(Theme.chrome)

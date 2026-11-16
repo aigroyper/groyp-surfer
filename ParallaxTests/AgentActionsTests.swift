@@ -36,25 +36,25 @@ final class AgentActionsTests: XCTestCase {
 
     func testAssistantPanelToggle() async {
         let store = store()
-        XCTAssertFalse(store.settings.assistantPanelOpen)
+        XCTAssertFalse(store.assistantPanelOpen)
         let opened = await AgentActions.perform("grok_panel", ["state": "open"], store: store)
         XCTAssertEqual(opened["open"] as? Bool, true)
-        XCTAssertTrue(store.settings.assistantPanelOpen)
+        XCTAssertTrue(store.assistantPanelOpen)
         _ = await AgentActions.perform("grok_panel", ["state": "collapse"], store: store)
-        XCTAssertFalse(store.settings.assistantPanelOpen)
+        XCTAssertFalse(store.assistantPanelOpen)
     }
 
     func testClosingThePanelEndsTheConversation() async {
         let store = store()
         store.settings.assistantBackend = "grok"
-        store.settings.assistantSessionID = "sess"
+        store.assistant.sessionID = "sess"
         store.assistant.transcript.appendUser("hi", turn: "1")
         store.assistant.draft = "unsent"
         _ = await AgentActions.perform("grok_panel", ["state": "open"], store: store)
         _ = await AgentActions.perform("grok_panel", ["state": "close"], store: store)
-        XCTAssertFalse(store.settings.assistantPanelOpen)
+        XCTAssertFalse(store.assistantPanelOpen)
         XCTAssertEqual(store.settings.assistantBackend, "grok")
-        XCTAssertEqual(store.settings.assistantSessionID, "")
+        XCTAssertEqual(store.assistant.sessionID, "")
         XCTAssertTrue(store.assistant.transcript.items.isEmpty)
         XCTAssertEqual(store.assistant.draft, "")
     }
@@ -62,7 +62,7 @@ final class AgentActionsTests: XCTestCase {
     func testAskGrokDraftsWithoutSending() async {
         let store = store()
         let result = await AgentActions.perform("ask_grok", ["prompt": "hello & world"], store: store, caller: .panel)
-        XCTAssertTrue(store.settings.assistantPanelOpen)
+        XCTAssertTrue(store.assistantPanelOpen)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(result["method"] as? String, "composer")
         XCTAssertEqual(result["sent"] as? Bool, false)
@@ -88,7 +88,7 @@ final class AgentActionsTests: XCTestCase {
         let result = await AgentActions.perform("read_grok", [:], store: store, caller: .panel)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertTrue((result["text"] as? String ?? "").contains("yo"))
-        XCTAssertTrue(store.settings.assistantPanelOpen)
+        XCTAssertTrue(store.assistantPanelOpen)
     }
 
     func testTunnelClickIsDeniedUntilAllowed() async {

@@ -91,6 +91,11 @@ enum DebugAutomation {
                     store.assistant.openMenu = switch arg {
                     case "plus": .plus
                     case "models": .models
+                case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : store.profile)
+                case "windows":
+                    for (i, s) in (store.app?.stores ?? [store]).enumerated() {
+                        log("window \(i) \(s.profile.rawValue) panel=\(s.assistantPanelOpen ? "open" : "closed") draft=\(s.assistant.draft.debugDescription)")
+                    }
                     case "sessions": .sessions
                     default: nil
                     }

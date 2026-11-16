@@ -180,7 +180,7 @@ struct BrowserCommands: Commands {
                 .disabled(store == nil)
             Button("Send Page to Assistant") { store?.sendPageToAssistant() }
                 .disabled(tab?.isStartPage ?? true)
-            Button(store?.settings.assistantPanelOpen == true ? "Collapse Assistant" : "Assistant") {
+            Button(store?.assistantPanelOpen == true ? "Collapse Assistant" : "Assistant") {
                 store?.toggleAssistantPanel()
             }
             .keyboardShortcut("g", modifiers: [.command, .option])

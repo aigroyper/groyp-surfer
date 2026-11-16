@@ -7,7 +7,7 @@ struct AskButton: View {
     @ObservedObject var store: TabStore
     @State private var hovering = false
 
-    private var open: Bool { store.settings.assistantPanelOpen }
+    private var open: Bool { store.assistantPanelOpen }
 
     var body: some View {
         Button { store.toggleAssistantPanel() } label: {

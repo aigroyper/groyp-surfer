@@ -67,14 +67,14 @@ final class YouTubeAdBlockTests: XCTestCase {
         XCTAssertEqual(list.identifier, YouTubeAdBlock.ruleIdentifier)
     }
 
-    /// Opening the assistant publishes settings. Rebuilding scripts must not reuse a WKUserScript.
+    /// Any settings change rebuilds the scripts. Rebuilding must not reuse a WKUserScript.
     func testReinstallingAdScriptsDoesNotCrash() {
         let defaults = UserDefaults(suiteName: "parallax.tests.yt.reinstall.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = true
         settings.blockPrimeVideoAds = true
         let bridge = PageScriptHost(settings: settings)
-        settings.assistantPanelOpen = true
+        settings.objectWillChange.send()
         bridge.applySettings()
         settings.blockYouTubeAds = false
         bridge.applySettings()

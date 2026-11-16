@@ -108,6 +108,8 @@ final class TabStore: ObservableObject, TabHost {
     var pendingFrame: NSRect?
     /// A name the person gave this window (⋮ ▸ More Tools ▸ Name Window). Shown as its title.
     @Published var windowName: String?
+    /// This window's assistant column. Per window, as in Chrome: opening it here leaves other windows alone.
+    @Published var assistantPanelOpen = false
     private var agentAttentionDepth = 0
     private var agentAttentionGeneration = 0
 

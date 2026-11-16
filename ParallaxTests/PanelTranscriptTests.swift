@@ -49,7 +49,6 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(settings.assistantBackend, "")
         XCTAssertEqual(settings.assistantGrokModel, GrokLaunch.defaultModel)
         XCTAssertEqual(settings.assistantGrokEffort, "")
-        XCTAssertEqual(settings.assistantSessionID, "")
         XCTAssertEqual(settings.assistantLocalURL, BrowserSettings.defaultLocalEndpoint)
         XCTAssertEqual(settings.assistantLocalModel, "")
         XCTAssertEqual(settings.assistantLocalKey, "")
@@ -57,14 +56,12 @@ final class PanelTranscriptTests: XCTestCase {
         settings.assistantLocalURL = "http://127.0.0.1:1234/v1"
         settings.assistantLocalModel = "qwen"
         settings.assistantLocalKey = "secret"
-        settings.assistantSessionID = "abc"
         defaults.set("abc", forKey: "settings.assistant.session")
         let reloaded = BrowserSettings(defaults: defaults)
         XCTAssertEqual(reloaded.assistantBackend, "local")
         XCTAssertEqual(reloaded.assistantLocalURL, "http://127.0.0.1:1234/v1")
         XCTAssertEqual(reloaded.assistantLocalModel, "qwen")
         XCTAssertEqual(reloaded.assistantLocalKey, "secret")
-        XCTAssertEqual(reloaded.assistantSessionID, "")
         XCTAssertNil(defaults.string(forKey: "settings.assistant.session"))
     }
 
@@ -78,18 +75,18 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(settings.assistantGrokEffort, "")
 
         settings.assistantBackend = "grok"
-        settings.assistantSessionID = "sess"
         let session = AssistantSession(settings: settings)
+        session.sessionID = "sess"
         session.transcript.appendUser("hi", turn: "1")
         session.stageTyped("keep me")
         session.setGrokModel("nope")
         XCTAssertEqual(settings.assistantGrokModel, "grok-4.7")
-        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.sessionID, "sess")
         session.setGrokModel("grok-4.7")
         XCTAssertEqual(session.transcript.items.count, 1)
         session.setGrokModel("grok-4.6")
         XCTAssertEqual(settings.assistantGrokModel, "grok-4.6")
-        XCTAssertEqual(settings.assistantSessionID, "")
+        XCTAssertEqual(session.sessionID, "")
         XCTAssertTrue(session.transcript.items.isEmpty)
         XCTAssertEqual(session.draft, "keep me")
         session.setGrokEffort("low")
@@ -111,8 +108,8 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(settings.assistantClaudeEffort, "")
 
         settings.assistantBackend = "claude"
-        settings.assistantSessionID = "sess"
         let session = AssistantSession(settings: settings)
+        session.sessionID = "sess"
         session.transcript.appendUser("hi", turn: "1", model: "opus", effort: "high")
         XCTAssertEqual(session.transcript.turns()[0].launchLabel, "Opus · High")
         session.setModel("nope")
@@ -122,14 +119,14 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(settings.assistantClaudeModel, "opus")
         XCTAssertEqual(settings.assistantClaudeEffort, "high")
         XCTAssertEqual(settings.assistantGrokModel, GrokLaunch.defaultModel)
-        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.sessionID, "sess")
         XCTAssertEqual(session.transcript.items.count, 1)
 
         let rerun = session.prepareRerun(turnID: "1", model: "sonnet", effort: "max")
         XCTAssertEqual(rerun?.text, "hi")
         XCTAssertEqual(settings.assistantClaudeModel, "sonnet")
         XCTAssertEqual(settings.assistantClaudeEffort, "max")
-        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.sessionID, "sess")
 
         let reloaded = BrowserSettings(defaults: defaults)
         XCTAssertEqual(reloaded.assistantClaudeModel, "sonnet")
@@ -143,8 +140,8 @@ final class PanelTranscriptTests: XCTestCase {
         settings.assistantBackend = "grok"
         settings.assistantGrokModel = "grok-4.7"
         settings.assistantGrokEffort = "low"
-        settings.assistantSessionID = "sess"
         let session = AssistantSession(settings: settings)
+        session.sessionID = "sess"
         session.transcript.appendUser("What is this?", turn: "1", model: "grok-4.7", effort: "low")
         session.transcript.apply(.text(id: "1", delta: "A page."))
         session.transcript.apply(.done(id: "1", sessionID: "sess"))
@@ -153,19 +150,19 @@ final class PanelTranscriptTests: XCTestCase {
 
         session.newChat()
         XCTAssertTrue(session.transcript.items.isEmpty)
-        XCTAssertEqual(settings.assistantSessionID, "")
+        XCTAssertEqual(session.sessionID, "")
         XCTAssertEqual(settings.assistantChats.count, 1)
         XCTAssertEqual(settings.assistantChats[0].title, "What is this?")
 
         session.openChat(settings.assistantChats[0].id)
         XCTAssertEqual(session.transcript.turns().first?.responseText, "A page.")
-        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.sessionID, "sess")
         XCTAssertEqual(settings.assistantGrokModel, "grok-4.7")
 
         let same = session.prepareRerun(
             turnID: session.transcript.turns()[0].id, model: "grok-4.7", effort: "low")
         XCTAssertEqual(same?.text, "What is this?")
-        XCTAssertEqual(settings.assistantSessionID, "sess")
+        XCTAssertEqual(session.sessionID, "sess")
 
         let other = session.prepareRerun(
             turnID: session.transcript.turns()[0].id, model: "grok-4.6", effort: "max")
@@ -173,7 +170,7 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertEqual(other?.verbatim, false)
         XCTAssertEqual(settings.assistantGrokModel, "grok-4.6")
         XCTAssertEqual(settings.assistantGrokEffort, "max")
-        XCTAssertEqual(settings.assistantSessionID, "")
+        XCTAssertEqual(session.sessionID, "")
         XCTAssertFalse(session.transcript.items.isEmpty)
 
         let again = BrowserSettings(defaults: defaults)

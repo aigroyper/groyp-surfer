@@ -20,7 +20,7 @@ enum AgentActions {
         case "status":
             return [
                 "ok": true,
-                "assistantPanelOpen": store.settings.assistantPanelOpen,
+                "assistantPanelOpen": store.assistantPanelOpen,
                 "tabs": store.tabs.count,
                 "selected": store.selectedTab?.id.uuidString ?? "",
             ]
@@ -83,9 +83,9 @@ enum AgentActions {
             switch (args["state"] as? String)?.lowercased() {
             case "open": store.openAssistantPanel()
             case "collapse", "close": store.setAssistantPanelOpen(false)
-            default: store.toggleAssistantPanel(); if store.settings.assistantPanelOpen { store.openAssistantPanel() }
+            default: store.toggleAssistantPanel(); if store.assistantPanelOpen { store.openAssistantPanel() }
             }
-            return ["ok": true, "open": store.settings.assistantPanelOpen]
+            return ["ok": true, "open": store.assistantPanelOpen]
         case "ask_grok":
             guard let prompt = args["prompt"] as? String, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return error("Need prompt")

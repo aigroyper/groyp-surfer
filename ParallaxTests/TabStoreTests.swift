@@ -368,7 +368,7 @@ final class TabStoreTests: XCTestCase {
     func testAskGrokDraftsURLLookingTextWithoutNavigating() async {
         let store = makeStore()
         let result = await store.askInPanel("example.com")
-        XCTAssertTrue(store.settings.assistantPanelOpen)
+        XCTAssertTrue(store.assistantPanelOpen)
         XCTAssertNotEqual(store.tabs[0].displayURL?.host(), "example.com")
         XCTAssertEqual(result["method"] as? String, "composer")
         XCTAssertEqual(result["ok"] as? Bool, true)
