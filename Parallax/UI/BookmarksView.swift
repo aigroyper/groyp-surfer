@@ -38,18 +38,47 @@ struct FolderIcon: View {
 
 // MARK: - Folder picker
 
-/// Every folder, indented under its parent, as in Chrome's folder dropdown.
+/// Every folder, indented under its parent, as in Chrome's folder dropdown. Given `newTabShortcut`,
+/// the list also ends with a "New Tab shortcut" entry that is checked on its own, apart from the folder,
+/// so a site can be a bookmark and a New Tab tile at once.
 struct BookmarkFolderPicker: View {
     @ObservedObject var bookmarks: BookmarkStore
     @Binding var selection: String
+    var newTabShortcut: Binding<Bool>? = nil
+    /// No room for another tile and this site isn't one yet.
+    var newTabFull = false
 
     var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(bookmarks.folderTree(), id: \.folder.id) { entry in
-                Text(String(repeating: "    ", count: entry.depth) + entry.folder.title).tag(entry.folder.id)
+        if let newTabShortcut {
+            Menu {
+                Picker("", selection: $selection) { folderRows }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                Divider()
+                Toggle(newTabFull && !newTabShortcut.wrappedValue
+                       ? "New Tab shortcut (\(StartShortcut.maxCount) max)" : "New Tab shortcut",
+                       isOn: newTabShortcut)
+                    .disabled(newTabFull && !newTabShortcut.wrappedValue)
+            } label: {
+                Text(Self.label(folder: bookmarks.title(ofFolder: selection), newTab: newTabShortcut.wrappedValue))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Folder")
+        } else {
+            Picker("", selection: $selection) { folderRows }
+                .labelsHidden()
         }
-        .labelsHidden()
+    }
+
+    private var folderRows: some View {
+        ForEach(bookmarks.folderTree(), id: \.folder.id) { entry in
+            Text(String(repeating: "    ", count: entry.depth) + entry.folder.title).tag(entry.folder.id)
+        }
+    }
+
+    /// What the closed dropdown reads, e.g. "Bookmarks bar · New Tab".
+    static func label(folder: String, newTab: Bool) -> String {
+        newTab ? "\(folder)  ·  New Tab" : folder
     }
 }
 
@@ -63,6 +92,7 @@ struct BookmarkBubble: View {
     @State private var name = ""
     @State private var folder = BookmarkFolder.barID
     @State private var loaded = false
+    @State private var onNewTab = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -78,7 +108,8 @@ struct BookmarkBubble: View {
                 SettingsField(placeholder: "Name", text: $name) { done() }
             }
             FieldLabel("Folder") {
-                BookmarkFolderPicker(bookmarks: bookmarks, selection: $folder)
+                BookmarkFolderPicker(bookmarks: bookmarks, selection: $folder,
+                                     newTabShortcut: newTabBinding, newTabFull: store.settings.shortcutsFull)
             }
             HStack(spacing: 8) {
                 Button("More…") {
@@ -103,6 +134,7 @@ struct BookmarkBubble: View {
         .frame(width: 340)
         .background(Theme.surface)
         .onAppear {
+            onNewTab = store.settings.shortcut(for: url) != nil
             guard !loaded, let saved = bookmarks.bookmark(for: url) else { return }
             name = saved.title
             folder = saved.folder
@@ -110,10 +142,23 @@ struct BookmarkBubble: View {
         }
     }
 
+    /// Takes effect at once, like picking a folder: the tile is there before the popup closes.
+    private var newTabBinding: Binding<Bool> {
+        Binding(
+            get: { onNewTab },
+            set: { on in
+                if store.settings.setShortcut(on, for: url, title: name) { onNewTab = on }
+            }
+        )
+    }
+
     private func done() {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if bookmarks.contains(url) {
-            bookmarks.update(url, title: name.trimmingCharacters(in: .whitespacesAndNewlines), folder: folder)
+            bookmarks.update(url, title: title, folder: folder)
         }
+        // Keep the tile's name in step with a renamed bookmark.
+        if onNewTab { store.settings.setShortcut(true, for: url, title: title) }
         store.bookmarkEditorURL = nil
     }
 }
@@ -129,6 +174,9 @@ struct BookmarkEditSheet: View {
     @State private var address = ""
     @State private var folder = BookmarkFolder.barID
     @State private var invalid = false
+    @State private var onNewTab = false
+    /// Whether the bookmark was a New Tab tile when the dialog opened.
+    @State private var wasOnNewTab = false
 
     var body: some View {
         ZStack {
@@ -145,7 +193,10 @@ struct BookmarkEditSheet: View {
                     }
                 }
                 if case .newFolder = target {} else if case .folder = target {} else {
-                    FieldLabel("Folder") { BookmarkFolderPicker(bookmarks: bookmarks, selection: $folder) }
+                    FieldLabel("Folder") {
+                        BookmarkFolderPicker(bookmarks: bookmarks, selection: $folder, newTabShortcut: $onNewTab,
+                                             newTabFull: store.settings.shortcutsFull && !wasOnNewTab)
+                    }
                 }
                 if case .newFolder = target {
                     FieldLabel("In") { BookmarkFolderPicker(bookmarks: bookmarks, selection: $folder) }
@@ -180,6 +231,8 @@ struct BookmarkEditSheet: View {
         switch target {
         case .bookmark(let url):
             if let b = bookmarks.bookmark(for: url) { name = b.title; address = b.url.absoluteString; folder = b.folder }
+            onNewTab = store.settings.shortcut(for: url) != nil
+            wasOnNewTab = onNewTab
         case .folder(let id):
             name = bookmarks.title(ofFolder: id)
         case .newFolder(let parent), .newBookmark(let parent):
@@ -194,6 +247,9 @@ struct BookmarkEditSheet: View {
             guard let newURL = webURL(address), bookmarks.update(url, title: title, newURL: newURL, folder: folder) else {
                 invalid = true; return
             }
+            // A changed address moves the tile with it.
+            if wasOnNewTab { store.settings.setShortcut(false, for: url, title: title) }
+            if onNewTab { store.settings.setShortcut(true, for: newURL, title: title) }
         case .folder(let id):
             bookmarks.renameFolder(id, to: title)
         case .newFolder:
@@ -202,6 +258,7 @@ struct BookmarkEditSheet: View {
             guard let newURL = webURL(address), bookmarks.add(url: newURL, title: title, folder: folder) else {
                 invalid = true; return
             }
+            if onNewTab { store.settings.setShortcut(true, for: newURL, title: title) }
         }
         store.bookmarkEdit = nil
     }

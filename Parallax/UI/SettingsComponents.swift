@@ -149,6 +149,8 @@ struct SettingsField: View {
     var secure = false
     var mono = false
     var icon: Lucide? = nil
+    /// Takes the keyboard when it appears, e.g. the first field of a dialog.
+    var autofocus = false
     var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
 
@@ -178,6 +180,7 @@ struct SettingsField: View {
                                           lineWidth: focused ? 1.3 : 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onAppear { if autofocus { DispatchQueue.main.async { focused = true } } }
         .animation(.easeOut(duration: 0.14), value: focused)
     }
 }

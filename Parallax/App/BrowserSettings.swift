@@ -68,6 +68,16 @@ struct StartShortcut: Codable, Identifiable, Equatable {
         return StartShortcut(id: UUID().uuidString, title: name, url: url)
     }
 
+    /// Compares addresses the way a person would: scheme and host ignore case, a bare "/" path is no path.
+    static func matchKey(_ url: URL) -> String {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        c.scheme = c.scheme?.lowercased()
+        c.host = c.host?.lowercased()
+        if c.path == "/" { c.path = "" }
+        c.fragment = nil
+        return c.string ?? url.absoluteString
+    }
+
     /// Ids of the tiles Parallax used to add by itself. Tiles you added have UUID ids.
     static let retiredBuiltInIDs: Set<String> = ["x", "youtube", "americafirst", "spotify", "grok", "amazon"]
 
@@ -344,6 +354,40 @@ final class BrowserSettings: ObservableObject {
     }
 
     func removeShortcut(id: String) { startShortcuts.removeAll { $0.id == id } }
+
+    var shortcutsFull: Bool { startShortcuts.count >= StartShortcut.maxCount }
+
+    /// Renames or re-points a tile, keeping its place. False when the address isn't a web address.
+    @discardableResult
+    func updateShortcut(id: String, title: String, address: String) -> Bool {
+        guard let i = startShortcuts.firstIndex(where: { $0.id == id }),
+              let made = StartShortcut.make(title: title, address: address) else { return false }
+        startShortcuts[i].title = made.title
+        startShortcuts[i].url = made.url
+        return true
+    }
+
+    /// The tile that opens `url`, if any. "https://a.com" and "https://a.com/" are the same page.
+    func shortcut(for url: URL) -> StartShortcut? {
+        let key = StartShortcut.matchKey(url)
+        return startShortcuts.first { StartShortcut.matchKey($0.url) == key }
+    }
+
+    /// Adds or removes the tile for `url` (from the bookmark popup). Adding fails at the limit.
+    @discardableResult
+    func setShortcut(_ on: Bool, for url: URL, title: String) -> Bool {
+        if on {
+            if let existing = shortcut(for: url) {
+                let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty, let i = startShortcuts.firstIndex(of: existing) { startShortcuts[i].title = name }
+                return true
+            }
+            return addShortcut(title: title, address: url.absoluteString)
+        }
+        let key = StartShortcut.matchKey(url)
+        startShortcuts.removeAll { StartShortcut.matchKey($0.url) == key }
+        return true
+    }
 
     func moveShortcut(id: String, by offset: Int) {
         guard let i = startShortcuts.firstIndex(where: { $0.id == id }) else { return }

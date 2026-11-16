@@ -15,12 +15,12 @@ import WebKit
 ///   theme:<id> | radius:<points>  – apply a theme / set the corner radius
 ///   winsize:<w>x<h> | scrollpage:<y> – resize the window / scroll the page's main scroll view
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
+///   shortcuteditor     – open the New Tab page's "Add shortcut" dialog
 ///   panel:<on|off>     – open or close the assistant column
 ///   browsermenu:<page> – open the ⋮ menu at main|profiles|tabs|history|more|find|share|help|bookmarks
 ///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
 ///   attach:<path>      – attach a file to the assistant composer
 ///   blockdownloads:<on|off> – Advanced security measures ▸ Block all downloads (saved; turn it off again)
-///   hidetab:<n> | unhidetab:<n> | hiddentabs – hide or show tab n / open the hidden-tabs list
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -133,6 +133,7 @@ enum DebugAutomation {
                     NotificationCenter.default.post(name: BrowserMenuPage.debugOpen, object: store,
                                                     userInfo: ["page": BrowserMenuPage.debugPage(arg)])
                 case "bookmarkbubble": store.toggleBookmark()
+                case "shortcuteditor": NotificationCenter.default.post(name: .debugOpenShortcutEditor, object: nil)
                 case "esc":
                     if let key = NSApp.windows.first(where: { $0.isVisible && $0.parent != nil }) ?? NSApp.keyWindow, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                         timestamp: 0, windowNumber: key.windowNumber, context: nil, characters: "\u{1b}",
@@ -219,11 +220,6 @@ enum DebugAutomation {
                             if parts.count > 1 { store.updateGroup(g.id) { $0.title = parts[1] } }
                         }
                     }
-                case "hidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.hideTab(store.tabs[Int(arg)!]) }
-                case "unhidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.unhideTab(store.tabs[Int(arg)!]) }
-                case "hiddentabs":
-                    store.isHiddenTabsVisible = true
-                    log("  hidden=\(store.hiddenTabs.map(\.displayTitle)) button=\(store.hideButtonFrame)")
                 case "collapse": if let g = store.groups.first { store.toggleCollapsed(g.id) }
                 case "editgroup": store.editingGroupID = store.groups.first?.id
                 case "share": log("  services=\(store.shareServices.map(\.menuItemTitle)) url=\(store.shareableURL?.absoluteString ?? "nil")")

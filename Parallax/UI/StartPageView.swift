@@ -8,6 +8,8 @@ struct StartPageView: View {
     @ObservedObject var settings: BrowserSettings
     @State private var prompt = ""
     @State private var keyMonitor: Any?
+    /// The add/edit dialog, drawn over the page.
+    @State private var editing: ShortcutEditTarget?
     @FocusState private var promptFocused: Bool
 
     var body: some View {
@@ -22,10 +24,8 @@ struct StartPageView: View {
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
                             hero
-                            if !settings.startShortcuts.isEmpty {
-                                shortcutsGrid
-                                    .padding(.top, 56)
-                            }
+                            shortcutsGrid
+                                .padding(.top, 56)
                             Spacer(minLength: 0)
                             Spacer(minLength: 0)
                         }
@@ -35,8 +35,17 @@ struct StartPageView: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
             }
+            if let editing {
+                ShortcutEditor(settings: settings, target: editing) { self.editing = nil }
+                    .id(editing.id)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.15), value: editing)
         .environment(\.colorScheme, inkScheme ?? colorScheme)
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .debugOpenShortcutEditor)) { _ in editing = .add }
+        #endif
         .onAppear(perform: installShortcutKeys)
         .onDisappear(perform: removeShortcutKeys)
     }
@@ -169,6 +178,15 @@ struct StartPageView: View {
                     ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil) {
                         store.navigateSelected(to: s.url)
                     }
+                    .contextMenu {
+                        Button("Open in New Tab") { store.newTab(url: s.url, after: store.selectedTab, focusAddressBar: false) }
+                        Divider()
+                        Button("Edit…") { editing = .edit(s.id) }
+                        Button("Remove") { settings.removeShortcut(id: s.id) }
+                    }
+                }
+                if !settings.shortcutsFull {
+                    AddShortcutTile { editing = .add }
                 }
             }
         }
@@ -329,3 +347,137 @@ private struct ShortcutTile: View {
         .animation(.easeOut(duration: 0.28), value: hovering)
     }
 }
+
+// MARK: - Add / edit a shortcut
+
+enum ShortcutEditTarget: Equatable, Identifiable {
+    case add
+    case edit(String)
+    var id: String {
+        switch self {
+        case .add: "add"
+        case .edit(let id): "edit:" + id
+        }
+    }
+}
+
+/// The last tile in the grid: a dashed outline and a plus. Opens the add dialog.
+private struct AddShortcutTile: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("NEW")
+                        .font(.dataMono(10.5, .medium))
+                        .tracking(1)
+                        .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                    Spacer(minLength: 0)
+                    Icon(.plus, size: 20)
+                        .foregroundStyle(hovering ? Theme.accentInk : Theme.textSecondary)
+                        .frame(width: 30, height: 30)
+                }
+                Spacer(minLength: 22)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Add shortcut")
+                        .font(.display(14))
+                        .labelCase(tracking: 2.2)
+                        .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+                        .lineLimit(1)
+                    Text("Name and address")
+                        .font(.dataMono(11))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
+            .background(Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.6 : 0.35)))
+            .overlay(
+                Theme.cardShape.strokeBorder(hovering ? Theme.text.opacity(0.7) : Theme.stroke,
+                                             style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Add a shortcut to the New Tab page")
+        .accessibilityLabel("Add shortcut")
+        .animation(.easeOut(duration: 0.2), value: hovering)
+    }
+}
+
+/// Name and address for a new or existing tile, in a card over the page (never a separate window).
+private struct ShortcutEditor: View {
+    @ObservedObject var settings: BrowserSettings
+    let target: ShortcutEditTarget
+    let close: () -> Void
+    @State private var name = ""
+    @State private var address = ""
+    @State private var invalid = false
+
+    private var canSave: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        ZStack {
+            Theme.scrim
+                .contentShape(Rectangle())
+                .onTapGesture(perform: close)
+            ModalCard(title: target == .add ? "Add shortcut" : "Edit shortcut") {
+                FieldLabel("Name") {
+                    SettingsField(placeholder: "Name (optional)", text: $name, autofocus: target != .add, onSubmit: save)
+                }
+                FieldLabel("URL") {
+                    SettingsField(placeholder: "example.com", text: $address, mono: true, autofocus: target == .add, onSubmit: save)
+                }
+                if invalid {
+                    Text("Enter a web address like example.com or https://example.com.")
+                        .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.danger)
+                }
+                HStack(spacing: 8) {
+                    if case .edit(let id) = target {
+                        Button("Remove") { settings.removeShortcut(id: id); close() }
+                            .buttonStyle(SettingsButtonStyle(kind: .danger))
+                    }
+                    Spacer()
+                    Button("Cancel", action: close).buttonStyle(SettingsButtonStyle())
+                    Button(target == .add ? "Add" : "Save", action: save)
+                        .buttonStyle(SettingsButtonStyle(kind: .primary))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSave)
+                }
+            }
+        }
+        .background {
+            Button("", action: close)
+                .keyboardShortcut(.cancelAction)
+                .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .onChange(of: address) { invalid = false }
+        .onAppear {
+            if case .edit(let id) = target, let s = settings.startShortcuts.first(where: { $0.id == id }) {
+                name = s.title
+                address = s.url.absoluteString
+            }
+        }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        let ok: Bool
+        switch target {
+        case .add: ok = settings.addShortcut(title: name, address: address)
+        case .edit(let id): ok = settings.updateShortcut(id: id, title: name, address: address)
+        }
+        if ok { close() } else { invalid = true }
+    }
+}
+
+#if DEBUG
+extension Notification.Name {
+    /// Automation `shortcuteditor`: opens the New Tab page's add dialog.
+    static let debugOpenShortcutEditor = Notification.Name("ParallaxDebugOpenShortcutEditor")
+}
+#endif

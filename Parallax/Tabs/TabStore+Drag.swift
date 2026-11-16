@@ -23,9 +23,9 @@ extension TabStore {
         TabMetrics.step(pinned: pinned, open: openTabWidth)
     }
 
-    /// Tabs drawn in the strip, in order. Tabs of a collapsed group and hidden tabs are left
-    /// out, so drag math counts only what is on screen.
-    var visibleTabs: [BrowserTab] { tabs.filter { !isHiddenByGroup($0) && !$0.isHiddenFromStrip } }
+    /// Tabs drawn in the strip, in order. Tabs of a collapsed group are left out, so drag
+    /// math counts only what is on screen.
+    var visibleTabs: [BrowserTab] { tabs.filter { !isHiddenByGroup($0) } }
 
     /// The first and last visible index of the pinned or unpinned tabs.
     func groupRange(pinned: Bool) -> (lower: Int, upper: Int) {

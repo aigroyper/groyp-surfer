@@ -118,12 +118,6 @@ struct TabSearchOverlay: View {
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Spacer(minLength: 8)
-                                    if hit.tab.isHiddenFromStrip {
-                                        // Picking it brings it back to the strip.
-                                        Text("Hidden")
-                                            .font(.ui(TypeScale.caption, .semibold))
-                                            .foregroundStyle(Theme.textTertiary)
-                                    }
                                     if hit.profile != .personal {
                                         Text(hit.profile.label)
                                             .font(.ui(TypeScale.caption, .semibold))

@@ -340,9 +340,7 @@ struct PanelTranscriptView: View {
                         }
                     }
                 } label: {
-                    // A Menu label goes to AppKit, which draws an `Icon` at the asset's own
-                    // 24-point size and ignores `.frame`. A pre-sized image matches the copy icon.
-                    Lucide.refreshCw.image(size: 14.5)
+                    Icon(.refreshCw, size: 14.5)
                         .foregroundStyle(Theme.textTertiary)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())

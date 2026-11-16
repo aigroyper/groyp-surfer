@@ -113,4 +113,50 @@ final class NewTabSettingsTests: XCTestCase {
         while s.startShortcuts.count < StartShortcut.maxCount { XCTAssertTrue(s.addShortcut(title: "", address: "a\(s.startShortcuts.count).com")) }
         XCTAssertFalse(s.addShortcut(title: "", address: "one-more.com"))
     }
+
+    // MARK: Shortcuts from the bookmark popup and the New Tab page
+
+    func testSetShortcutForBookmarkedSite() {
+        let d = freshDefaults()
+        let s = BrowserSettings(defaults: d)
+        let url = URL(string: "https://Example.com/")!
+        XCTAssertNil(s.shortcut(for: url))
+        XCTAssertTrue(s.setShortcut(true, for: url, title: "Example"))
+        XCTAssertEqual(s.startShortcuts.count, 1)
+        // Same page written differently is the same tile; turning it on again only renames it.
+        XCTAssertNotNil(s.shortcut(for: URL(string: "https://example.com")!))
+        XCTAssertTrue(s.setShortcut(true, for: URL(string: "https://example.com")!, title: "Ex"))
+        XCTAssertEqual(s.startShortcuts.map(\.title), ["Ex"])
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts.map(\.title), ["Ex"], "saved")
+        XCTAssertNil(s.shortcut(for: URL(string: "https://example.com/other")!))
+        XCTAssertTrue(s.setShortcut(false, for: URL(string: "https://example.com")!, title: ""))
+        XCTAssertTrue(s.startShortcuts.isEmpty)
+    }
+
+    func testSetShortcutRespectsLimit() {
+        let s = BrowserSettings(defaults: freshDefaults())
+        while !s.shortcutsFull { s.addShortcut(title: "", address: "a\(s.startShortcuts.count).com") }
+        XCTAssertFalse(s.setShortcut(true, for: URL(string: "https://new.example")!, title: "New"))
+        // Already a tile: still fine at the limit.
+        XCTAssertTrue(s.setShortcut(true, for: URL(string: "https://a0.com")!, title: "A"))
+    }
+
+    func testUpdateShortcutKeepsPlaceAndValidates() throws {
+        let s = BrowserSettings(defaults: freshDefaults())
+        s.addShortcut(title: "One", address: "one.com")
+        s.addShortcut(title: "Two", address: "two.com")
+        let id = try XCTUnwrap(s.startShortcuts.first?.id)
+        XCTAssertTrue(s.updateShortcut(id: id, title: "Uno", address: "https://uno.example/x"))
+        XCTAssertEqual(s.startShortcuts.first?.id, id)
+        XCTAssertEqual(s.startShortcuts.first?.title, "Uno")
+        XCTAssertEqual(s.startShortcuts.first?.url.absoluteString, "https://uno.example/x")
+        XCTAssertFalse(s.updateShortcut(id: id, title: "Bad", address: "javascript:alert(1)"))
+        XCTAssertEqual(s.startShortcuts.first?.title, "Uno", "a bad address changes nothing")
+        XCTAssertFalse(s.updateShortcut(id: "missing", title: "X", address: "x.com"))
+    }
+
+    func testFolderPickerLabel() {
+        XCTAssertEqual(BookmarkFolderPicker.label(folder: "Bookmarks bar", newTab: false), "Bookmarks bar")
+        XCTAssertEqual(BookmarkFolderPicker.label(folder: "Bookmarks bar", newTab: true), "Bookmarks bar  ·  New Tab")
+    }
 }

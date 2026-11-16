@@ -124,7 +124,6 @@ enum Lucide: String, CaseIterable, Sendable {
     case slidersHorizontal = "sliders-horizontal"
     case palette
     case package
-    case archive
     case image
     case video
     case tvPlay = "tv-minimal-play"
