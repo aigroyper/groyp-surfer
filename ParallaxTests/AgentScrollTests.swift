@@ -128,6 +128,34 @@ final class AgentScrollTests: XCTestCase {
         XCTAssertEqual(found["ok"] as? Bool, true, "\(found)")
     }
 
+    /// The assistant may fill a search box but never a password, card or one-time-code field.
+    func testTypeTextRefusesSecretFields() async throws {
+        let suite = "parallax.tests.secret.\(UUID().uuidString)"
+        let settings = BrowserSettings(defaults: UserDefaults(suiteName: suite)!)
+        settings.allowAgent(host: "shop.test", kind: .act, profile: .personal)
+        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
+        let webView = store.tabs[0].webView
+        webView.loadHTMLString("""
+        <input id="q" type="search"><input id="pw" type="password">
+        <input id="cc" autocomplete="cc-number"><input id="otp" autocomplete="one-time-code">
+        <input id="np" type="text" autocomplete="new-password">
+        """, baseURL: URL(string: "https://shop.test/"))
+        let ready = await pageString(webView, "document.getElementById('np') ? 'yes' : ''")
+        XCTAssertEqual(ready, "yes")
+
+        let search = await AgentActions.perform("type_text", ["selector": "#q", "text": "toothbrush"], store: store, caller: .panel)
+        XCTAssertEqual(search["ok"] as? Bool, true, "\(search)")
+        let typed = await pageString(webView, "document.getElementById('q').value")
+        XCTAssertEqual(typed, "toothbrush")
+        for id in ["pw", "cc", "otp", "np"] {
+            let result = await AgentActions.perform("type_text", ["selector": "#\(id)", "text": "secret"], store: store, caller: .panel)
+            XCTAssertEqual(result["ok"] as? Bool, false, id)
+            XCTAssertTrue((result["error"] as? String ?? "").contains("password"), id)
+            let value = await pageString(webView, "document.getElementById('\(id)').value")
+            XCTAssertEqual(value, "", id)
+        }
+    }
+
     private func refNumber(_ id: String) -> Int { Int(id.dropFirst()) ?? 0 }
 
     private func int(_ value: Any?) -> Int? {

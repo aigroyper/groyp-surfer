@@ -20,12 +20,16 @@ done (id, session), error (id, text), probe (id, ok, models, error, endpoint).
 
 Grok has no per-invocation MCP flag. This process gives that one CLI a
 GROK_HOME whose config.toml names only parallax-panel-mcp.py. The user's
-~/.grok/config.toml server named parallax is not rewritten.
+~/.grok/config.toml server named parallax is not rewritten. Grok 1.0.77 also imports
+MCP servers from ~/.claude.json, ~/.cursor/mcp.json and Claude Code plugins, so the Grok
+process gets a HOME of its own (an empty directory next to GROK_HOME) as well.
 Claude is pointed at the same wrapper with --mcp-config and --strict-mcp-config.
 
-Both CLIs get an allow-list of tools: Grok gets only use_tool and search_tool, and Claude
-gets only mcp__parallax-panel__* under dontAsk, with no user setting sources. The startup
-tool manifest is checked, and a turn stops when any other tool shows up. A
+Both CLIs get an allow-list of tools: Grok gets only use_tool and search_tool, plus the
+parallax-panel__* names those two reach, and Claude gets only mcp__parallax-panel__* under
+dontAsk, with no user setting sources. Every tool manifest the CLI prints is checked, the
+startup one and the ones Grok prints again once its MCP servers connect, and a turn stops
+when any other tool shows up. A
 CLAUDE_CONFIG_DIR of its own would log Claude out, so Claude keeps ~/.claude and
 uses --setting-sources "" and --disable-slash-commands instead.
 
@@ -63,6 +67,9 @@ PIDFILE = Path(__file__).resolve().parents[1] / "build" / "panel.pid"
 # Grok reaches MCP servers only through use_tool and search_tool. On 1.0.77, `--tools ""`
 # and an unknown name both fall back to the full built-in set, so the list must name these two.
 GROK_TOOLS = ("use_tool", "search_tool")
+# Once its MCP servers connect, Grok prints available_commands again with each MCP tool
+# as server__tool. Only the panel server's tools may appear there.
+GROK_MCP_PREFIX = "parallax-panel__"
 # Claude: `--tools ""` removes every built-in. dontAsk denies any call the allow rule
 # does not cover, and --setting-sources "" keeps ~/.claude hooks and plugins out.
 CLAUDE_MCP_PREFIX = "mcp__parallax-panel__"
@@ -194,6 +201,7 @@ def ensure_grok_home(root):
         except OSError:
             pass
     # trusted_folders.toml is separate. config.toml only names the panel server.
+    (root / "home").mkdir(parents=True, exist_ok=True)
     (home / "config.toml").write_text(
         "\n".join([
             "[cli]",
@@ -309,6 +317,10 @@ def grok_command(binary, prompt, session, home, cwd, model="", effort="", images
         argv.extend(["--resume", session])
     env = os.environ.copy()
     env["GROK_HOME"] = str(home)
+    # An empty HOME: Grok reads ~/.claude.json, ~/.cursor/mcp.json and ~/.claude plugins
+    # and skills even with GROK_HOME set, which added the terminal server named parallax.
+    # auth.json in GROK_HOME is a symlink to the real file, so the login still works.
+    env["HOME"] = str(Path(home).parent / "home")
     env.pop("PARALLAX_VIA", None)
     return argv, env
 
@@ -633,7 +645,7 @@ def unexpected_tools(backend, line):
         return None
     tools = [str(t) for t in obj["tools"]]
     if backend == "grok" and obj.get("type") == "available_commands":
-        return [t for t in tools if t not in GROK_TOOLS]
+        return [t for t in tools if t not in GROK_TOOLS and not t.startswith(GROK_MCP_PREFIX)]
     if backend == "claude" and obj.get("type") == "system" and obj.get("subtype") == "init":
         return [t for t in tools if not t.startswith(CLAUDE_MCP_PREFIX)]
     return None

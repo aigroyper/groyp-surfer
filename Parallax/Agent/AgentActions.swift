@@ -396,6 +396,12 @@ enum AgentActions {
           if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
           if (!el) el = selector ? document.querySelector(selector) : document.activeElement;
           if (!el) return JSON.stringify({ok:false, error:"no field"});
+          // Passwords, card details and one-time codes are typed by the person, never the assistant.
+          const kind = String(el.type || "").toLowerCase();
+          const ac = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
+          if (kind === "password" || /password|one-time-code|cc-/.test(ac)) {
+            return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
+          }
           el.focus();
           if (el.isContentEditable) {
             el.textContent = text;

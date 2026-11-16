@@ -53,6 +53,11 @@ def test_argv_and_home_leave_the_user_server_alone():
     assert "--disallowed-tools" not in argv
     assert "--disable-web-search" in argv
     assert env["GROK_HOME"] == str(home)
+    # Grok imports ~/.claude.json and ~/.cursor/mcp.json servers, so it gets an empty HOME.
+    assert env["HOME"] == str(home.parent / "home")
+    assert env["HOME"] != str(Path.home())
+    assert (home.parent / "home").is_dir()
+    assert list((home.parent / "home").iterdir()) == []
     bare, _ = panel.grok_command("/usr/bin/grok", "hello", "", home, cwd)
     assert "--resume" not in bare
     assert "--model" not in bare and "--reasoning-effort" not in bare
@@ -124,6 +129,42 @@ def test_tool_manifest_outside_the_allow_list_is_refused():
     assert check("claude", json.dumps(ok)) == ["WebFetch"]
     assert check("claude", json.dumps({"type": "assistant", "tools": ["WebFetch"]})) is None
     assert check("grok", "not json") is None
+
+
+def test_grok_mcp_manifest_allows_only_the_panel_server():
+    # Recorded from grok 1.0.77: once MCP servers connect it prints available_commands
+    # again with each tool as server__tool. That second manifest stopped every browser turn.
+    panel = load_panel()
+    check = panel.unexpected_tools
+    names = ["status", "list_tabs", "new_tab", "select_tab", "close_tab", "navigate", "back",
+             "forward", "reload", "stop", "read_page", "scroll", "click", "type_text",
+             "press_key", "wait", "screenshot", "grok_panel", "ask_grok", "read_grok"]
+    panel_tools = [f"parallax-panel__{n}" for n in names]
+    line = json.dumps({"type": "available_commands", "tools": ["search_tool", "use_tool", *panel_tools]})
+    assert check("grok", line) == []
+    # The terminal server (it skips the column's confirmation), shell, files and web stay out.
+    leaked = ["parallax__navigate", "bash", "search_replace", "web_fetch", "other__parallax-panel__x",
+              "parallax-panel_click", "Parallax-Panel__click"]
+    line = json.dumps({"type": "available_commands", "tools": ["use_tool", *panel_tools, *leaked]})
+    assert check("grok", line) == leaked
+    # Grok-style bare names are not a pass for Claude, whose tools are mcp__ prefixed.
+    claude = {"type": "system", "subtype": "init", "tools": ["mcp__parallax-panel__status", "parallax-panel__status"]}
+    assert check("claude", json.dumps(claude)) == ["parallax-panel__status"]
+    claude["tools"] = ["mcp__parallax__navigate", "mcp__parallax-panel__status", "Bash"]
+    assert check("claude", json.dumps(claude)) == ["mcp__parallax__navigate", "Bash"]
+
+
+def test_wrapper_finds_panel_json_under_the_account_home_not_HOME():
+    env = dict(os.environ, HOME="/nonexistent-px-home")
+    out = subprocess.run(
+        [sys.executable, "-c",
+         "import importlib.util,sys;"
+         f"s=importlib.util.spec_from_file_location('w', {str(WRAPPER)!r});"
+         "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
+         "print(m.PANEL_FILES[-1])"],
+        env=env, capture_output=True, text=True, check=True)
+    import pwd
+    assert out.stdout.strip().startswith(pwd.getpwuid(os.getuid()).pw_dir + "/")
 
 
 def test_parser_appends_deltas_and_updates_a_tool():

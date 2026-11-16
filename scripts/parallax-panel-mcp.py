@@ -9,15 +9,19 @@ and does not open a public port. The terminal server named parallax is unchanged
 import importlib.util
 import json
 import os
+import pwd
 import socket
 import sys
 import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+# The account's home, not $HOME: the bridge gives Grok an empty HOME of its own,
+# and this process inherits it.
+USER_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 PANEL_FILES = [
-    Path.home() / "Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/panel.json",
-    Path.home() / "Library/Application Support/Parallax/panel.json",
+    USER_HOME / "Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/panel.json",
+    USER_HOME / "Library/Application Support/Parallax/panel.json",
 ]
 
 

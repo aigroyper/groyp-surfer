@@ -29,6 +29,7 @@ import WebKit
 ///   pagejs:<code>      – run JS in the page's own world (like the site's scripts would)
 ///   draft:<text>       – focus the address bar and type text (logs suggestions)
 ///   pick:<n>[,cmd|,cmdshift] – real click on suggestion row n
+///   transcript         – log the assistant column's items (role, tool, state, text)
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -117,6 +118,11 @@ enum DebugAutomation {
                 case "js":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
                     log("  js -> \(String(describing: r))")
+                case "transcript":
+                    for item in store.assistant.transcript.items {
+                        let tool = item.role == .tool ? " \(item.line) [\(item.toolState)]" : ""
+                        log("  \(item.role)\(tool): \(item.role == .tool ? "" : item.text.prefix(1500))")
+                    }
                 case "sheets":
                     log("  sheets=\(NSApp.windows.compactMap { $0.attachedSheet }.map { ($0 as? NSPanel)?.title ?? String(describing: type(of: $0)) })")
                     for w in NSApp.windows { if let a = w.attachedSheet { log("  sheet text: \(a.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ") ?? "")") } }
