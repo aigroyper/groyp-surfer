@@ -130,15 +130,13 @@ final class BrowserMenuTests: XCTestCase {
         XCTAssertEqual(page.displayURL?.host(), "example.com", "the page under Settings stayed")
     }
 
-    func testClosingTheLastTabWhileItShowsSettingsDoesNotQuit() {
+    func testClosingTheLastTabWhileItShowsSettingsClosesTheWindow() {
         let store = makeStore()
-        var quit = false
-        store.onCloseLastStartPage = { quit = true }
+        var closed = false
+        store.onCloseLastTab = { closed = true }
         store.showSettings()
         store.closeSelected()
-        XCTAssertFalse(quit)
-        XCTAssertEqual(store.tabs.count, 1)
-        XCTAssertFalse(store.isSettingsVisible)
+        XCTAssertTrue(closed, "like Chrome, the only tab's window closes even on a settings page")
     }
 
     func testHistoryAndDownloadsOpenInTheirOwnReusedTabs() {

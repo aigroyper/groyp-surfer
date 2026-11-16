@@ -295,7 +295,7 @@ final class AppModel: ObservableObject {
 
     private func attach(_ store: TabStore) {
         store.app = self
-        store.onCloseLastStartPage = { [weak self, weak store] in
+        store.onCloseLastTab = { [weak self, weak store] in
             guard let self, let store else { return }
             if self.stores.count <= 1 { NSApp.terminate(nil) }
             else { store.window?.close() }

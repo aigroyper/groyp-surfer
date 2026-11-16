@@ -82,6 +82,20 @@ final class SecurityHardeningTests: XCTestCase {
         XCTAssertFalse(BrowserSettings(defaults: defaults).blockTrackers)
     }
 
+    /// Download pages (opera.com) start the file from a hidden iframe. The first one per page downloads
+    /// (through the save panel); later iframe downloads on the same page are dropped.
+    func testIframeDownloadsAreAllowedOncePerPage() {
+        let policy = TabWebController.responsePolicy
+        XCTAssertEqual(policy(true, true, nil, 0), .allow)
+        XCTAssertEqual(policy(true, false, nil, 0), .allow)
+        XCTAssertEqual(policy(false, true, nil, 5), .download)
+        XCTAssertEqual(policy(true, true, "attachment; filename=a.txt", 0), .download)
+        XCTAssertEqual(policy(true, true, "inline", 0), .allow)
+        XCTAssertEqual(policy(false, false, nil, 0), .download, "opera.com's hidden download iframe")
+        XCTAssertEqual(policy(true, false, " Attachment; filename=a.txt", 0), .download)
+        XCTAssertEqual(policy(false, false, nil, 1), .cancel, "a second iframe download on one page is dropped")
+    }
+
     /// The upgrade reloads in the main frame, so an iframe, a POST, or a history step must never be rewritten.
     func testOnlyMainFrameGetsAreRewritten() {
         XCTAssertTrue(TabWebController.mayReplace(isMainFrame: true, method: "GET", type: .other))

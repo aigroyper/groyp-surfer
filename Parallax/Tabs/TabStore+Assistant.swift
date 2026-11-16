@@ -9,6 +9,16 @@ extension TabStore {
         Task { await askInPanel(prompt) }
     }
 
+    /// The new tab's Ask field: the person typed it and pressed Return, so open the column and send it
+    /// right away. If a reply is still streaming, it waits in the composer instead.
+    func sendToAssistant(_ prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        openAssistantPanel()
+        assistant.placeDraft(trimmed)
+        sendPanelDraft()
+    }
+
     /// History → Send Page to Grok. Choosing this menu item is the person sharing the tab.
     func sendPageToAssistant() {
         Task { await askInPanel("What is on this page?", sharePage: true) }

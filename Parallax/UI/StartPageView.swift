@@ -56,7 +56,7 @@ struct StartPageView: View {
         }
     }
 
-    /// Wordmark on the left, a live UTC readout and assistant status on the right.
+    /// Wordmark on the left, the local date and time on the right.
     private var header: some View {
         HStack(alignment: .center, spacing: 18) {
             Text("PARALLAX")
@@ -71,29 +71,17 @@ struct StartPageView: View {
                     .foregroundStyle(Theme.textTertiary)
                     .monospacedDigit()
             }
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 12)
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(store.assistant.connectedName.isEmpty ? Theme.textTertiary : Theme.success)
-                    .frame(width: 5, height: 5)
-                    .shadow(color: store.assistant.connectedName.isEmpty ? .clear : Theme.success, radius: 3)
-                Text(store.assistant.connectedName.isEmpty ? "Assistant standby" : "\(store.assistant.connectedName) online")
-                    .spaceLabel(10, tracking: 1.8)
-                    .foregroundStyle(Theme.textSecondary)
-            }
         }
         .frame(height: 28)
     }
 
-    private static let clockFormat: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "dd MMM yyyy  ·  HH:mm:ss 'UTC'"
-        return f
-    }()
-
-    private static func clock(_ date: Date) -> String { clockFormat.string(from: date).uppercased() }
+    /// The Mac's own time zone and locale (12/24-hour follows the system), e.g. "16 NOV 2026 · 10:36:12 AM CST".
+    static func clock(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+        let day = date.formatted(Date.FormatStyle(timeZone: timeZone).locale(locale).day(.twoDigits).month(.abbreviated).year())
+        let time = date.formatted(Date.FormatStyle(timeZone: timeZone).locale(locale).hour().minute(.twoDigits).second(.twoDigits))
+        let zone = timeZone.abbreviation(for: date) ?? timeZone.identifier
+        return "\(day)  ·  \(time) \(zone)".uppercased()
+    }
 
     private var hero: some View {
         VStack(spacing: 0) {
@@ -105,16 +93,12 @@ struct StartPageView: View {
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .padding(.horizontal, 32)
-            Text("Search · Navigate · Ask")
-                .spaceLabel(10.5, tracking: 3.2)
-                .foregroundStyle(Theme.textTertiary)
-                .padding(.top, 12)
             if settings.showAssistantPrompt {
                 promptField
                     .frame(maxWidth: 680)
                     .padding(.horizontal, 32)
                     .padding(.top, 34)
-                Text("Opens in the assistant column  ·  ⌘L for the address bar")
+                Text("Answers in the assistant column  ·  ⌘L for the address bar")
                     .spaceLabel(9.5, tracking: 1.4, weight: .medium)
                     .foregroundStyle(Theme.textTertiary)
                     .padding(.top, 14)
@@ -127,18 +111,13 @@ struct StartPageView: View {
         }
     }
 
-    /// Names the connected backend ("Ask Claude…"); generic until one is connected.
-    private var promptPlaceholder: String {
-        let name = store.assistant.connectedName
-        return name.isEmpty ? "Ask the assistant anything…" : "Ask \(name) anything…"
-    }
+    /// Model-neutral: the column may be backed by any assistant.
+    private let promptPlaceholder = "Ask anything…"
 
     private var canSend: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var promptField: some View {
         HStack(spacing: 14) {
-            Icon(.sparkles, size: 17)
-                .foregroundStyle(promptFocused ? Theme.text : Theme.textTertiary)
             TextField(promptPlaceholder, text: $prompt)
                 .textFieldStyle(.plain)
                 .font(.ui(16))
@@ -234,7 +213,7 @@ struct StartPageView: View {
         let text = prompt
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         prompt = ""
-        store.askAssistant(text)
+        store.sendToAssistant(text)
     }
 }
 

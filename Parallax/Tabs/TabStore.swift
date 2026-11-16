@@ -133,9 +133,9 @@ final class TabStore: ObservableObject, TabHost {
     private var backgroundAudioIDs = Set<UUID>()
     private var terminateObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
-    /// Called instead of closing when the only tab left is a start page (the live app quits).
-    /// Nil keeps the old behaviour of leaving a fresh start page, which tests rely on.
-    var onCloseLastStartPage: (() -> Void)?
+    /// Called instead of closing when the only tab left is closed: the live app closes the window
+    /// (quitting when it is the last one). Nil keeps the old behaviour of leaving a fresh start page.
+    var onCloseLastTab: (() -> Void)?
 
     static let maxClosedTabs = 25
 
@@ -736,8 +736,9 @@ final class TabStore: ObservableObject, TabHost {
 
     func closeTab(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        if tabs.count == 1, tab.isStartPage, tab.internalPage == nil, let quit = onCloseLastStartPage {
-            quit()
+        // Like Chrome: closing the only tab (⌘W, its X, or the page's own window.close()) closes the window.
+        if tabs.count == 1, let closeWindow = onCloseLastTab {
+            closeWindow()
             return
         }
         backgroundAudioIDs.remove(tab.id)
@@ -753,7 +754,7 @@ final class TabStore: ObservableObject, TabHost {
         pruneGroups()
 
         if tabs.isEmpty {
-            // Closing the last tab leaves a fresh start page rather than an empty window.
+            // Only without a window to close (tests, detached stores): keep a start page.
             newTab(select: true)
         } else if wasSelected {
             // Prefer the tab to the right (now at `index`), else the one to the left.

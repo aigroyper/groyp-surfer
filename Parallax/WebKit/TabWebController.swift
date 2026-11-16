@@ -158,33 +158,47 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if !navigationResponse.canShowMIMEType {
-            // Only the page itself may start a download. A hidden iframe serving an undisplayable
-            // type would otherwise open a save panel with no click from the person.
-            decisionHandler(navigationResponse.isForMainFrame ? .download : .cancel); return
-        }
-        if navigationResponse.isForMainFrame,
-           let http = navigationResponse.response as? HTTPURLResponse,
-           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
-           disposition.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("attachment") {
-            decisionHandler(.download); return
-        }
-        decisionHandler(.allow)
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let policy = Self.responsePolicy(canShowMIMEType: navigationResponse.canShowMIMEType,
+                                         isMainFrame: navigationResponse.isForMainFrame,
+                                         contentDisposition: disposition,
+                                         frameDownloadsThisPage: frameDownloadsThisPage)
+        if policy == .download, !navigationResponse.isForMainFrame { frameDownloadsThisPage += 1 }
+        decisionHandler(policy)
+    }
+
+    /// Downloads started by an iframe on the current page. Reset when the main frame navigates.
+    private var frameDownloadsThisPage = 0
+
+    /// What to do with a response. A file WebKit can't show, or one sent as an attachment, is a download.
+    ///
+    /// Download pages such as opera.com's "thanks" page start the file from a hidden 1×1 iframe, as
+    /// Chrome and Safari allow. Each download still opens the save panel, so nothing lands on disk
+    /// without the person. To keep a page from stacking save panels, only its first iframe download
+    /// goes through (Chrome similarly asks before a page's second automatic download); later ones are
+    /// dropped until the tab navigates.
+    nonisolated static func responsePolicy(canShowMIMEType: Bool, isMainFrame: Bool, contentDisposition: String?,
+                                           frameDownloadsThisPage: Int) -> WKNavigationResponsePolicy {
+        let attachment = contentDisposition?.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("attachment") ?? false
+        guard !canShowMIMEType || attachment else { return .allow }
+        if isMainFrame { return .download }
+        return frameDownloadsThisPage == 0 ? .download : .cancel
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         host?.downloads.adopt(download)
-        tab?.navigationBecameDownload()
+        if navigationAction.targetFrame?.isMainFrame ?? true { tab?.navigationBecameDownload() }
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         host?.downloads.adopt(download)
-        tab?.navigationBecameDownload()
+        if navigationResponse.isForMainFrame { tab?.navigationBecameDownload() }
     }
 
     // MARK: Navigation lifecycle
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        frameDownloadsThisPage = 0
         host?.pageStartedLoading()
         tab?.loadError = nil
         tab?.noteProvisionalNavigation()

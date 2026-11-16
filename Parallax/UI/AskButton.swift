@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The assistant toggle at the right end of the toolbar: a sparkle and the word Assistant,
+/// The assistant toggle at the right end of the toolbar: a message icon and the word Assistant,
 /// which turns into × Assistant while the column is open. A neutral mark: the column may be
 /// Grok Build, Claude Code, or a local model.
 struct AskButton: View {
@@ -12,7 +12,7 @@ struct AskButton: View {
     var body: some View {
         Button { store.toggleAssistantPanel() } label: {
             HStack(spacing: 6) {
-                Icon(open ? .x : .sparkles, size: 15)
+                Icon(open ? .x : .messageSquareMore, size: 15)
                 Text("Assistant")
                     .font(.ui(TypeScale.body, .semibold))
             }

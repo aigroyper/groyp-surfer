@@ -146,18 +146,26 @@ final class TabStoreTests: XCTestCase {
         XCTAssertNil(old.webView.navigationDelegate, "closed tab should be torn down")
     }
 
-    func testClosingLastStartPageQuits() {
+    func testClosingTheLastTabClosesTheWindow() {
+        let store = makeStore(restoring: ["https://a.example/", "https://b.example/"])
+        var closes = 0
+        store.onCloseLastTab = { closes += 1 }
+        store.closeSelected() // another tab is left → no window close
+        XCTAssertEqual(closes, 0)
+        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertFalse(store.tabs[0].isStartPage)
+        store.closeSelected() // the only tab is a real page → the window closes, no start page swapped in
+        XCTAssertEqual(closes, 1)
+        XCTAssertEqual(store.tabs.count, 1, "the window takes its last tab with it")
+    }
+
+    func testPageScriptClosingTheOnlyTabClosesTheWindow() {
         let store = makeStore(restoring: ["https://a.example/"])
-        var quits = 0
-        store.onCloseLastStartPage = { quits += 1 }
-        store.closeSelected() // last real tab → fresh start page, no quit
-        XCTAssertEqual(quits, 0)
-        XCTAssertTrue(store.tabs[0].isStartPage)
-        store.newTab()
-        store.closeSelected() // one start page still left → no quit
-        XCTAssertEqual(quits, 0)
-        store.closeSelected() // the only tab is a start page → quit
-        XCTAssertEqual(quits, 1)
+        var closes = 0
+        store.onCloseLastTab = { closes += 1 }
+        let tab = store.tabs[0]
+        tab.controller.webViewDidClose(tab.webView)
+        XCTAssertEqual(closes, 1)
     }
 
     func testReopenClosedTabsInLIFOOrderAtOriginalPosition() {
