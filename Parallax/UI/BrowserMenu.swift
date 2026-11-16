@@ -161,6 +161,9 @@ struct BrowserMenuPanel: View {
         section(divider: false) {
             item("Reopen Closed Tab", .undo, "⇧⌘T", enabled: !store.closedTabs.isEmpty) { store.reopenLastClosed() }
             item("Search Tabs", .search, "⇧⌘A") { store.showTabSearch() }
+            item(store.hiddenTabs.isEmpty ? "Hidden Tabs" : "Hidden Tabs (\(store.hiddenTabs.count))", .archive, nil) {
+                store.isHiddenTabsVisible = true
+            }
         }
     }
 

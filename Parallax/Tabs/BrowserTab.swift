@@ -41,6 +41,9 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var isPinned = false
     /// The tab group this tab belongs to in its window. Set by `TabStore`.
     @Published var groupID: UUID?
+    /// Taken off the strip by the user but still running (music keeps playing). It is never the
+    /// selected tab and never sleeps. Set through `TabStore.hideTab` and `unhideTab`.
+    @Published var isHiddenFromStrip = false
     /// This tab shows a browser page (`parallax://settings`, `history`, `downloads`).
     /// Whatever web page was here stays loaded underneath. Set through `TabStore.open` and
     /// `closeInternalPage`, so the window updates with it.
@@ -714,7 +717,8 @@ final class BrowserTab: ObservableObject, Identifiable {
         if let trail = fallbackTrail, !trail.isEmpty {
             return SessionSnapshot.Tab(url: url, title: savedTitle, pinned: isPinned,
                                         trail: trail, trailIndex: fallbackIndex,
-                                        interaction: withholdInteraction ? nil : cachedInteraction)
+                                        interaction: withholdInteraction ? nil : cachedInteraction,
+                                        hidden: isHiddenFromStrip)
         }
         let list = webView.backForwardList
         let map: (WKBackForwardListItem) -> SessionSnapshot.Entry? = { item in
@@ -729,7 +733,8 @@ final class BrowserTab: ObservableObject, Identifiable {
         let entries = back + [current] + forward
         return SessionSnapshot.Tab(url: currentURL, title: savedTitle, pinned: isPinned,
                                     trail: entries, trailIndex: back.count,
-                                    interaction: withholdInteraction ? nil : cachedInteraction)
+                                    interaction: withholdInteraction ? nil : cachedInteraction,
+                                    hidden: isHiddenFromStrip)
     }
 
     func applySavedZoom(for host: String, zoom: Double) {

@@ -9,13 +9,15 @@ import SwiftUI
 ///   a new window with the live page (same web view, no reload).
 /// - Over another compatible window's strip, that strip opens a gap and the tab joins it on drop.
 /// - The only tab in a window carries the window with it, and can join another window too.
+/// - Over the hidden-tabs button at the right end of its strip, the button lights up and the
+///   tab is hidden on drop.
 ///
 /// Escape puts everything back.
 @MainActor
 final class TabDragSession {
     private(set) static var current: TabDragSession?
 
-    private enum Mode { case reorder, detached, hovering }
+    private enum Mode { case reorder, detached, hovering, overHide }
 
     let tab: BrowserTab
     let source: TabStore
@@ -81,7 +83,11 @@ final class TabDragSession {
             carryWindow(to: point)
             return
         }
-        if staysInSourceStrip(point) {
+        let overHide = isOverHideButton(point)
+        if source.hideDropTargeted != overHide { source.hideDropTargeted = overHide }
+        if overHide {
+            showOverHide(at: point)
+        } else if staysInSourceStrip(point) {
             showReorder(at: point)
         } else if let (store, index) = hoverTarget(at: point) {
             showHovering(over: store, index: index, at: point)
@@ -105,6 +111,27 @@ final class TabDragSession {
         updateSourceDrag(detached: false, translation: point.x - origin.x)
     }
 
+    /// The pointer is on this window's hidden-tabs button. The tab's slot closes up and a chip
+    /// of the tab follows the pointer, as when it hovers another strip.
+    private func isOverHideButton(_ point: NSPoint) -> Bool {
+        guard let window = sourceWindow, window.frame.contains(point) else { return false }
+        let local = CGPoint(x: point.x - window.frame.minX, y: window.frame.maxY - point.y)
+        return source.isOverHideButton(windowPoint: local)
+    }
+
+    private func showOverHide(at point: NSPoint) {
+        leaveTarget()
+        mode = .overHide
+        updateSourceDrag(detached: true)
+        makeGhost().showTab(frame: chipFrame(at: point, width: TabMetrics.width(pinned: tab.isPinned, open: source.openTabWidth)))
+    }
+
+    private func chipFrame(at point: NSPoint, width: CGFloat) -> NSRect {
+        let top = point.y + grab.y
+        return NSRect(x: point.x - min(grab.x, width - 12), y: top - TabMetrics.tabHeight,
+                      width: width, height: TabMetrics.tabHeight)
+    }
+
     private func showDetached(at point: NSPoint) {
         leaveTarget()
         mode = .detached
@@ -121,11 +148,7 @@ final class TabDragSession {
         let slot = IncomingSlot(index: index, width: store.stripStep(pinned: tab.isPinned))
         if store.incomingSlot != slot { store.incomingSlot = slot }
         updateSourceDrag(detached: true)
-        let width = TabMetrics.width(pinned: tab.isPinned, open: store.openTabWidth)
-        let top = point.y + grab.y
-        let chip = NSRect(x: point.x - min(grab.x, width - 12), y: top - TabMetrics.tabHeight,
-                          width: width, height: TabMetrics.tabHeight)
-        makeGhost().showTab(frame: chip)
+        makeGhost().showTab(frame: chipFrame(at: point, width: TabMetrics.width(pinned: tab.isPinned, open: store.openTabWidth)))
     }
 
     /// The only tab drags its window along. Over another strip the window hides and the tab
@@ -215,6 +238,12 @@ final class TabDragSession {
         case .hovering:
             guard let target else { return cancel() }
             join(target)
+        case .overHide:
+            source.hideDropTargeted = false
+            withoutAnimation {
+                if source.stripDrag?.session == id { source.stripDrag = nil }
+                source.hideTab(tab)
+            }
         }
     }
 
@@ -232,6 +261,7 @@ final class TabDragSession {
     private func cancel() {
         closeGhost()
         leaveTarget()
+        if source.hideDropTargeted { source.hideDropTargeted = false }
         if movesWindow, let window = sourceWindow {
             if let windowStart { window.setFrameOrigin(windowStart) }
             window.alphaValue = 1

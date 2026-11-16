@@ -21,6 +21,7 @@ import WebKit
 ///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
 ///   attach:<path>      – attach a file to the assistant composer
 ///   blockdownloads:<on|off> – Advanced security measures ▸ Block all downloads (saved; turn it off again)
+///   hidetab:<n> | unhidetab:<n> | hiddentabs – hide or show tab n / open the hidden-tabs list
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
@@ -220,6 +221,11 @@ enum DebugAutomation {
                             if parts.count > 1 { store.updateGroup(g.id) { $0.title = parts[1] } }
                         }
                     }
+                case "hidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.hideTab(store.tabs[Int(arg)!]) }
+                case "unhidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.unhideTab(store.tabs[Int(arg)!]) }
+                case "hiddentabs":
+                    store.isHiddenTabsVisible = true
+                    log("  hidden=\(store.hiddenTabs.map(\.displayTitle)) button=\(store.hideButtonFrame)")
                 case "collapse": if let g = store.groups.first { store.toggleCollapsed(g.id) }
                 case "editgroup": store.editingGroupID = store.groups.first?.id
                 case "share": log("  services=\(store.shareServices.map(\.menuItemTitle)) url=\(store.shareableURL?.absoluteString ?? "nil")")
