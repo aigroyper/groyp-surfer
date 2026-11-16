@@ -26,31 +26,6 @@ struct ProfileAvatar: View {
     }
 }
 
-/// The profile name at the right end of the tab strip. Shown once there is more than one
-/// profile, and always in a private window.
-struct ProfileBadge: View {
-    @ObservedObject var profiles: ProfileStore
-    let profile: BrowserProfile
-    let owner: BrowserProfile
-
-    var body: some View {
-        if profile.isPrivate {
-            Text("PRIVATE")
-                .spaceLabel(10, tracking: 2.4)
-                .foregroundStyle(Theme.warning)
-        } else if profiles.profiles.count > 1, let info = profiles.info(for: profile) {
-            HStack(spacing: 6) {
-                Circle().fill(info.color.color).frame(width: 7, height: 7)
-                Text(info.name.uppercased())
-                    .spaceLabel(10, tracking: 2.4)
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-            }
-            .help("Profile: \(info.name)")
-        }
-    }
-}
-
 // MARK: - ⋮ menu section
 
 /// The profile row at the top of the ⋮ menu, as in Chrome: who this window belongs to, the

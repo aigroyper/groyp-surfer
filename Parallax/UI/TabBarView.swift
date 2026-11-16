@@ -204,13 +204,11 @@ struct TabBarView: View {
         .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 10)
         .overlay(alignment: .trailing) {
-            if let profiles = store.app?.profiles {
-                ProfileBadge(profiles: profiles, profile: store.profile, owner: store.ownerProfile)
-                    .padding(.trailing, 12)
-            } else if store.profile != .personal {
-                Text(store.profile.label.uppercased())
+            // Only private windows are marked here; profile names live in the ⋮ menu.
+            if store.profile.isPrivate {
+                Text("PRIVATE")
                     .spaceLabel(10, tracking: 2.4)
-                    .foregroundStyle(store.profile == .private ? Theme.warning : Theme.textSecondary)
+                    .foregroundStyle(Theme.warning)
                     .padding(.trailing, 12)
             }
         }
