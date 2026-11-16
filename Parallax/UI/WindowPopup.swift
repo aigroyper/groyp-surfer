@@ -1,0 +1,240 @@
+import SwiftUI
+import AppKit
+
+/// Which edge of the anchor a popup lines up with, as Chrome's menus do: the ⋮ menu's right edge
+/// sits under the button's right edge; the site info panel's left edge under the lock.
+enum PopupAlignment {
+    case leading, trailing
+}
+
+extension View {
+    /// Shows `content` as a square-cornered panel dropped from this view, without an arrow, kept inside
+    /// the browser window. Replaces `.popover`: a click outside, Esc, or a click on the anchor closes it.
+    func windowPopup<Content: View>(isPresented: Binding<Bool>, alignment: PopupAlignment = .trailing,
+                                    @ViewBuilder content: @escaping () -> Content) -> some View {
+        background(PopupAnchor(isPresented: isPresented, alignment: alignment, content: content))
+    }
+}
+
+/// Inset kept between a popup and the window's edges, and the gap under the anchor.
+private enum PopupMetrics {
+    static let windowInset: CGFloat = 8
+    static let gap: CGFloat = 4
+}
+
+private struct PopupAnchor<Content: View>: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let alignment: PopupAlignment
+    let content: () -> Content
+
+    func makeCoordinator() -> PopupController { PopupController() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = AnchorView()
+        context.coordinator.anchor = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let controller = context.coordinator
+        controller.alignment = alignment
+        controller.onDismiss = { isPresented = false }
+        if !isPresented {
+            controller.suppressed = false
+            controller.close()
+        } else if !controller.suppressed {
+            controller.show(PopupSurface(content: content()) { [weak controller] _ in controller?.contentResized() })
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: PopupController) {
+        coordinator.close()
+    }
+}
+
+private final class AnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The popup's look: the content on the surface color with a hairline border, cornered by the theme
+/// (square in the default theme).
+private struct PopupSurface<Content: View>: View {
+    let content: Content
+    let onSize: (CGSize) -> Void
+
+    var body: some View {
+        content
+            .background(Theme.surface)
+            .clipShape(Theme.panelShape)
+            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            .fixedSize()
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { onSize(geo.size) }
+                    .onChange(of: geo.size) { _, size in onSize(size) }
+            })
+    }
+}
+
+/// A borderless child window that can take key focus, so fields inside a popup can be typed into.
+private final class PopupPanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+
+final class PopupController: NSObject, NSWindowDelegate {
+    fileprivate weak var anchor: NSView?
+    var alignment: PopupAlignment = .trailing
+    var onDismiss: (() -> Void)?
+    /// Set when the popup closes itself, until the owner's binding catches up and reads false.
+    /// Without it, a view update that lands first would reopen the popup.
+    var suppressed = false
+
+    private var panel: PopupPanel?
+    private var host: NSHostingView<AnyView>?
+    private var monitor: Any?
+    private var keyMonitor: Any?
+    /// Only one popup is open at a time, as with Chrome's bubbles and menus.
+    private static weak var current: PopupController?
+    private var observers: [NSObjectProtocol] = []
+
+    func show<V: View>(_ view: V) {
+        if let host {
+            host.rootView = AnyView(view)
+            reposition()
+            return
+        }
+        guard let anchor, let parent = anchor.window else {
+            // Not in a window yet; try again once SwiftUI has placed the anchor.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.anchor?.window != nil, self.panel == nil else { return }
+                self.show(view)
+            }
+            return
+        }
+        if let other = Self.current, other !== self { other.dismiss() }
+        Self.current = self
+        let host = NSHostingView(rootView: AnyView(view))
+        host.sizingOptions = [.intrinsicContentSize]
+        let panel = PopupPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                               styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.contentView = host
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .utilityWindow
+        panel.level = parent.level
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
+        self.panel = panel
+        self.host = host
+
+        reposition()
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        installMonitors(parent: parent)
+    }
+
+    func close() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if Self.current === self { Self.current = nil }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let panel else { return }
+        self.panel = nil
+        host = nil
+        let parent = panel.parent
+        parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        if parent?.isVisible == true, NSApp.keyWindow == nil || NSApp.keyWindow === panel {
+            parent?.makeKey()
+        }
+    }
+
+    /// Closes the popup and tells the owner, as a click outside a transient popover does.
+    private func dismiss() {
+        guard panel != nil else { return }
+        suppressed = true
+        close()
+        onDismiss?()
+    }
+
+    /// Drops the panel from the anchor and keeps it inside the parent window's frame.
+    private func reposition() {
+        guard let panel, let host, let anchor, let parent = anchor.window else { return }
+        let size = host.fittingSize
+        let anchorRect = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let bounds = parent.frame.insetBy(dx: PopupMetrics.windowInset, dy: PopupMetrics.windowInset)
+
+        var x = alignment == .trailing ? anchorRect.maxX - size.width : anchorRect.minX
+        x = min(x, bounds.maxX - size.width)
+        x = max(x, bounds.minX)
+        let top = anchorRect.minY - PopupMetrics.gap
+        var y = top - size.height
+        y = max(y, bounds.minY)
+        let height = min(size.height, top - y)
+        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: max(height, 1)), display: true)
+    }
+
+    private func installMonitors(parent: NSWindow) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] event in
+            guard let self, let panel = self.panel else { return event }
+            if event.window === panel { return event }
+            // A click on the anchor closes the popup and stops there, so its button doesn't reopen it.
+            if let anchor = self.anchor, event.window === anchor.window {
+                let point = anchor.convert(event.locationInWindow, from: nil)
+                if anchor.bounds.contains(point) {
+                    self.dismiss()
+                    return nil
+                }
+            }
+            self.dismiss()
+            return event
+        }
+        // Esc closes the popup even while a field inside it has focus.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let panel = self.panel, event.keyCode == 53, event.window === panel else { return event }
+            self.dismiss()
+            return nil
+        }
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResizeNotification, NSWindow.willCloseNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didEnterFullScreenNotification,
+                     NSWindow.didExitFullScreenNotification] {
+            observers.append(center.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
+                self?.dismiss()
+            })
+        }
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                            queue: .main) { [weak self] _ in self?.dismiss() })
+    }
+
+    /// The content changed size (the ⋮ menu paging into Bookmarks): keep the top edge under the anchor.
+    func contentResized() {
+        DispatchQueue.main.async { [weak self] in self?.resizeToFit() }
+    }
+
+    private func resizeToFit() {
+        guard let host, let panel else { return }
+        let size = host.fittingSize
+        if abs(size.width - panel.frame.width) > 0.5 || abs(size.height - panel.frame.height) > 0.5 {
+            reposition()
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // Focus left for another window of this app (not the parent, whose clicks the monitor handles).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let panel = self.panel, !panel.isKeyWindow else { return }
+            if let key = NSApp.keyWindow, key !== panel.parent, key.parent !== panel { self.dismiss() }
+        }
+    }
+}

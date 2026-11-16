@@ -8,14 +8,14 @@ struct ToolbarView: View {
     var body: some View {
         HStack(spacing: 4) {
             // Back from a browser page (Settings, History, Downloads) returns to the page it covers.
-            ChromeButton(symbol: "chevron.left", help: "Back (⌘[)",
+            ChromeButton(symbol: .chevronLeft, help: "Back (⌘[)",
                          isEnabled: tab.canGoBack || (tab.internalPage != nil && !tab.isStartPage)) {
                 tab.internalPage != nil ? store.closeInternalPage() : tab.goBack()
             }
             .historyMenu(store: store, tab: tab, forward: false)
-            ChromeButton(symbol: "chevron.right", help: "Forward (⌘])", isEnabled: tab.canGoForward) { tab.goForward() }
+            ChromeButton(symbol: .chevronRight, help: "Forward (⌘])", isEnabled: tab.canGoForward) { tab.goForward() }
                 .historyMenu(store: store, tab: tab, forward: true)
-            ChromeButton(symbol: tab.isLoading ? "xmark" : "arrow.clockwise",
+            ChromeButton(symbol: tab.isLoading ? .x : .rotateCw,
                          help: tab.isLoading ? "Stop (⌘.)" : "Reload (⌘R)",
                          isEnabled: !tab.isStartPage && tab.internalPage == nil) {
                 tab.isLoading ? tab.stop() : tab.reload()
@@ -23,7 +23,7 @@ struct ToolbarView: View {
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
             if !tab.isStartPage, tab.internalPage == nil, tab.readerAvailable || tab.readerArticle != nil {
-                ChromeButton(symbol: tab.readerArticle != nil ? "doc.plaintext.fill" : "doc.plaintext",
+                ChromeButton(symbol: tab.readerArticle != nil ? .bookOpenCheck : .bookOpenText,
                              help: tab.readerArticle != nil ? "Hide Reader (⇧⌘R)" : "Show Reader (⇧⌘R)") {
                     store.toggleReader()
                 }
@@ -35,20 +35,11 @@ struct ToolbarView: View {
                 PasswordsButton(store: store, tab: tab)
             }
             DownloadsButton(store: store, downloads: downloads)
-            // A neutral mark: the column may be Grok Build, Claude Code, or a local model.
-            ChromeButton(symbol: "sparkles",
-                         help: store.settings.assistantPanelOpen ? "Collapse assistant (⌥⌘G)" : "Assistant (⌥⌘G)") {
-                store.toggleAssistantPanel()
-            }
-            .overlay(alignment: .bottom) {
-                if store.settings.assistantPanelOpen {
-                    Rectangle().fill(Theme.glow).frame(width: 14, height: 2)
-                }
-            }
+            // The assistant toggle is AskButton, at the top right of the tab strip.
             BrowserMenuButton(store: store, tab: tab)
         }
         .padding(.horizontal, 10)
-        .frame(height: 44)
+        .frame(height: Theme.toolbarHeight)
         .background(Theme.chrome)
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
@@ -64,15 +55,15 @@ private struct BookmarkButton: View {
 
     var body: some View {
         let saved = bookmarks.contains(tab.url ?? tab.displayURL)
-        ChromeButton(symbol: saved ? "star.fill" : "star",
+        ChromeButton(symbol: saved ? .starFill : .star,
                      help: saved ? "Edit bookmark (⌘D)" : "Bookmark this tab (⌘D)",
                      isEnabled: SessionStore.sanitize(tab.url ?? tab.displayURL) != nil) {
             store.toggleBookmark()
         }
-        .popover(isPresented: Binding(
+        .windowPopup(isPresented: Binding(
             get: { store.bookmarkEditorURL != nil },
             set: { if !$0 { store.bookmarkEditorURL = nil } }
-        ), arrowEdge: .bottom) {
+        ), alignment: .trailing) {
             if let url = store.bookmarkEditorURL {
                 BookmarkBubble(store: store, bookmarks: bookmarks, url: url)
             }
@@ -113,7 +104,7 @@ struct AddressBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if let page = store.internalPage, !(focused && text != displayText) {
-                Image(systemName: page.symbol).foregroundStyle(Theme.textSecondary)
+                Icon(page.symbol).foregroundStyle(Theme.textSecondary)
                     .frame(width: 16)
                     .help("Parallax page")
             } else if showsLeadingIcon {
@@ -142,18 +133,18 @@ struct AddressBar: View {
                     .spaceLabel(9.5, tracking: 1.6)
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
                     .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: Theme.fieldHeight)
         .background(
-            Rectangle()
+            Theme.cardShape
                 .fill(focused ? Theme.surface : Theme.surface.opacity(0.6))
         )
         .overlay(
-            Rectangle()
+            Theme.cardShape
                 .strokeBorder(focused ? Theme.text.opacity(0.85) : Theme.stroke, lineWidth: 1)
         )
         .overlay { if focused { CornerTicks().allowsHitTesting(false) } }
@@ -270,12 +261,12 @@ struct AddressBar: View {
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
             if siteSearch != nil {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.text)
+                Icon(.search).foregroundStyle(Theme.text)
             } else {
             switch classification {
-            case .prompt: Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
-            case .navigate: Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
-            case .rejected: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.danger)
+            case .prompt: Icon(.search).foregroundStyle(Theme.textTertiary)
+            case .navigate: Icon(.globe).foregroundStyle(Theme.textSecondary)
+            case .rejected: Icon(.hand).foregroundStyle(Theme.danger)
             case .empty: EmptyView()
             }
             }
@@ -283,10 +274,10 @@ struct AddressBar: View {
             if SiteHost.key(for: url) != nil {
                 SiteInfoButton(store: store, tab: tab, url: url)
             } else if tab.loadError?.isSecurityError == true {
-                Image(systemName: "lock.slash.fill").foregroundStyle(Theme.danger)
+                Icon(.shieldOff).foregroundStyle(Theme.danger)
                     .help("Connection blocked")
             } else {
-                Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
+                Icon(.globe).foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -298,6 +289,11 @@ struct CornerTicks: View {
     var inset: CGFloat = -3
 
     var body: some View {
+        // Corner brackets belong to the square look; rounded themes skip them.
+        if Theme.Radius.base == 0 { ticks }
+    }
+
+    private var ticks: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height, l = length, i = inset
             Path { p in

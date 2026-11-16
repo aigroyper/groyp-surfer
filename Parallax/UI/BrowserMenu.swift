@@ -8,7 +8,7 @@ struct BrowserMenuButton: View {
     @State private var showing = false
 
     var body: some View {
-        ChromeButton(symbol: "ellipsis", help: "Customize and control Parallax") { showing.toggle() }
+        ChromeButton(symbol: .ellipsisVertical, help: "Customize and control Parallax") { showing.toggle() }
             .rotationEffect(.degrees(90))
             .accessibilityLabel("Browser menu")
             .overlay(alignment: .bottom) {
@@ -16,7 +16,7 @@ struct BrowserMenuButton: View {
                     Rectangle().fill(Theme.glow).frame(width: 14, height: 2)
                 }
             }
-            .popover(isPresented: $showing, arrowEdge: .bottom) {
+            .windowPopup(isPresented: $showing) {
                 BrowserMenuPanel(store: store, tab: tab) { showing = false }
             }
     }
@@ -56,56 +56,54 @@ struct BrowserMenuPanel: View {
                 section { ProfileMenuSection(app: app, profiles: app.profiles, store: store, close: close) }
             }
             section {
-                item("New Tab", "plus.square.on.square", "⌘T") { store.newTab() }
+                item("New Tab", .copyPlus, "⌘T") { store.newTab() }
                 if let app {
-                    item("New Window", "macwindow.badge.plus", "⌘N") { app.openWindow(profile: store.profile) }
-                    item("New Private Window", "eye.slash", "⇧⌘N") { app.openWindow(profile: .private) }
+                    item("New Window", .appWindow, "⌘N") { app.openWindow(profile: store.profile) }
+                    item("New Private Window", .eyeOff, "⇧⌘N") { app.openWindow(profile: .private) }
                 }
             }
             section {
-                item("Passwords", "key", "⌥⇧⌘P") { store.openPasswords() }
-                item("History", "clock.arrow.circlepath", "⌘Y", enabled: store.history != nil) { store.showHistory() }
-                item("Reopen Closed Tab", "arrow.uturn.backward", "⇧⌘T", enabled: !store.closedTabs.isEmpty) {
+                item("Passwords", .key, "⌥⇧⌘P") { store.openPasswords() }
+                item("History", .history, "⌘Y", enabled: store.history != nil) { store.showHistory() }
+                item("Reopen Closed Tab", .undo, "⇧⌘T", enabled: !store.closedTabs.isEmpty) {
                     store.reopenLastClosed()
                 }
-                item("Downloads", "arrow.down.circle", "⌥⌘L") { store.showDownloads() }
-                submenu("Bookmarks", "star", enabled: store.bookmarks != nil) { bookmarkFolder = BookmarkFolder.barID }
-                item("Search Tabs", "rectangle.stack", "⇧⌘A") { store.showTabSearch() }
-                item("Clear Browsing Data…", "trash", "⇧⌘⌫") { store.showClearBrowsingData() }
-                item("Clear Data for This Site…", "trash.slash", nil, enabled: onPage && siteHost != nil) {
+                item("Downloads", .circleArrowDown, "⌥⌘L") { store.showDownloads() }
+                submenu("Bookmarks", .star, enabled: store.bookmarks != nil) { bookmarkFolder = BookmarkFolder.barID }
+                item("Search Tabs", .layers, "⇧⌘A") { store.showTabSearch() }
+                item("Clear Browsing Data…", .trash, "⇧⌘⌫") { store.showClearBrowsingData() }
+                item("Clear Data for This Site…", .fileX, nil, enabled: onPage && siteHost != nil) {
                     store.confirmClearSiteData()
                 }
-                item("Task Manager", "gauge.with.dots.needle.67percent", nil) { store.showTaskManager() }
+                item("Task Manager", .gauge, nil) { store.showTaskManager() }
             }
             section { zoomRow }
             section {
-                item("Print…", "printer", "⌘P", enabled: onPage) { store.printPage() }
-                item("Save as PDF…", "doc.richtext", nil, enabled: onPage) { store.savePageAsPDF() }
-                item("Share…", "square.and.arrow.up", nil, enabled: store.shareableURL != nil) { store.showSharePicker() }
-                item("Copy Link", "link", "⇧⌘C", enabled: store.shareableURL != nil) { store.copyPageLink() }
-                item("Find in Page…", "text.magnifyingglass", "⌘F", enabled: onPage) { store.showFindBar() }
-                item("Send Page to Assistant", "sparkles", nil, enabled: onPage) { store.sendPageToAssistant() }
+                item("Print…", .printer, "⌘P", enabled: onPage) { store.printPage() }
+                item("Save as PDF…", .fileText, nil, enabled: onPage) { store.savePageAsPDF() }
+                item("Share…", .share, nil, enabled: store.shareableURL != nil) { store.showSharePicker() }
+                item("Copy Link", .link, "⇧⌘C", enabled: store.shareableURL != nil) { store.copyPageLink() }
+                item("Find in Page…", .textSearch, "⌘F", enabled: onPage) { store.showFindBar() }
+                item("Send Page to Assistant", .sparkles, nil, enabled: onPage) { store.sendPageToAssistant() }
             }
             section(divider: false) {
-                item("Settings", "gearshape", "⌘,") { store.showSettings() }
+                item("Settings", .settings, "⌘,") { store.showSettings() }
             }
         }
     }
 
     /// A row that opens a submenu in place.
-    private func submenu(_ title: String, _ symbol: String, enabled: Bool = true, open: @escaping () -> Void) -> some View {
+    private func submenu(_ title: String, _ symbol: Lucide, enabled: Bool = true, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                Icon(symbol, size: 14.5)
                     .foregroundStyle(enabled ? Theme.textSecondary : Theme.textTertiary.opacity(0.6))
                     .frame(width: 18)
                 Text(title)
                     .font(.ui(TypeScale.body))
                     .foregroundStyle(enabled ? Theme.text : Theme.textTertiary.opacity(0.6))
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                Icon(.chevronRight, size: 12)
                     .foregroundStyle(Theme.textTertiary)
             }
             .padding(.horizontal, 14)
@@ -126,7 +124,7 @@ struct BrowserMenuPanel: View {
         }
     }
 
-    private func item(_ title: String, _ symbol: String, _ shortcut: String?, enabled: Bool = true,
+    private func item(_ title: String, _ symbol: Lucide, _ shortcut: String?, enabled: Bool = true,
                       action: @escaping () -> Void) -> some View {
         Button {
             close()
@@ -134,8 +132,7 @@ struct BrowserMenuPanel: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: action)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                Icon(symbol, size: 14.5)
                     .foregroundStyle(enabled ? Theme.textSecondary : Theme.textTertiary.opacity(0.6))
                     .frame(width: 18)
                 Text(title)
@@ -158,8 +155,7 @@ struct BrowserMenuPanel: View {
 
     private var zoomRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "plus.magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
+            Icon(.zoomIn, size: 14.5)
                 .foregroundStyle(onPage ? Theme.textSecondary : Theme.textTertiary.opacity(0.6))
                 .frame(width: 18)
             Text("Zoom")
@@ -167,7 +163,7 @@ struct BrowserMenuPanel: View {
                 .foregroundStyle(onPage ? Theme.text : Theme.textTertiary.opacity(0.6))
             Spacer(minLength: 8)
             HStack(spacing: 0) {
-                ChromeButton(symbol: "minus", help: "Zoom Out (⌘−)", isEnabled: onPage && zoom > 0.5 + 0.001, size: 24) {
+                ChromeButton(symbol: .minus, help: "Zoom Out (⌘−)", isEnabled: onPage && zoom > 0.5 + 0.001, size: 24) {
                     setZoom(zoom - 0.1)
                 }
                 Button { setZoom(1) } label: {
@@ -180,17 +176,17 @@ struct BrowserMenuPanel: View {
                 .buttonStyle(.plain)
                 .disabled(!onPage)
                 .help("Actual Size (⌘0)")
-                ChromeButton(symbol: "plus", help: "Zoom In (⌘+)", isEnabled: onPage && zoom < 3 - 0.001, size: 24) {
+                ChromeButton(symbol: .plus, help: "Zoom In (⌘+)", isEnabled: onPage && zoom < 3 - 0.001, size: 24) {
                     setZoom(zoom + 0.1)
                 }
             }
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
-            ChromeButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Full Screen (⌃⌘F)", size: 24) {
+            .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+            ChromeButton(symbol: .maximize, help: "Full Screen (⌃⌘F)", size: 24) {
                 close()
                 let window = store.window ?? tab.webView.window
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { window?.toggleFullScreen(nil) }
             }
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
         }
         .padding(.horizontal, 14)
         .frame(height: 32)
@@ -215,7 +211,7 @@ struct MenuRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .background(Rectangle().fill(
+                .background(Theme.controlShape.fill(
                     !isEnabled ? .clear : configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)
                 ))
                 .overlay(alignment: .leading) {
@@ -248,19 +244,18 @@ private struct BookmarksMenuPage: View {
             divider
             if isTop {
                 let saved = bookmarks.contains(tab.url ?? tab.displayURL)
-                action(saved ? "Edit Bookmark…" : "Bookmark This Tab…", saved ? "star.fill" : "star", "⌘D",
+                action(saved ? "Edit Bookmark…" : "Bookmark This Tab…", saved ? .starFill : .star, "⌘D",
                        enabled: onPage && SessionStore.sanitize(tab.url ?? tab.displayURL) != nil) { store.toggleBookmark() }
-                action("Bookmark All Tabs…", "star.square.on.square", "⇧⌘D") { store.bookmarkAllTabs() }
+                action("Bookmark All Tabs…", .bookmarkPlus, "⇧⌘D") { store.bookmarkAllTabs() }
                 divider
                 action(store.settings.showBookmarksBar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar",
-                       "menubar.rectangle", "⇧⌘B") { store.toggleBookmarksBar() }
-                action("Bookmark Manager", "folder", "⌥⌘B") { store.showBookmarks() }
-                action("Import Bookmarks…", "square.and.arrow.down", nil) { store.importBookmarks() }
+                       .panelTop, "⇧⌘B") { store.toggleBookmarksBar() }
+                action("Bookmark Manager", .folder, "⌥⌘B") { store.showBookmarks() }
+                action("Import Bookmarks…", .download, nil) { store.importBookmarks() }
                 divider
                 Text("Bookmarks")
                     .font(.ui(TypeScale.caption, .semibold))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
+                    .labelCase(tracking: 1.2)
                     .foregroundStyle(Theme.textTertiary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -292,8 +287,7 @@ private struct BookmarksMenuPage: View {
     private func backRow(_ title: String, back: @escaping () -> Void) -> some View {
         Button(action: back) {
             HStack(spacing: 10) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
+                Icon(.chevronLeft, size: 13)
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 18)
                 Text(title)
@@ -309,15 +303,14 @@ private struct BookmarksMenuPage: View {
         .buttonStyle(MenuRowStyle())
     }
 
-    private func action(_ title: String, _ symbol: String, _ shortcut: String?, enabled: Bool = true,
+    private func action(_ title: String, _ symbol: Lucide, _ shortcut: String?, enabled: Bool = true,
                         run: @escaping () -> Void) -> some View {
         Button {
             close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: run)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                Icon(symbol, size: 14.5)
                     .foregroundStyle(enabled ? Theme.textSecondary : Theme.textTertiary.opacity(0.6))
                     .frame(width: 18)
                 Text(title)
@@ -358,8 +351,7 @@ private struct BookmarksMenuPage: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
                 if case .folder = node {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                    Icon(.chevronRight, size: 12)
                         .foregroundStyle(Theme.textTertiary)
                 }
             }

@@ -20,7 +20,7 @@ struct SiteInfoButton: View {
             icon
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 22, height: 22)
-                .background(Rectangle().fill(hovering || showing ? Theme.surfaceRaised : .clear))
+                .background(Theme.controlShape.fill(hovering || showing ? Theme.surfaceRaised : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -28,7 +28,7 @@ struct SiteInfoButton: View {
         .onHover { hovering = $0 }
         .help("View site information")
         .accessibilityLabel("View site information. \(connection.title)")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
+        .windowPopup(isPresented: $showing, alignment: .leading) {
             if let host = SiteHost.key(for: url) {
                 SiteInfoPanel(store: store, tab: tab, sites: store.siteSettings, host: host,
                               connection: connection) { showing = false }
@@ -39,16 +39,16 @@ struct SiteInfoButton: View {
     @ViewBuilder private var icon: some View {
         switch connection {
         case .blocked:
-            Image(systemName: "lock.slash.fill").foregroundStyle(Theme.danger)
+            Icon(.shieldOff).foregroundStyle(Theme.danger)
         case .insecure:
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+            Icon(.triangleAlert).foregroundStyle(Theme.warning)
         case .mixed:
-            Image(systemName: "lock.open.fill").foregroundStyle(Theme.warning)
+            Icon(.lockOpen).foregroundStyle(Theme.warning)
         case .secure, .local:
             if GrokLink.isGrok(url) {
-                Image(systemName: "sparkle").foregroundStyle(Theme.glowDiagonal)
+                Icon(.sparkles).foregroundStyle(Theme.glowDiagonal)
             } else {
-                Image(systemName: "switch.2").foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
+                Icon(.toggleRight).foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
             }
         }
     }
@@ -99,7 +99,7 @@ struct SiteInfoPanel: View {
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
             Spacer(minLength: 8)
-            ChromeButton(symbol: "xmark", help: "Close", size: 22, action: close)
+            ChromeButton(symbol: .x, help: "Close", size: 22, action: close)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
     }
@@ -110,15 +110,14 @@ struct SiteInfoPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(.easeOut(duration: 0.15)) { showsConnection.toggle() } } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: connection.symbol)
+                    Icon(connection.symbol)
                         .foregroundStyle(connection.isWarning ? (connection == .blocked ? Theme.danger : Theme.warning) : Theme.textSecondary)
                         .frame(width: 18)
                     Text(connection.title)
                         .font(.ui(TypeScale.body, .medium))
                         .foregroundStyle(Theme.text)
                     Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                    Icon(.chevronRight, size: 12)
                         .foregroundStyle(Theme.textTertiary)
                         .rotationEffect(.degrees(showsConnection ? 90 : 0))
                 }
@@ -171,13 +170,13 @@ struct SiteInfoPanel: View {
                     .accessibilityLabel("\(row.title): \(row.choice(in: policy).label)")
                 }
             }
-            rowLayout(symbol: policy.audioMuted ? "speaker.slash" : "speaker.wave.2", title: "Sound") {
+            rowLayout(symbol: policy.audioMuted ? .volumeX : .volume, title: "Sound") {
                 SquareSwitch(isOn: Binding(
                     get: { !sites.policy(for: host).audioMuted },
                     set: { on in if on == sites.policy(for: host).audioMuted { store.toggleMute(tab) } }
                 ), label: "Sound on \(host)")
             }
-            rowLayout(symbol: "play.rectangle", title: "Autoplay with sound") {
+            rowLayout(symbol: .tvPlay, title: "Autoplay with sound") {
                 Menu(autoplayLabel(policy.autoplay)) {
                     ForEach([SiteChoice.ask, .allow, .deny], id: \.self) { choice in
                         Button(autoplayLabel(choice)) {
@@ -193,7 +192,7 @@ struct SiteInfoPanel: View {
                 .accessibilityLabel("Autoplay with sound: \(autoplayLabel(policy.autoplay))")
             }
             if tab.url?.scheme?.lowercased() == "http" || policy.allowHTTP {
-                rowLayout(symbol: "network", title: "Allow HTTP",
+                rowLayout(symbol: .network, title: "Allow HTTP",
                           detail: "Don’t upgrade this site to HTTPS.") {
                     SquareSwitch(isOn: Binding(
                         get: { sites.policy(for: host).allowHTTP },
@@ -202,12 +201,12 @@ struct SiteInfoPanel: View {
                 }
             }
             if abs(policy.zoom - 1) > 0.01 {
-                rowLayout(symbol: "plus.magnifyingglass", title: "Zoom \(Int((policy.zoom * 100).rounded()))%") {
+                rowLayout(symbol: .zoomIn, title: "Zoom \(Int((policy.zoom * 100).rounded()))%") {
                     Button("Reset") { tab.setZoom(1) }
                         .buttonStyle(SettingsButtonStyle())
                 }
             }
-            rowLayout(symbol: "pip", title: "Picture in picture", detail: "Float the video playing on this page.") {
+            rowLayout(symbol: .pictureInPicture, title: "Picture in picture", detail: "Float the video playing on this page.") {
                 Button("Float") { close(); store.togglePictureInPicture() }
                     .buttonStyle(SettingsButtonStyle())
             }
@@ -275,7 +274,7 @@ struct SiteInfoPanel: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
             } else {
-                rowLayout(symbol: "server.rack", title: "Cookies and site data", detail: cookieDetail) {
+                rowLayout(symbol: .server, title: "Cookies and site data", detail: cookieDetail) {
                     Button("Clear") { confirmingClear = true }
                         .buttonStyle(SettingsButtonStyle())
                 }
@@ -285,11 +284,10 @@ struct SiteInfoPanel: View {
                 store.showSettings(.general)
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "gearshape").foregroundStyle(Theme.textSecondary).frame(width: 18)
+                    Icon(.settings).foregroundStyle(Theme.textSecondary).frame(width: 18)
                     Text("Site settings").font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
                     Spacer()
-                    Image(systemName: "arrow.up.forward.square")
-                        .font(.system(size: 12))
+                    Icon(.externalLink, size: 14.5)
                         .foregroundStyle(Theme.textTertiary)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -334,10 +332,10 @@ struct SiteInfoPanel: View {
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
     }
 
-    private func rowLayout<Trailing: View>(symbol: String, title: String, detail: String? = nil,
+    private func rowLayout<Trailing: View>(symbol: Lucide, title: String, detail: String? = nil,
                                            @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(Theme.textSecondary).frame(width: 18)
+            Icon(symbol).foregroundStyle(Theme.textSecondary).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
                 if let detail {
@@ -364,7 +362,7 @@ private struct SiteInfoRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .background(Rectangle().fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+                .background(Theme.controlShape.fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
                 .onHover { hovering = $0 }
         }
     }

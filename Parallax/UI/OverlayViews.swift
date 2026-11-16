@@ -11,8 +11,7 @@ struct ErrorPageView: View {
         ZStack {
             Theme.window.ignoresSafeArea()
             VStack(spacing: 16) {
-                Image(systemName: error.symbol)
-                    .font(.system(size: 40, weight: .light))
+                Icon(error.symbol, size: 48)
                     .foregroundStyle(error.isSecurityError ? AnyShapeStyle(Theme.danger) : AnyShapeStyle(Theme.glowDiagonal))
                     .padding(.bottom, 4)
                 Text(error.title)
@@ -75,12 +74,11 @@ private struct GhostButtonBody<Label: View>: View {
     var body: some View {
         label
             .font(.display(12))
-            .textCase(.uppercase)
-            .tracking(2)
+            .labelCase(tracking: 2)
             .foregroundStyle(filled ? Theme.window : Theme.text)
             .padding(.horizontal, 22).padding(.vertical, 10)
-            .background(Rectangle().fill(filled ? Theme.text : Color.clear))
-            .overlay(Rectangle().strokeBorder(Theme.text.opacity(filled ? 1 : 0.7), lineWidth: 1))
+            .background(Theme.controlShape.fill(filled ? Theme.text : Color.clear))
+            .overlay(Theme.controlShape.strokeBorder(Theme.text.opacity(filled ? 1 : 0.7), lineWidth: 1))
             .contentShape(Rectangle())
             .opacity(pressed ? 0.75 : 1)
             .onHover { hovering = $0 }
@@ -99,7 +97,7 @@ struct FindBarView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+            Icon(.search, size: 14.5).foregroundStyle(Theme.textSecondary)
             TextField("Find in page", text: $query)
                 .textFieldStyle(.plain)
                 .font(.ui(13))
@@ -115,14 +113,14 @@ struct FindBarView: View {
                     .monospacedDigit()
                     .fixedSize()
             }
-            ChromeButton(symbol: "chevron.up", help: "Previous (⇧⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: true) }
-            ChromeButton(symbol: "chevron.down", help: "Next (⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: false) }
-            ChromeButton(symbol: "xmark", help: "Done (Esc)", size: 24) { store.hideFindBar() }
+            ChromeButton(symbol: .chevronUp, help: "Previous (⇧⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: true) }
+            ChromeButton(symbol: .chevronDown, help: "Next (⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: false) }
+            ChromeButton(symbol: .x, help: "Done (Esc)", size: 24) { store.hideFindBar() }
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(height: 38)
-        .background(Rectangle().fill(Theme.surfaceRaised))
-        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .background(Theme.cardShape.fill(Theme.surfaceRaised))
+        .overlay(Theme.cardShape.strokeBorder(Theme.strokeStrong))
         .themeShadow()
         .onAppear { query = store.findQuery; focused = true }
         .onChange(of: store.findFocusToken) { _, _ in focused = true }
@@ -148,7 +146,7 @@ struct NoticeView: View {
         Group {
             if let n = store.notice {
                 HStack(spacing: 10) {
-                    Image(systemName: n.symbol)
+                    Icon(n.symbol)
                         .foregroundStyle(color(n.kind))
                     Text(n.text)
                         .font(.ui(TypeScale.footnote, .medium))
@@ -161,12 +159,12 @@ struct NoticeView: View {
                             .foregroundStyle(Theme.accentInkMuted)
                     }
                     Button { store.notice = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                        Icon(.x, size: 11).foregroundStyle(Theme.textTertiary)
                     }.buttonStyle(.plain)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Rectangle().fill(Theme.surfaceRaised))
-                .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                .background(Theme.cardShape.fill(Theme.surfaceRaised))
+                .overlay(Theme.cardShape.strokeBorder(Theme.strokeStrong))
                 .themeShadow()
                 .frame(maxWidth: 560)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -192,7 +190,7 @@ struct DownloadsButton: View {
     @ObservedObject var downloads: DownloadManager
 
     var body: some View {
-        ChromeButton(symbol: downloads.activeCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle",
+        ChromeButton(symbol: downloads.activeCount > 0 ? .circleArrowDownFill : .circleArrowDown,
                      help: "Downloads") { store.isDownloadsVisible.toggle() }
             .overlay(alignment: .topTrailing) {
                 if downloads.activeCount > 0 {
@@ -201,7 +199,7 @@ struct DownloadsButton: View {
                         .offset(x: -3, y: 3)
                 }
             }
-            .popover(isPresented: $store.isDownloadsVisible, arrowEdge: .bottom) {
+            .windowPopup(isPresented: $store.isDownloadsVisible) {
                 DownloadsList(downloads: downloads) { store.showDownloads() }
             }
     }
@@ -214,7 +212,7 @@ private struct DownloadsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Downloads").font(.display(13)).textCase(.uppercase).tracking(0.8).foregroundStyle(Theme.text)
+                Text("Downloads").font(.display(13)).labelCase(tracking: 0.8).foregroundStyle(Theme.text)
                 Spacer()
                 if downloads.items.contains(where: { !$0.isActive }) {
                     Button("Clear") { downloads.clearFinished() }
@@ -240,7 +238,7 @@ private struct DownloadsList: View {
                 HStack {
                     Text("Show all downloads").font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
                     Spacer()
-                    Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+                    Icon(.arrowUpRight, size: 12)
                         .foregroundStyle(Theme.textTertiary)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -259,7 +257,7 @@ private struct DownloadRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(tint).font(.system(size: 16)).frame(width: 22)
+            Icon(icon).foregroundStyle(tint).font(.system(size: 16)).frame(width: 22)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.filename).font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
@@ -270,30 +268,30 @@ private struct DownloadRow: View {
             }
             Spacer(minLength: 4)
             if item.state == .finished {
-                ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 24) { downloads.reveal(item) }
+                ChromeButton(symbol: .search, help: "Show in Finder", size: 24) { downloads.reveal(item) }
             } else {
                 if item.state == .downloading {
-                    ChromeButton(symbol: "pause.fill", help: "Pause", size: 24) { item.pause() }
+                    ChromeButton(symbol: .pauseFill, help: "Pause", size: 24) { item.pause() }
                 } else if item.canResume {
-                    ChromeButton(symbol: "play.fill", help: "Resume", size: 24) { downloads.resume(item) }
+                    ChromeButton(symbol: .playFill, help: "Resume", size: 24) { downloads.resume(item) }
                 } else if item.canRetry {
-                    ChromeButton(symbol: "arrow.clockwise", help: "Retry", size: 24) { downloads.retry(item) }
+                    ChromeButton(symbol: .rotateCw, help: "Retry", size: 24) { downloads.retry(item) }
                 }
                 if item.isActive {
-                    ChromeButton(symbol: "xmark", help: "Cancel", size: 24) { item.cancel() }
+                    ChromeButton(symbol: .x, help: "Cancel", size: 24) { item.cancel() }
                 }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
-    private var icon: String {
+    private var icon: Lucide {
         switch item.state {
-        case .finished: return "checkmark.circle.fill"
-        case .failed: return "exclamationmark.triangle.fill"
-        case .cancelled: return "xmark.circle"
-        case .paused: return "pause.circle"
-        default: return "arrow.down.circle"
+        case .finished: return .circleCheck
+        case .failed: return .triangleAlert
+        case .cancelled: return .circleX
+        case .paused: return .circlePause
+        default: return .circleArrowDown
         }
     }
 

@@ -12,6 +12,8 @@ import WebKit
 ///   grok:<text>        – submit through the start page Grok field
 ///   shortcut:<id>      – click a start-page shortcut (x, youtube, americafirst, spotify, grok, amazon)
 ///   newtab | close | reopen | select:<n> | find:<text>
+///   theme:<id> | radius:<points>  – apply a theme / set the corner radius
+///   winsize:<w>x<h> | scrollpage:<y> – resize the window / scroll the page's main scroll view
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png
@@ -57,6 +59,23 @@ enum DebugAutomation {
                     if let s = store.settings.startShortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }
                 case "appearance":
                     if let a = AppAppearance(rawValue: arg) { store.settings.appearance = a }
+                case "theme":
+                    if let t = ThemeManager.shared.allThemes.first(where: { $0.id == arg }) { ThemeManager.shared.apply(t) }
+                case "radius":
+                    if let r = Double(arg) { ThemeManager.shared.update { $0.cornerRadius = r } }
+                case "scrollpage":
+                    // Scrolls the tallest SwiftUI/AppKit scroll view in the window (a settings page) to y.
+                    func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(scrolls) }
+                    if let root = store.window?.contentView,
+                       let sv = scrolls(root).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) {
+                        sv.contentView.scroll(to: NSPoint(x: 0, y: Double(arg) ?? 0))
+                        sv.reflectScrolledClipView(sv.contentView)
+                    }
+                case "winsize":
+                    let wh = arg.split(separator: "x").compactMap { Double($0) }
+                    if wh.count == 2, let w = store.window {
+                        w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - wh[1], width: wh[0], height: wh[1]), display: true)
+                    }
                 case "grokbar": store.settings.showAssistantPrompt = arg != "off"
                 case "addshortcut": store.settings.addShortcut(title: "", address: arg)
                 case "rmshortcut": store.settings.removeShortcut(id: arg)
@@ -85,6 +104,18 @@ enum DebugAutomation {
                 case "sheets":
                     log("  sheets=\(NSApp.windows.compactMap { $0.attachedSheet }.map { ($0 as? NSPanel)?.title ?? String(describing: type(of: $0)) })")
                     for w in NSApp.windows { if let a = w.attachedSheet { log("  sheet text: \(a.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ") ?? "")") } }
+                case "showdownloads": store.isDownloadsVisible = true
+                case "bookmarkbubble": store.toggleBookmark()
+                case "esc":
+                    if let key = NSApp.windows.first(where: { $0.isVisible && $0.parent != nil }) ?? NSApp.keyWindow, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                        timestamp: 0, windowNumber: key.windowNumber, context: nil, characters: "\u{1b}",
+                        charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.postEvent(e, atStart: false) }
+                case "popups":
+                    for w in NSApp.windows where w.isVisible {
+                        for c in w.childWindows ?? [] where c.isVisible {
+                            log("  popup \(NSStringFromRect(c.frame)) in window \(NSStringFromRect(w.frame)) inside=\(w.frame.contains(c.frame))")
+                        }
+                    }
                 case "autosave": store.downloads.debugAutoSaveDirectory = outputDir
                 case "downloads":
                     for d in store.downloads.items { log("  download \(d.filename) state=\(d.state) dest=\(d.destination?.path ?? "-")") }
@@ -294,7 +325,7 @@ enum DebugAutomation {
     }
 
     private static func snapshot(name: String) async {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.parent == nil }),
               let content = window.contentView else { log("no window"); return }
         let bounds = content.bounds
         guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else { return }
@@ -308,6 +339,15 @@ enum DebugAutomation {
             let frame = web.convert(web.bounds, to: content)
             image.lockFocus()
             snap.draw(in: content.isFlipped ? NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
+            image.unlockFocus()
+        }
+        // Popups are child windows: draw each where it sits over the window.
+        for child in window.childWindows ?? [] where child.isVisible {
+            guard let view = child.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let origin = NSPoint(x: child.frame.minX - window.frame.minX, y: child.frame.minY - window.frame.minY)
+            image.lockFocus()
+            rep.draw(in: NSRect(origin: origin, size: child.frame.size))
             image.unlockFocus()
         }
         guard let tiff = image.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
