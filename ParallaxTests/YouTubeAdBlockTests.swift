@@ -85,10 +85,51 @@ final class YouTubeAdBlockTests: XCTestCase {
         XCTAssertTrue(sources.contains(PrimeVideoAdBlock.pageSource))
     }
 
+    /// The "Ad blockers are not allowed" dialog is dropped from YouTube's data, and removed if it
+    /// still mounts, with the paused video resumed.
+    func testEnforcementDialogIsScrubbedAndDismissed() async throws {
+        let config = WKWebViewConfiguration()
+        config.userContentController.addUserScript(YouTubeAdBlock.pageScript)
+        let webView = WKWebView(frame: .zero, configuration: config)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadHTMLString("<html><head></head><body></body></html>", baseURL: URL(string: "https://www.youtube.com/watch?v=x"))
+        await loaded.wait()
+
+        let parsed = try await webView.evaluateJavaScript("""
+            JSON.stringify(JSON.parse('{"auxiliaryUi":{"messageRenderers":{"enforcementMessageViewModel":{"title":"x"}}},"adPlacements":[1],"videoDetails":{"title":"v"}}'))
+            """) as? String
+        XCTAssertEqual(parsed, #"{"auxiliaryUi":{"messageRenderers":{}},"adPlacements":[],"videoDetails":{"title":"v"}}"#)
+
+        _ = try await webView.evaluateJavaScript("""
+            var d = document.createElement('tp-yt-paper-dialog');
+            d.appendChild(document.createElement('ytd-enforcement-message-view-model'));
+            document.body.appendChild(d); 1
+            """)
+        try await Task.sleep(for: .milliseconds(200))
+        let left = try await webView.evaluateJavaScript("document.querySelectorAll('tp-yt-paper-dialog, ytd-enforcement-message-view-model').length") as? Int
+        XCTAssertEqual(left, 0)
+    }
+
     private func makeStore(blockAds: Bool) -> TabStore {
         let defaults = UserDefaults(suiteName: "parallax.tests.yt.store.\(UUID().uuidString)")!
         let settings = BrowserSettings(defaults: defaults)
         settings.blockYouTubeAds = blockAds
         return TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
+    }
+}
+
+@MainActor
+private final class NavigationWaiter: NSObject, WKNavigationDelegate {
+    private var done = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if done { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        done = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }

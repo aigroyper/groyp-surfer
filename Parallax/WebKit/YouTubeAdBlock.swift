@@ -25,7 +25,10 @@ enum YouTubeAdBlock {
       var renderers = {
         adSlotRenderer: 1, adPlacementRenderer: 1, playerLegacyDesktopWatchAdsRenderer: 1,
         promotedSparklesWebRenderer: 1, promotedVideoRenderer: 1, compactPromotedVideoRenderer: 1,
-        inFeedAdLayoutRenderer: 1, bannerPromoRenderer: 1
+        inFeedAdLayoutRenderer: 1, bannerPromoRenderer: 1,
+        // The "Ad blockers are not allowed on YouTube" dialog arrives as data in the player and
+        // watch-next responses. Dropping it keeps the dialog from ever being built.
+        enforcementMessageViewModel: 1
       };
 
       function isAdItem(item) {
@@ -53,7 +56,8 @@ enum YouTubeAdBlock {
       function worthScrubbing(text) {
         return typeof text === "string" && (
           text.indexOf("adPlacements") !== -1 || text.indexOf("playerAds") !== -1 ||
-          text.indexOf("adSlotRenderer") !== -1 || text.indexOf("adSlots") !== -1
+          text.indexOf("adSlotRenderer") !== -1 || text.indexOf("adSlots") !== -1 ||
+          text.indexOf("enforcementMessageViewModel") !== -1
         );
       }
 
@@ -139,14 +143,35 @@ enum YouTubeAdBlock {
         if (document.getElementById("parallax-yt-ads")) return;
         var style = document.createElement("style");
         style.id = "parallax-yt-ads";
-        style.textContent = ".video-ads,.ytp-ad-module,.ytp-ad-overlay-slot,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-player-legacy-desktop-watch-ads-renderer{display:none!important}";
+        style.textContent = ".video-ads,.ytp-ad-module,.ytp-ad-overlay-slot,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-enforcement-message-view-model,tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),body:has(ytd-enforcement-message-view-model) tp-yt-iron-overlay-backdrop{display:none!important}";
         (document.head || document.documentElement).appendChild(style);
       }
       if (document.documentElement) hideSlots();
       document.addEventListener("DOMContentLoaded", hideSlots);
 
+      // Fallback when the dialog still mounts (a response the scrub missed): take it down and
+      // resume the video it paused.
+      var enforcement = document.getElementsByTagName("ytd-enforcement-message-view-model");
+      function dismissEnforcement() {
+        var message = enforcement[0];
+        if (!message) return false;
+        var dialog = message.closest("tp-yt-paper-dialog") || message;
+        try { dialog.remove(); } catch (e) {}
+        var backdrops = document.querySelectorAll("tp-yt-iron-overlay-backdrop");
+        for (var i = 0; i < backdrops.length; i++) {
+          try { backdrops[i].classList.remove("opened"); backdrops[i].style.display = "none"; } catch (e) {}
+        }
+        var video = document.querySelector(".html5-video-player video");
+        if (video && video.paused) { try { var p = video.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        return true;
+      }
+      // A live collection, so the check on each mutation is a length read, not a DOM query.
+      new MutationObserver(function () { if (enforcement.length) dismissEnforcement(); })
+        .observe(document.documentElement || document, { childList: true, subtree: true });
+
       function tick() {
         var delay = 2000;
+        dismissEnforcement();
         if (document.visibilityState !== "hidden") {
           var player = document.querySelector(".html5-video-player.ad-showing");
           if (player) {
