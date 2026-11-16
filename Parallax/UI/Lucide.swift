@@ -44,6 +44,8 @@ enum Lucide: String, CaseIterable, Sendable {
     case squarePen = "square-pen"
     case trash = "trash-2"
     case copy
+    case scissors
+    case clipboardPaste = "clipboard-paste"
     case copyPlus = "copy-plus"
     case share
     case download
@@ -116,6 +118,7 @@ enum Lucide: String, CaseIterable, Sendable {
     case terminal
     case code
     case hammer
+    case wrench
     case settings
     case toggleRight = "toggle-right"
     case slidersHorizontal = "sliders-horizontal"

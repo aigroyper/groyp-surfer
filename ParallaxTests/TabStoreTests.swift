@@ -176,6 +176,15 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(store.tabs.count, 3)
     }
 
+    func testReopenAnyClosedTabFromTheHistoryMenu() {
+        let store = makeStore(restoring: ["https://a.example/", "https://b.example/", "https://c.example/"], selected: 0)
+        store.closeTab(store.tabs[1]) // b
+        store.closeTab(store.tabs[1]) // c
+        store.reopenClosedTab(store.closedTabs[0]) // b, not the most recent
+        XCTAssertEqual(store.selectedTab?.displayURL?.absoluteString, "https://b.example/")
+        XCTAssertEqual(store.closedTabs.map(\.url.absoluteString), ["https://c.example/"])
+    }
+
     func testStartPageTabsAreNotRecordedAsClosed() {
         let store = makeStore()
         store.newTab()

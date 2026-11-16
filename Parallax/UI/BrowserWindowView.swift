@@ -226,13 +226,13 @@ private struct WindowConfigurator: NSViewRepresentable {
                 window.isMovableByWindowBackground = false
                 WindowDragSwizzle.install(on: window)
                 WindowDragSwizzle.lockServerDrag(window)
-                let name = "ParallaxWindow-\(store.profile.rawValue)"
-                if window.frameAutosaveName != name { window.setFrameAutosaveName(name) }
-                // A tab dragged out of another window lands where it was dropped.
-                if let frame = store.pendingFrame {
+                if store.pendingFrame != nil || !self.attached {
+                    // A tab dragged out of another window lands where it was dropped. Any other new
+                    // window opens at the size saved for its profile, or large on first launch.
+                    let others = store.app?.stores.filter { $0 !== store && $0.window?.isVisible == true }.count ?? 0
+                    WindowSizing.place(window, profile: store.profile, frame: store.pendingFrame, cascade: others)
+                    if store.pendingFrame != nil { window.makeKeyAndOrderFront(nil) }
                     store.pendingFrame = nil
-                    window.setFrame(frame, display: true)
-                    window.makeKeyAndOrderFront(nil)
                 }
                 self.applyTitle(window, store: store)
                 guard !self.attached else { return }
@@ -258,7 +258,16 @@ private struct WindowConfigurator: NSViewRepresentable {
                 ) { [weak window] _ in
                     window?.backgroundColor = Theme.windowNS
                 }
-                self.observers = [key, close, resign, theme]
+                // Remember the frame the person leaves the window at, per profile.
+                let saveFrame: (Notification) -> Void = { [weak window] _ in
+                    guard let window else { return }
+                    MainActor.assumeIsolated { WindowSizing.save(window, profile: store.profile) }
+                }
+                let resized = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: saveFrame)
+                let moved = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didMoveNotification, object: window, queue: .main, using: saveFrame)
+                self.observers = [key, close, resign, theme, resized, moved]
                 store.app?.windowDidBecomeKey(store)
             }
         }

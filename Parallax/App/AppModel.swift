@@ -433,6 +433,7 @@ final class AppModel: ObservableObject {
 
     /// The title macOS shows for a window: in the Window menu and Mission Control.
     static func windowTitle(for store: TabStore) -> String {
+        if let name = store.windowName, !name.isEmpty { return name }
         if store.profile.isPrivate { return "Parallax — Private" }
         let multiple = (ProfileStore.current?.profiles.count ?? 1) > 1
         return multiple ? "Parallax — \(store.profile.label)" : "Parallax"

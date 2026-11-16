@@ -10,6 +10,22 @@ extension TabStore {
         return tab
     }
 
+    /// Chrome's Name Window: the name becomes the window's title (Window menu, Mission Control).
+    /// An empty name goes back to the default title.
+    func nameWindow() {
+        prompter.textInput(title: "Name this window", message: "The name shows in the Window menu and in Mission Control.",
+                           defaultText: windowName ?? "") { [weak self] name in
+            guard let self, let name else { return }
+            self.setWindowName(name)
+        }
+    }
+
+    func setWindowName(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        windowName = trimmed.isEmpty ? nil : String(trimmed.prefix(80))
+        window?.title = AppModel.windowTitle(for: self)
+    }
+
     /// ⌥⌘I / ⌥⌘J: Web Inspector for the selected page.
     func showDeveloperTools(console: Bool = false) {
         guard let tab = pageToolTab else { return }

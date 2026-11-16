@@ -16,6 +16,7 @@ import WebKit
 ///   winsize:<w>x<h> | scrollpage:<y> – resize the window / scroll the page's main scroll view
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
 ///   panel:<on|off>     – open or close the assistant column
+///   browsermenu:<page> – open the ⋮ menu at main|profiles|tabs|history|more|find|share|help|bookmarks
 ///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
 ///   attach:<path>      – attach a file to the assistant composer
 ///   wait:<seconds>
@@ -119,6 +120,9 @@ enum DebugAutomation {
                     log("  sheets=\(NSApp.windows.compactMap { $0.attachedSheet }.map { ($0 as? NSPanel)?.title ?? String(describing: type(of: $0)) })")
                     for w in NSApp.windows { if let a = w.attachedSheet { log("  sheet text: \(a.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ") ?? "")") } }
                 case "showdownloads": store.isDownloadsVisible = true
+                case "browsermenu":
+                    NotificationCenter.default.post(name: BrowserMenuPage.debugOpen, object: store,
+                                                    userInfo: ["page": BrowserMenuPage.debugPage(arg)])
                 case "bookmarkbubble": store.toggleBookmark()
                 case "esc":
                     if let key = NSApp.windows.first(where: { $0.isVisible && $0.parent != nil }) ?? NSApp.keyWindow, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],

@@ -180,4 +180,60 @@ final class BrowserMenuTests: XCTestCase {
         XCTAssertGreaterThan(host.fittingSize.height, 200)
         XCTAssertEqual(host.fittingSize.width, 300, accuracy: 1)
     }
+
+    func testEverySubmenuRenders() {
+        let store = makeStore()
+        let pages: [BrowserMenuPage] = [.tabs, .history, .moreTools, .findAndEdit, .saveAndShare, .help]
+        for page in pages {
+            let host = NSHostingView(rootView: BrowserMenuPanel(store: store, tab: store.selectedTab!, close: {}, page: page))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 80, "\(page) is empty")
+            XCTAssertEqual(host.fittingSize.width, 300, accuracy: 1)
+        }
+    }
+
+    func testNestedSubmenusGoBackToMoreTools() {
+        XCTAssertEqual(BrowserMenuPage.findAndEdit.parent, .moreTools)
+        XCTAssertEqual(BrowserMenuPage.saveAndShare.parent, .moreTools)
+        XCTAssertEqual(BrowserMenuPage.moreTools.parent, .main)
+        XCTAssertEqual(BrowserMenuPage.help.parent, .main)
+    }
+
+    // MARK: Name Window
+
+    func testNamingAWindowSetsItsTitleAndEmptyClearsIt() {
+        let store = makeStore()
+        store.setWindowName("  Research  ")
+        XCTAssertEqual(store.windowName, "Research")
+        XCTAssertEqual(AppModel.windowTitle(for: store), "Research")
+        store.setWindowName("   ")
+        XCTAssertNil(store.windowName)
+        XCTAssertTrue(AppModel.windowTitle(for: store).hasPrefix("Parallax"))
+    }
+
+    // MARK: Window size
+
+    func testDefaultWindowFillsMostOfTheScreenCentered() {
+        let visible = NSRect(x: 0, y: 25, width: 1408, height: 826)
+        let frame = WindowSizing.defaultFrame(in: visible)
+        XCTAssertGreaterThan(frame.width, 1250)
+        XCTAssertGreaterThan(frame.height, 750)
+        XCTAssertTrue(visible.contains(frame))
+        XCTAssertEqual(frame.midX, visible.midX, accuracy: 1)
+        XCTAssertEqual(frame.midY, visible.midY, accuracy: 1)
+    }
+
+    func testDefaultWindowIsCappedOnHugeScreensAndFitsSmallOnes() {
+        let huge = WindowSizing.defaultFrame(in: NSRect(x: 0, y: 0, width: 5120, height: 2880))
+        XCTAssertEqual(huge.size, WindowSizing.maxSize)
+        let small = NSRect(x: 0, y: 0, width: 700, height: 450)
+        XCTAssertTrue(small.contains(WindowSizing.defaultFrame(in: small)))
+    }
+
+    func testSavedFrameIsDetectedByAutosaveName() {
+        let name = WindowSizing.autosaveName(for: .personal)
+        XCTAssertFalse(WindowSizing.hasSavedFrame(named: name, defaults: defaults))
+        defaults.set("10 10 900 700 0 0 1408 851 ", forKey: "NSWindow Frame \(name)")
+        XCTAssertTrue(WindowSizing.hasSavedFrame(named: name, defaults: defaults))
+    }
 }

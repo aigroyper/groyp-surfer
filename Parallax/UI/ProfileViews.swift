@@ -27,56 +27,66 @@ struct ProfileAvatar: View {
 
 // MARK: - ⋮ menu section
 
-/// The profile row at the top of the ⋮ menu, as in Chrome: who this window belongs to, the
-/// other profiles to switch to, and ways to add or manage profiles.
-struct ProfileMenuSection: View {
+/// The first row of the ⋮ menu: who this window belongs to. Opens the profile manager.
+struct ProfileMenuHeader: View {
+    @ObservedObject var profiles: ProfileStore
+    @ObservedObject var store: TabStore
+    let close: () -> Void
+
+    var body: some View {
+        let current = profiles.info(for: store.ownerProfile)
+        Button {
+            close()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { store.showProfiles() }
+        } label: {
+            HStack(spacing: 10) {
+                ProfileAvatar(info: current, isPrivate: store.profile.isPrivate, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(current?.name ?? store.profile.label)
+                        .font(.ui(TypeScale.body, .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(store.profile.isPrivate ? "Private window" : "Local profile")
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle())
+        .accessibilityLabel("Profile: \(current?.name ?? store.profile.label)")
+    }
+}
+
+/// ⋮ ▸ Profiles: switch to another profile's window, add one, or manage them.
+struct ProfilesMenuList: View {
     @ObservedObject var app: AppModel
     @ObservedObject var profiles: ProfileStore
     @ObservedObject var store: TabStore
     let close: () -> Void
-    @State private var expanded = false
-
-    private var current: ProfileInfo? { profiles.info(for: store.ownerProfile) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() } } label: {
-                HStack(spacing: 10) {
-                    ProfileAvatar(info: current, isPrivate: store.profile.isPrivate, size: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(current?.name ?? store.profile.label)
-                            .font(.ui(TypeScale.body, .medium))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text(store.profile.isPrivate ? "Private window" : "Local profile")
-                            .font(.ui(TypeScale.caption))
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                    Spacer(minLength: 8)
-                    Icon(expanded ? .chevronUp : .chevronDown, size: 12)
-                        .foregroundStyle(Theme.textTertiary)
+            ForEach(profiles.profiles) { info in
+                let isCurrent = info.id == store.ownerProfile && !store.profile.isPrivate
+                row(info.name, avatar: info, symbol: nil, checked: isCurrent) {
+                    if !isCurrent { app.switchTo(info.id) }
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(MenuRowStyle())
-            .accessibilityLabel("Profile: \(current?.name ?? store.profile.label)")
-
-            if expanded {
-                ForEach(profiles.profiles.filter { $0.id != store.ownerProfile || store.profile.isPrivate }) { info in
-                    row(info.name, avatar: info, symbol: nil) { app.switchTo(info.id) }
-                }
-                row("Add Profile…", avatar: nil, symbol: .plus) {
-                    profiles.composeRequested = true
-                    store.showProfiles()
-                }
-                row("Manage Profiles", avatar: nil, symbol: .users) { store.showProfiles() }
+            Divider().overlay(Theme.stroke).padding(.vertical, 6)
+            row("Add Profile…", avatar: nil, symbol: .plus) {
+                profiles.composeRequested = true
+                store.showProfiles()
             }
+            row("Manage Profiles", avatar: nil, symbol: .users) { store.showProfiles() }
         }
     }
 
-    private func row(_ title: String, avatar: ProfileInfo?, symbol: Lucide?, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, avatar: ProfileInfo?, symbol: Lucide?, checked: Bool = false,
+                     action: @escaping () -> Void) -> some View {
         Button {
             close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: action)
@@ -94,9 +104,11 @@ struct ProfileMenuSection: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 8)
+                if checked {
+                    Icon(.check, size: 13).foregroundStyle(Theme.glow)
+                }
             }
-            .padding(.leading, 28)
-            .padding(.trailing, 14)
+            .padding(.horizontal, 14)
             .frame(height: 28)
             .contentShape(Rectangle())
         }

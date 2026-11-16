@@ -98,6 +98,8 @@ final class TabStore: ObservableObject, TabHost {
     var openTabWidth: CGFloat = TabMetrics.openWidth
     /// Where this window should appear. Set for a window made from a torn-off tab.
     var pendingFrame: NSRect?
+    /// A name the person gave this window (⋮ ▸ More Tools ▸ Name Window). Shown as its title.
+    @Published var windowName: String?
     private var agentAttentionDepth = 0
     private var agentAttentionGeneration = 0
 
@@ -761,7 +763,14 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func reopenLastClosed() {
-        guard let closed = closedTabs.popLast() else { return }
+        guard let closed = closedTabs.last else { return }
+        reopenClosedTab(closed)
+    }
+
+    /// Reopens one tab from the recently closed list (⋮ ▸ History), most recent match first.
+    func reopenClosedTab(_ closed: ClosedTab) {
+        guard let at = closedTabs.lastIndex(of: closed) else { return }
+        closedTabs.remove(at: at)
         let tab = BrowserTab(pendingURL: closed.url, title: closed.title, pinned: closed.pinned,
                               trail: closed.trail, trailIndex: closed.trailIndex,
                               interaction: closed.interaction, host: self)

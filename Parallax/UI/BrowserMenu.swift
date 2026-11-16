@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The ⋮ button at the right end of the toolbar. Opens the browser menu:
-/// windows and tabs, history, downloads, bookmarks, zoom, page tools, and Settings.
+/// The ⋮ button at the right end of the toolbar. Opens the browser menu (see `BrowserMenuPanel`).
 struct BrowserMenuButton: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @State private var showing = false
+    @State private var startPage: BrowserMenuPage = .main
 
     var body: some View {
         ChromeButton(symbol: .ellipsisVertical, help: "Customize and control Parallax") { showing.toggle() }
@@ -16,19 +16,77 @@ struct BrowserMenuButton: View {
                 }
             }
             .windowPopup(isPresented: $showing) {
-                BrowserMenuPanel(store: store, tab: tab) { showing = false }
+                BrowserMenuPanel(store: store, tab: tab, close: { showing = false }, page: startPage)
             }
+            .onChange(of: showing) { _, open in if !open { startPage = .main } }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: BrowserMenuPage.debugOpen)) { note in
+                guard (note.object as? TabStore) === store else { return }
+                startPage = note.userInfo?["page"] as? BrowserMenuPage ?? .main
+                showing = true
+            }
+            #endif
     }
 }
 
+/// Where the ⋮ menu is. Submenus page in place (with a back row) so the menu never leaves the window.
+enum BrowserMenuPage: Equatable {
+    case main, profiles, tabs, history, moreTools, findAndEdit, saveAndShare, help
+    /// The Bookmarks submenu at a folder id.
+    case bookmarks(String)
+
+    var title: String {
+        switch self {
+        case .main: "Parallax"
+        case .profiles: "Profiles"
+        case .tabs: "Tabs"
+        case .history: "History"
+        case .moreTools: "More Tools"
+        case .findAndEdit: "Find and Edit"
+        case .saveAndShare: "Save and Share"
+        case .help: "Help"
+        case .bookmarks: "Bookmarks"
+        }
+    }
+
+    #if DEBUG
+    /// DEBUG automation `browsermenu:<page>` opens the ⋮ menu at a page.
+    static let debugOpen = Notification.Name("ParallaxDebugOpenBrowserMenu")
+    static func debugPage(_ name: String) -> BrowserMenuPage {
+        switch name {
+        case "profiles": .profiles
+        case "tabs": .tabs
+        case "history": .history
+        case "more", "moretools": .moreTools
+        case "find", "findandedit": .findAndEdit
+        case "share", "saveandshare": .saveAndShare
+        case "help": .help
+        case "bookmarks": .bookmarks(BookmarkFolder.barID)
+        default: .main
+        }
+    }
+    #endif
+
+    /// The page the back row returns to.
+    var parent: BrowserMenuPage {
+        switch self {
+        case .findAndEdit, .saveAndShare: .moreTools
+        default: .main
+        }
+    }
+}
+
+/// The ⋮ menu, laid out like Comet's: profile, then Profiles, Tabs, Bookmarks, History,
+/// Downloads, More Tools ▸ (print, find and edit, save and share, zoom, window name, performance,
+/// task manager, developer tools), Help ▸ and Settings.
 struct BrowserMenuPanel: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let close: () -> Void
     @State private var zoom: CGFloat = 1
-    /// Nil shows the main menu. A folder id shows the Bookmarks submenu at that folder, as Chrome's
-    /// "Bookmarks and lists" does; the menu pages in place instead of opening a side menu.
-    @State private var bookmarkFolder: String?
+    @State var page: BrowserMenuPage = .main
+
+    static let issuesURL = URL(string: "https://github.com/local-user-ai/parallax/issues")!
 
     private var app: AppModel? { store.app }
     private var onPage: Bool { !tab.isStartPage && tab.internalPage == nil }
@@ -36,11 +94,14 @@ struct BrowserMenuPanel: View {
 
     var body: some View {
         Group {
-            if let folder = bookmarkFolder, let bookmarks = store.bookmarks {
-                BookmarksMenuPage(store: store, bookmarks: bookmarks, tab: tab, folder: folder,
-                                  onPage: onPage, close: close) { bookmarkFolder = $0 }
-            } else {
-                mainPage
+            switch page {
+            case .bookmarks(let folder):
+                if let bookmarks = store.bookmarks {
+                    BookmarksMenuPage(store: store, bookmarks: bookmarks, tab: tab, folder: folder,
+                                      onPage: onPage, close: close) { page = $0.map(BrowserMenuPage.bookmarks) ?? .main }
+                }
+            case .main: mainPage
+            default: subPage
             }
         }
         .padding(.vertical, 6)
@@ -52,43 +113,172 @@ struct BrowserMenuPanel: View {
     private var mainPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let app {
-                section { ProfileMenuSection(app: app, profiles: app.profiles, store: store, close: close) }
-            }
-            section {
-                item("New Tab", .copyPlus, "⌘T") { store.newTab() }
-                if let app {
-                    item("New Window", .appWindow, "⌘N") { app.openWindow(profile: store.profile) }
-                    item("New Private Window", .eyeOff, "⇧⌘N") { app.openWindow(profile: .private) }
+                section {
+                    ProfileMenuHeader(profiles: app.profiles, store: store, close: close)
+                    submenu("Profiles", .users) { page = .profiles }
                 }
             }
             section {
-                item("Passwords", .key, "⌥⇧⌘P") { store.openPasswords() }
-                item("History", .history, "⌘Y", enabled: store.history != nil) { store.showHistory() }
-                item("Reopen Closed Tab", .undo, "⇧⌘T", enabled: !store.closedTabs.isEmpty) {
-                    store.reopenLastClosed()
-                }
+                submenu("Tabs", .layers) { page = .tabs }
+                submenu("Bookmarks", .star, enabled: store.bookmarks != nil) { page = .bookmarks(BookmarkFolder.barID) }
+                submenu("History", .history) { page = .history }
                 item("Downloads", .circleArrowDown, "⌥⌘L") { store.showDownloads() }
-                submenu("Bookmarks", .star, enabled: store.bookmarks != nil) { bookmarkFolder = BookmarkFolder.barID }
-                item("Search Tabs", .layers, "⇧⌘A") { store.showTabSearch() }
-                item("Clear Browsing Data…", .trash, "⇧⌘⌫") { store.showClearBrowsingData() }
-                item("Clear Data for This Site…", .fileX, nil, enabled: onPage && siteHost != nil) {
-                    store.confirmClearSiteData()
-                }
-                item("Task Manager", .gauge, nil) { store.showTaskManager() }
             }
-            section { zoomRow }
-            section {
-                item("Print…", .printer, "⌘P", enabled: onPage) { store.printPage() }
-                item("Save as PDF…", .fileText, nil, enabled: onPage) { store.savePageAsPDF() }
-                item("Share…", .share, nil, enabled: store.shareableURL != nil) { store.showSharePicker() }
-                item("Copy Link", .link, "⇧⌘C", enabled: store.shareableURL != nil) { store.copyPageLink() }
-                item("Find in Page…", .textSearch, "⌘F", enabled: onPage) { store.showFindBar() }
-                item("Send Page to Assistant", .sparkles, nil, enabled: onPage) { store.sendPageToAssistant() }
-            }
+            section { submenu("More Tools", .wrench) { page = .moreTools } }
             section(divider: false) {
+                submenu("Help", .circleHelp) { page = .help }
                 item("Settings", .settings, "⌘,") { store.showSettings() }
             }
         }
+    }
+
+    private var subPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            backRow(page.title) { page = page.parent }
+            Divider().overlay(Theme.stroke).padding(.vertical, 6)
+            switch page {
+            case .profiles:
+                if let app { ProfilesMenuList(app: app, profiles: app.profiles, store: store, close: close) }
+            case .tabs: tabsPage
+            case .history: historyPage
+            case .moreTools: moreToolsPage
+            case .findAndEdit: findAndEditPage
+            case .saveAndShare: saveAndSharePage
+            case .help: helpPage
+            case .main, .bookmarks: EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private var tabsPage: some View {
+        section {
+            item("New Tab", .copyPlus, "⌘T") { store.newTab() }
+            if let app {
+                item("New Window", .appWindow, "⌘N") { app.openWindow(profile: store.profile) }
+                item("New Private Window", .eyeOff, "⇧⌘N") { app.openWindow(profile: .private) }
+            }
+        }
+        section(divider: false) {
+            item("Reopen Closed Tab", .undo, "⇧⌘T", enabled: !store.closedTabs.isEmpty) { store.reopenLastClosed() }
+            item("Search Tabs", .search, "⇧⌘A") { store.showTabSearch() }
+        }
+    }
+
+    @ViewBuilder private var historyPage: some View {
+        let recent = Array(store.closedTabs.suffix(8).reversed())
+        section(divider: !recent.isEmpty) {
+            item("History", .history, "⌘Y", enabled: store.history != nil) { store.showHistory() }
+            item("Clear Browsing Data…", .trash, "⇧⌘⌫") { store.showClearBrowsingData() }
+        }
+        if !recent.isEmpty {
+            caption("Recently Closed")
+            ForEach(Array(recent.enumerated()), id: \.offset) { _, closed in
+                item(closed.title.isEmpty ? (closed.url.host() ?? closed.url.absoluteString) : closed.title,
+                     .undo, nil) { store.reopenClosedTab(closed) }
+                    .help(closed.url.absoluteString)
+            }
+        }
+    }
+
+    @ViewBuilder private var moreToolsPage: some View {
+        section {
+            item("Print…", .printer, "⌘P", enabled: onPage) { store.printPage() }
+            submenu("Find and Edit", .textSearch) { page = .findAndEdit }
+            submenu("Save and Share", .share) { page = .saveAndShare }
+        }
+        section { zoomRow }
+        section {
+            item("Name Window…", .appWindow, nil) { store.nameWindow() }
+            item("Performance", .gauge, nil) { store.showSettings(.performance) }
+            item("Task Manager", .panelTop, nil) { store.showTaskManager() }
+        }
+        section {
+            item("Passwords", .key, "⌥⇧⌘P") { store.openPasswords() }
+            item("Clear Data for This Site…", .fileX, nil, enabled: onPage && siteHost != nil) {
+                store.confirmClearSiteData()
+            }
+            item("Send Page to Assistant", .sparkles, nil, enabled: onPage) { store.sendPageToAssistant() }
+        }
+        section(divider: false) {
+            item("Developer Tools", .code, "⌥⌘I", enabled: onPage) { store.showDeveloperTools() }
+        }
+    }
+
+    @ViewBuilder private var findAndEditPage: some View {
+        section {
+            item("Find…", .textSearch, "⌘F", enabled: onPage) { store.showFindBar() }
+        }
+        section(divider: false) {
+            item("Cut", .scissors, "⌘X") { edit(#selector(NSText.cut(_:))) }
+            item("Copy", .copy, "⌘C") { edit(#selector(NSText.copy(_:))) }
+            item("Paste", .clipboardPaste, "⌘V") { edit(#selector(NSText.paste(_:))) }
+        }
+    }
+
+    @ViewBuilder private var saveAndSharePage: some View {
+        section {
+            item("Save Page As…", .download, "⌘S", enabled: onPage) { store.savePageAs() }
+            item("Save as PDF…", .fileText, nil, enabled: onPage) { store.savePageAsPDF() }
+        }
+        section(divider: false) {
+            item("Share…", .share, nil, enabled: store.shareableURL != nil) { store.showSharePicker() }
+            item("Copy Link", .link, "⇧⌘C", enabled: store.shareableURL != nil) { store.copyPageLink() }
+        }
+    }
+
+    @ViewBuilder private var helpPage: some View {
+        item("About Parallax", .info, nil) {
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
+        item("Report an Issue…", .messageCircleQuestion, nil) { store.newTab(url: Self.issuesURL) }
+    }
+
+    /// Sends an edit command to whatever has focus in this window (the page, or a text field).
+    private func edit(_ action: Selector) {
+        let window = store.window ?? tab.webView.window
+        window?.makeKey()
+        if window?.firstResponder?.tryToPerform(action, with: nil) != true {
+            NSApp.sendAction(action, to: nil, from: nil)
+        }
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder
+    private func section<Content: View>(divider: Bool = true, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+        if divider {
+            Divider().overlay(Theme.stroke).padding(.vertical, 6)
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.ui(TypeScale.caption, .semibold))
+            .labelCase(tracking: 1.2)
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+    }
+
+    private func backRow(_ title: String, back: @escaping () -> Void) -> some View {
+        Button(action: back) {
+            HStack(spacing: 10) {
+                Icon(.chevronLeft, size: 13)
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.ui(TypeScale.body, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle())
+        .accessibilityLabel("Back")
     }
 
     /// A row that opens a submenu in place.
@@ -113,16 +303,6 @@ struct BrowserMenuPanel: View {
         .disabled(!enabled)
     }
 
-    // MARK: Rows
-
-    @ViewBuilder
-    private func section<Content: View>(divider: Bool = true, @ViewBuilder _ content: () -> Content) -> some View {
-        content()
-        if divider {
-            Divider().overlay(Theme.stroke).padding(.vertical, 6)
-        }
-    }
-
     private func item(_ title: String, _ symbol: Lucide, _ shortcut: String?, enabled: Bool = true,
                       action: @escaping () -> Void) -> some View {
         Button {
@@ -137,6 +317,8 @@ struct BrowserMenuPanel: View {
                 Text(title)
                     .font(.ui(TypeScale.body))
                     .foregroundStyle(enabled ? Theme.text : Theme.textTertiary.opacity(0.6))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 8)
                 if let shortcut {
                     Text(shortcut)
