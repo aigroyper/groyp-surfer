@@ -58,8 +58,8 @@ struct AppearanceSettings: View {
                 Button { importTheme() } label: { Label("Import…", icon: .download) }
                 Button { export(themes.spec) } label: { Label("Export…", icon: .share) }
                 Spacer(minLength: 0)
-                Button("Reset to Orbit") { themes.apply(ThemePresets.orbit) }
-                    .disabled(themes.spec == ThemePresets.orbit)
+                Button("Reset to Parallax") { themes.apply(ThemePresets.parallax) }
+                    .disabled(themes.spec == ThemePresets.parallax)
             }
             .buttonStyle(SettingsButtonStyle())
             .padding(12)

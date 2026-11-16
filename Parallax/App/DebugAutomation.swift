@@ -153,6 +153,24 @@ enum DebugAutomation {
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg, in: nil, contentWorld: .page)
                     log("  pagejs -> \(String(describing: r))")
                 case "rightclick": await rightClick(selector: arg, store: store)
+                case "hovertab", "hoverclose":
+                    // Fakes the pointer entering tab N's title (hovertab) or its close button (hoverclose).
+                    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+                    let views = store.window?.contentView.map(all) ?? []
+                    let handles = views.compactMap { $0 as? TabDragHandle.HandleView }
+                    let i = Int(arg) ?? 0
+                    if store.tabs.indices.contains(i), let handle = handles.first(where: { $0.tabID == store.tabs[i].id }) {
+                        if cmd == "hovertab" {
+                            handle.onHover?(true)
+                        } else if let pill = handle.superview,
+                                  let close = views.compactMap({ $0 as? TitlebarButton.ButtonView })
+                                    .filter({ $0.toolTip == "Close Tab (⌘W)" })
+                                    .min(by: { abs($0.convert(NSPoint.zero, to: nil).x - handle.convert(NSPoint(x: handle.bounds.maxX, y: 0), to: nil).x)
+                                             < abs($1.convert(NSPoint.zero, to: nil).x - handle.convert(NSPoint(x: handle.bounds.maxX, y: 0), to: nil).x) }) {
+                            _ = pill
+                            close.onHover?(true)
+                        }
+                    }
                 case "hovered": log("  hoveredLink=\(store.selectedTab?.hoveredLink?.debugDescription ?? "nil")")
                 case "history":
                     let back = store.selectedTab?.historyMenu(forward: false).map { "\($0.delta):\($0.title)" } ?? []

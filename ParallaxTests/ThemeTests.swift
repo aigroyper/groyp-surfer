@@ -11,10 +11,12 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertNil(RGBA(hex: "zzzzzz"))
     }
 
-    func testOrbitIsTheOnlyPresetAndTheDefault() {
+    func testParallaxIsTheOnlyPresetAndTheDefault() {
         XCTAssertEqual(ThemePresets.all.map(\.id), [ThemePresets.defaultID])
-        let o = ThemePresets.orbit
-        XCTAssertEqual(o.id, "orbit")
+        let o = ThemePresets.parallax
+        XCTAssertEqual(o.id, "parallax")
+        XCTAssertEqual(o.name, "Parallax")
+        XCTAssertEqual(o.dark[.accent], RGBA(0xB5A5FF))
         XCTAssertEqual(o.cornerRadius, 10)
         XCTAssertFalse(o.fonts.uppercaseLabels)
         XCTAssertNil(ThemePresets.preset(id: "midnight"), "retired presets are gone")
@@ -42,7 +44,7 @@ final class ThemeSpecTests: XCTestCase {
     }
 
     func testFileRoundTrip() throws {
-        var theme = ThemePresets.orbit.copy(named: "Round Trip")
+        var theme = ThemePresets.parallax.copy(named: "Round Trip")
         theme.cornerRadius = 14
         theme.background.kind = .gradient
         let decoded = try ThemeSpec.decodeFile(try theme.encodedFile())
@@ -97,19 +99,33 @@ final class ThemeManagerTests: XCTestCase {
 
     func testApplyPersistsAndReloads() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        XCTAssertEqual(m.spec, ThemePresets.orbit, "a fresh install starts on Orbit")
+        XCTAssertEqual(m.spec, ThemePresets.parallax, "a fresh install starts on Parallax")
         m.update { $0.cornerRadius = 9 }
         let reloaded = ThemeManager(defaults: defaults, directory: nil)
-        XCTAssertEqual(reloaded.spec.id, "orbit")
+        XCTAssertEqual(reloaded.spec.id, "parallax")
         XCTAssertEqual(reloaded.spec.cornerRadius, 9)
     }
 
-    func testRetiredActivePresetFallsBackToOrbit() throws {
-        var old = ThemePresets.orbit
+    func testRetiredActivePresetFallsBackToParallax() throws {
+        var old = ThemePresets.parallax
         old.id = "midnight"
         old.name = "Midnight"
         defaults.set(try JSONEncoder().encode(old), forKey: ThemeManager.Keys.active)
-        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).spec, ThemePresets.orbit)
+        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).spec, ThemePresets.parallax)
+    }
+
+    func testSavedOrbitThemeMovesToParallaxKeepingEdits() throws {
+        var old = ThemePresets.parallax
+        old.id = "orbit"
+        old.name = "Orbit"
+        old.cornerRadius = 4
+        old.dark[.accent] = RGBA(0x20B8CD)
+        defaults.set(try JSONEncoder().encode(old), forKey: ThemeManager.Keys.active)
+        let spec = ThemeManager(defaults: defaults, directory: nil).spec
+        XCTAssertEqual(spec.id, "parallax")
+        XCTAssertEqual(spec.name, "Parallax")
+        XCTAssertEqual(spec.cornerRadius, 4, "non-color edits survive the rename")
+        XCTAssertEqual(spec.dark[.accent], RGBA(0xB5A5FF), "the old teal accent is replaced")
     }
 
     func testDidChangeIsPosted() {
@@ -123,18 +139,18 @@ final class ThemeManagerTests: XCTestCase {
         let m = ThemeManager(defaults: defaults, directory: nil)
         m.update { $0.cornerRadius = 12 }
         XCTAssertFalse(m.activeMatchesSaved)
-        let saved = m.saveActive(as: "My Orbit")
-        XCTAssertNotEqual(saved.id, "orbit")
-        XCTAssertEqual(saved.name, "My Orbit")
+        let saved = m.saveActive(as: "My Parallax")
+        XCTAssertNotEqual(saved.id, "parallax")
+        XCTAssertEqual(saved.name, "My Parallax")
         XCTAssertTrue(m.isCustom(saved.id))
         XCTAssertTrue(m.activeMatchesSaved)
-        XCTAssertEqual(ThemePresets.orbit.cornerRadius, 10, "the preset itself is unchanged")
+        XCTAssertEqual(ThemePresets.parallax.cornerRadius, 10, "the preset itself is unchanged")
         // Saving again overwrites the custom theme instead of copying it.
         m.update { $0.cornerRadius = 2 }
         m.saveActive()
         XCTAssertEqual(m.customThemes.count, 1)
         XCTAssertEqual(m.customThemes.first?.cornerRadius, 2)
-        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).customThemes.map(\.name), ["My Orbit"])
+        XCTAssertEqual(ThemeManager(defaults: defaults, directory: nil).customThemes.map(\.name), ["My Parallax"])
     }
 
     func testDeletingActiveCustomThemeFallsBackToDefault() {
@@ -143,9 +159,9 @@ final class ThemeManagerTests: XCTestCase {
         let saved = m.saveActive(as: "Mine")
         m.delete(id: saved.id)
         XCTAssertTrue(m.customThemes.isEmpty)
-        XCTAssertEqual(m.spec, ThemePresets.orbit)
-        m.delete(id: "orbit")
-        XCTAssertNotNil(ThemePresets.preset(id: "orbit"), "presets can't be deleted")
+        XCTAssertEqual(m.spec, ThemePresets.parallax)
+        m.delete(id: "parallax")
+        XCTAssertNotNil(ThemePresets.preset(id: "parallax"), "presets can't be deleted")
     }
 
     func testExportEmbedsImageAndImportRestoresIt() throws {
@@ -186,7 +202,7 @@ final class ThemeManagerTests: XCTestCase {
 
     func testTokensFollowTheActiveTheme() {
         let m = ThemeManager(defaults: defaults, directory: nil)
-        var custom = ThemePresets.orbit.copy(named: "Accent")
+        var custom = ThemePresets.parallax.copy(named: "Accent")
         custom.dark[.accent] = RGBA(0x6EA8FF)
         custom.light[.accent] = RGBA(0x2558BA)
         m.apply(custom)
@@ -203,7 +219,7 @@ final class ThemeManagerTests: XCTestCase {
         let shared = ThemeManager.shared
         let before = shared.spec
         defer { shared.apply(before) }
-        shared.apply(ThemePresets.orbit)
+        shared.apply(ThemePresets.parallax)
         shared.update { $0.cornerRadius = 0; $0.fonts.uppercaseLabels = true; $0.density = .standard }
         XCTAssertEqual(Theme.Radius.control, 0)
         XCTAssertEqual(Theme.Radius.panel, 0)

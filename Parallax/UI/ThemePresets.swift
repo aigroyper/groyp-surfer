@@ -1,11 +1,13 @@
 import Foundation
 
-/// The theme that ships with Parallax (Orbit). Presets are read-only; editing one saves a custom copy.
+/// The theme that ships with Parallax (named Parallax; it was called Orbit before). Presets are read-only; editing one saves a custom copy.
 enum ThemePresets {
-    static let defaultID = "orbit"
+    static let defaultID = "parallax"
+    /// The default theme's old id. A saved active theme with it moves to Parallax, keeping its non-color edits.
+    static let legacyDefaultID = "orbit"
 
-    /// Ids of presets that no longer ship; a saved active theme with one of these falls back to Orbit.
-    static let retiredIDs: Set<String> = ["parallax", "parallax-soft", "midnight", "ember", "forest", "lavender",
+    /// Ids of presets that no longer ship; a saved active theme with one of these falls back to Parallax.
+    static let retiredIDs: Set<String> = ["parallax-soft", "midnight", "ember", "forest", "lavender",
                                           "paper", "terminal", "high-contrast"]
 
     // Base palettes: fill roles a theme leaves out, and the starting point for `palette(...)`.
@@ -55,9 +57,9 @@ enum ThemePresets {
         return p
     }
 
-    /// Soft graphite chrome with a teal accent, rounded corners, system type and serif replies:
+    /// Soft graphite chrome with a lavender accent, rounded corners, system type and serif replies:
     /// the inset-frame "AI browser" look.
-    static let orbit: ThemeSpec = {
+    static let parallax: ThemeSpec = {
         var fonts = ThemeFonts()
         fonts.display = .system
         fonts.body = .system
@@ -65,19 +67,19 @@ enum ThemePresets {
         fonts.reading = .systemSerif
         fonts.uppercaseLabels = false
         var dark = palette(dark: true, window: 0x161616, chrome: 0x202020, surface: 0x202020, raised: 0x2C2C2C, hover: 0x282828,
-                           text: 0xECECEA, secondary: 0xA6A6A3, tertiary: 0x8C8C89, accent: 0x20B8CD, accentMuted: 0x1797A8,
+                           text: 0xECECEA, secondary: 0xA6A6A3, tertiary: 0x8C8C89, accent: 0xB5A5FF, accentMuted: 0x9584E6,
                            strokeAlpha: 0.08, strongAlpha: 0.16)
         dark[.card] = RGBA(0xFFFFFF, alpha: 0.04)
         dark[.cardHover] = RGBA(0xFFFFFF, alpha: 0.07)
-        dark[.agentGlow] = RGBA(0x20B8CD)
+        dark[.agentGlow] = RGBA(0xB5A5FF)
         var light = palette(dark: false, window: 0xE9E9E6, chrome: 0xFBFBFA, surface: 0xFBFBFA, raised: 0xEDEDEA, hover: 0xF2F2EF,
-                            text: 0x1A1A19, secondary: 0x5B5B58, tertiary: 0x6E6E6A, accent: 0x0B6A78, accentMuted: 0x0F7E8E,
+                            text: 0x1A1A19, secondary: 0x5B5B58, tertiary: 0x6E6E6A, accent: 0x5B47C9, accentMuted: 0x6A57D6,
                             strokeAlpha: 0.08, strongAlpha: 0.16)
-        light[.agentGlow] = RGBA(0x0B6A78)
-        return ThemeSpec(id: defaultID, name: "Orbit", dark: dark, light: light, cornerRadius: 10, fonts: fonts)
+        light[.agentGlow] = RGBA(0x5B47C9)
+        return ThemeSpec(id: defaultID, name: "Parallax", dark: dark, light: light, cornerRadius: 10, fonts: fonts)
     }()
 
-    static let all: [ThemeSpec] = [orbit]
+    static let all: [ThemeSpec] = [parallax]
 
     static func preset(id: String) -> ThemeSpec? { all.first { $0.id == id } }
 }

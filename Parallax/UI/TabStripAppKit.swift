@@ -14,11 +14,14 @@ struct TitlebarButton: NSViewRepresentable {
     var onHover: (Bool) -> Void = { _ in }
     /// Right-click, for buttons with a menu (a tab group's chip).
     var onRightClick: ((NSEvent, NSView) -> Void)? = nil
+    /// True while the mouse is down inside the button, for a pressed look.
+    var onPressChange: (Bool) -> Void = { _ in }
     var action: () -> Void
 
     func makeNSView(context: Context) -> ButtonView {
         let view = ButtonView()
         view.onRightClick = onRightClick
+        view.onPressChange = onPressChange
         view.toolTip = help
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
@@ -39,6 +42,7 @@ struct TitlebarButton: NSViewRepresentable {
         view.enabled = enabled
         view.onHover = onHover
         view.onRightClick = onRightClick
+        view.onPressChange = onPressChange
         view.action = action
         TabDragGate.shared.register(view)
     }
@@ -53,6 +57,7 @@ struct TitlebarButton: NSViewRepresentable {
         static let identifier = NSUserInterfaceItemIdentifier("TitlebarButton")
         var onHover: ((Bool) -> Void)?
         var onRightClick: ((NSEvent, NSView) -> Void)?
+        var onPressChange: ((Bool) -> Void)?
         var action: (() -> Void)?
         var enabled = true {
             didSet { if enabled != oldValue { TitlebarDragExclusion.invalidate(window) } }
@@ -105,6 +110,13 @@ struct TitlebarButton: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             if event.modifierFlags.contains(.control), let onRightClick { onRightClick(event, self); return }
             armed = enabled
+            if armed { onPressChange?(true) }
+        }
+
+        /// Dragging off the button lifts the pressed look, and back on restores it, as AppKit buttons do.
+        override func mouseDragged(with event: NSEvent) {
+            guard armed else { return }
+            onPressChange?(bounds.contains(convert(event.locationInWindow, from: nil)))
         }
 
         override func rightMouseDown(with event: NSEvent) {
@@ -114,6 +126,7 @@ struct TitlebarButton: NSViewRepresentable {
         override func mouseUp(with event: NSEvent) {
             guard armed else { return }
             armed = false
+            onPressChange?(false)
             let inside = bounds.contains(convert(event.locationInWindow, from: nil))
             if inside { action?() }
         }

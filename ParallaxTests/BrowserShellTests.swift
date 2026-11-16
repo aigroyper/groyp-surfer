@@ -381,9 +381,17 @@ final class TabDragGestureTests: XCTestCase {
         window.orderBack(nil)
         defer { window.orderOut(nil) }
 
+        // A tab's close button only shows while the pointer is on the tab, so hover the active tab's.
         var buttons: [NSView] = []
         for _ in 0..<30 {
             host.layoutSubtreeIfNeeded()
+            for case let close as TitlebarButton.ButtonView in subviews(of: host) where close.toolTip == "Close Tab (⌘W)" {
+                if let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: window.windowNumber, context: nil,
+                                                      eventNumber: 0, trackingNumber: 0, userData: nil) {
+                    close.mouseEntered(with: enter)
+                }
+            }
             buttons = subviews(of: host).filter { $0.identifier == TitlebarButton.ButtonView.identifier && $0.alphaValue > 0.5 }
             if buttons.count >= 2 { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -404,7 +412,12 @@ final class TabDragGestureTests: XCTestCase {
             XCTAssertFalse(TabDragGate.shared.claims(down), "a strip button was claimed as a tab drag")
         }
 
-        let close = try XCTUnwrap(inStrip.filter { $0.bounds.width < 20 }.max { lhs, rhs in
+        // Let the hover show the close button (and make it clickable) before clicking it.
+        for _ in 0..<5 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let close = try XCTUnwrap(inStrip.filter { $0.toolTip == "Close Tab (⌘W)" }.max { lhs, rhs in
             lhs.convert(NSPoint.zero, to: nil).x < rhs.convert(NSPoint.zero, to: nil).x
         })
         click(close, in: window)

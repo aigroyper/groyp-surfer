@@ -31,6 +31,27 @@ final class UIPanelAndTabMetricsTests: XCTestCase {
         XCTAssertLessThan(with, without)
     }
 
+    func testHoverCardSitsDirectlyUnderItsTab() {
+        let tab = CGRect(x: 300, y: 6, width: 200, height: 30)
+        let o = TabHoverCard.origin(below: tab, in: CGSize(width: 1200, height: 800))
+        XCTAssertEqual(o.x, 300, "flush with the tab's left edge")
+        XCTAssertEqual(o.y, 40, "just under the tab")
+    }
+
+    func testHoverCardNamesTheBareHost() {
+        XCTAssertEqual(TabHoverCard.site(of: URL(string: "https://x.com/home")!), "x.com")
+        XCTAssertEqual(TabHoverCard.site(of: URL(string: "https://www.wikipedia.org/")!), "wikipedia.org")
+        XCTAssertEqual(TabHoverCard.site(of: URL(string: "http://localhost:3000/settings")!), "localhost")
+    }
+
+    func testHoverCardStaysInsideTheWindow() {
+        let window = CGSize(width: 800, height: 600)
+        let right = TabHoverCard.origin(below: CGRect(x: 700, y: 6, width: 90, height: 30), in: window)
+        XCTAssertEqual(right.x + TabHoverCard.width, window.width - 8)
+        let left = TabHoverCard.origin(below: CGRect(x: -20, y: 6, width: 90, height: 30), in: window)
+        XCTAssertEqual(left.x, 8)
+    }
+
     func testUnmeasuredStripUsesFullWidth() {
         XCTAssertEqual(TabMetrics.openWidth(available: 0, openCount: 5, pinnedCount: 0), TabMetrics.openWidth)
     }

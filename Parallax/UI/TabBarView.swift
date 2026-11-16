@@ -264,7 +264,12 @@ private struct TabPill: View {
     let isSelected: Bool
     let isDragging: Bool
     @State private var hovering = false
+    /// Tracked apart from `hovering`: the title's drag handle reports an exit when the pointer
+    /// moves onto the close button, and the tab should still count as hovered there.
+    @State private var closeHovering = false
     @State private var frame: CGRect = .zero
+
+    private var tabHovered: Bool { hovering || closeHovering }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -276,7 +281,7 @@ private struct TabPill: View {
                     if !tab.isPinned {
                         Text(tab.displayTitle)
                             .font(.ui(TypeScale.body, .regular))
-                            .foregroundStyle(isSelected || hovering ? Theme.text : Theme.textSecondary)
+                            .foregroundStyle(isSelected || tabHovered ? Theme.text : Theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -342,25 +347,19 @@ private struct TabPill: View {
                         }
                     }
                     if !tab.isPinned {
-                        TitlebarButton(help: "Close Tab (⌘W)") { store.closeTab(tab) }
-                            .frame(width: 16, height: 16)
-                            .overlay {
-                                Icon(.x, size: 10)
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .allowsHitTesting(false)
-                            }
+                        TabCloseButton(hovering: $closeHovering) { store.closeTab(tab) }
                             .opacity(showsClose ? 1 : 0)
                             .allowsHitTesting(showsClose)
                     }
                 }
                 .padding(.leading, 4)
-                .padding(.trailing, tab.isPinned ? 8 : 6)
+                .padding(.trailing, tab.isPinned ? 8 : 4)
             }
         }
         .frame(width: width, height: TabMetrics.tabHeight)
         // Selected: a raised, softly outlined pill. Others are bare text that lifts on hover.
         .background(
-            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))
+            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised : (tabHovered ? Theme.surfaceHover : .clear))
         )
         .overlay(Theme.cardShape.strokeBorder(isSelected ? Theme.stroke : .clear))
         // A grouped tab carries its group's color along the bottom edge, as Chrome's group line.
@@ -372,7 +371,7 @@ private struct TabPill: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
-        .onChange(of: hovering) { _, now in store.hoverTab(now ? tab : nil, frame: frame) }
+        .onChange(of: tabHovered) { _, now in store.hoverTab(now ? tab : nil, frame: frame) }
         .onChange(of: isDragging) { _, dragging in if dragging { store.hoverTab(nil, frame: frame) } }
         .contextMenu {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
@@ -385,16 +384,44 @@ private struct TabPill: View {
             Button("Close Tab") { store.closeTab(tab) }
         }
         .shadow(color: isDragging ? Theme.shadowSmall.color : .clear, radius: isDragging ? 5 : 0, y: 1)
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.12), value: tabHovered)
     }
 
-    /// Close shows on the active tab always, and on others when hovered and wide enough.
-    private var showsClose: Bool { isSelected || (hovering && width >= TabMetrics.closeButtonMinWidth) }
+    /// Close shows only while the pointer is on the tab. A narrow inactive tab leaves it out
+    /// to keep room for the title, as Chrome does; the active tab always offers it on hover.
+    private var showsClose: Bool { tabHovered && (isSelected || width >= TabMetrics.closeButtonMinWidth) }
 
     private var showsAudio: Bool { !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) }
 
     /// A blank new tab has no glyph, including one you came back to. Loading and other pages do.
     private var showsIcon: Bool { !tab.isStartPage || tab.internalPage != nil }
+}
+
+/// A tab's close button: a bare X that gets a background under the pointer and a stronger one
+/// while pressed. The shape follows the theme's control radius (square at radius 0).
+private struct TabCloseButton: View {
+    @Binding var hovering: Bool
+    let action: () -> Void
+    @State private var pressed = false
+
+    var body: some View {
+        TitlebarButton(help: "Close Tab (⌘W)",
+                       onHover: { hovering = $0; if !$0 { pressed = false } },
+                       onPressChange: { pressed = $0 },
+                       action: action)
+            .frame(width: 22, height: 22)
+            .background(Theme.controlShape.fill(fill).allowsHitTesting(false))
+            .overlay {
+                Icon(.x, size: 12)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var fill: Color {
+        if pressed { return Theme.text.opacity(0.18) }
+        return hovering ? Theme.text.opacity(0.09) : .clear
+    }
 }
 
 /// Holds a menu action for the life of the menu. `NSMenuItem.target` does not retain.
@@ -436,58 +463,95 @@ struct TabIcon: View {
     }
 }
 
-/// Chrome's tab hover card: title, site, a picture of the page, and whether it is sleeping.
+/// Chrome's tab hover card, shown right under the hovered tab: the title, the site, a picture of
+/// an inactive page, and a footer with the tab's memory use (or that it is sleeping).
 struct TabHoverCard: View {
     @ObservedObject var tab: BrowserTab
     let isSelected: Bool
 
+    static let width: CGFloat = 240
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(tab.displayTitle)
                     .font(.ui(TypeScale.footnote, .semibold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let site = siteText {
                     Text(site)
-                        .font(.dataMono(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                if tab.isAsleep {
-                    Label("Sleeping to save memory", icon: .moon)
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textSecondary)
-                } else if let bytes = TabMemory.footprint(of: tab) {
-                    Text("Memory usage: \(TabMemory.format(bytes))")
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(bytes > TabMemory.warningBytes ? Theme.warning : Theme.textSecondary)
-                }
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.top, 11)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if !isSelected, let image = tab.previewImage {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 260, height: 150, alignment: .top)
+                    .frame(width: Self.width, height: 135, alignment: .top)
                     .clipped()
                     .opacity(tab.isAsleep ? 0.6 : 1)
             }
+            if let footer {
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+                footer
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.text.opacity(0.03))
+            }
         }
-        .frame(width: 260, alignment: .leading)
+        .frame(width: Self.width, alignment: .leading)
         .background(Theme.surfaceRaised)
         .clipShape(Theme.cardShape)
-        .overlay(Theme.cardShape.strokeBorder(Theme.strokeStrong))
+        .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
         .themeShadow()
         .allowsHitTesting(false)
+    }
+
+    private var footer: AnyView? {
+        if tab.isAsleep {
+            return AnyView(row(.moon, "Sleeping to save memory", Theme.textSecondary))
+        }
+        guard let bytes = TabMemory.footprint(of: tab) else { return nil }
+        return AnyView(row(.gauge, "Memory usage: \(TabMemory.format(bytes))",
+                           bytes > TabMemory.warningBytes ? Theme.warning : Theme.textSecondary))
+    }
+
+    private func row(_ icon: Lucide, _ text: String, _ color: Color) -> some View {
+        HStack(spacing: 7) {
+            Icon(icon, size: 12)
+            Text(text).font(.ui(TypeScale.caption))
+        }
+        .foregroundStyle(color)
     }
 
     private var siteText: String? {
         if let page = tab.internalPage { return page.url.absoluteString }
         guard let url = tab.displayURL else { return nil }
-        return HostDisplay.string(for: url)
+        return Self.site(of: url)
+    }
+
+    /// The site as Chrome's card names it: the bare host ("x.com"), without "www.".
+    /// Pages with no host (files, data URLs) show their full address.
+    static func site(of url: URL) -> String {
+        guard let host = url.host(percentEncoded: false), !host.isEmpty else { return HostDisplay.string(for: url) }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// Top-left corner for the card in window coordinates: flush with the tab's left edge and just
+    /// under it, pulled in from the window's right edge so it never spills out.
+    static func origin(below tab: CGRect, in window: CGSize, gap: CGFloat = 4, margin: CGFloat = 8) -> CGPoint {
+        let maxX = max(margin, window.width - width - margin)
+        return CGPoint(x: min(max(margin, tab.minX), maxX), y: tab.maxY + gap)
     }
 }
 

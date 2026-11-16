@@ -71,8 +71,22 @@ final class ThemeManager {
         self.directory = directory
         let decoder = JSONDecoder()
         let active = defaults.data(forKey: Keys.active).flatMap { try? decoder.decode(ThemeSpec.self, from: $0) }
-        tokens = ThemeTokens(spec: active.flatMap { ThemePresets.retiredIDs.contains($0.id) ? nil : $0 } ?? ThemePresets.orbit)
+        tokens = ThemeTokens(spec: active.flatMap(Self.migrate) ?? ThemePresets.parallax)
         customThemes = defaults.data(forKey: Keys.custom).flatMap { try? decoder.decode([ThemeSpec].self, from: $0) } ?? []
+    }
+
+    /// Maps a saved active theme onto the themes that ship now. Retired presets fall back to the default;
+    /// the default's old "Orbit" id becomes Parallax, keeping edits like corner radius or fonts but
+    /// taking Parallax's colors, since the old accent is what the rename replaced.
+    static func migrate(_ saved: ThemeSpec) -> ThemeSpec? {
+        if ThemePresets.retiredIDs.contains(saved.id) { return nil }
+        guard saved.id == ThemePresets.legacyDefaultID else { return saved }
+        var s = saved
+        s.id = ThemePresets.parallax.id
+        s.name = ThemePresets.parallax.name
+        s.dark = ThemePresets.parallax.dark
+        s.light = ThemePresets.parallax.light
+        return s
     }
 
     static var defaultDirectory: URL? {
@@ -134,7 +148,7 @@ final class ThemeManager {
         guard let theme = customThemes.first(where: { $0.id == id }) else { return }
         customThemes.removeAll { $0.id == id }
         persistCustom()
-        if spec.id == id { apply(ThemePresets.orbit) }
+        if spec.id == id { apply(ThemePresets.parallax) }
         if let file = theme.background.imageFile, !allThemes.contains(where: { $0.background.imageFile == file }),
            spec.background.imageFile != file, let directory {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))

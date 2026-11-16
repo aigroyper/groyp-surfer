@@ -65,12 +65,19 @@ struct BrowserWindowView: View {
                     .id(target.id)
             }
         }
+        // The tab's frame is in window coordinates, so the card's layer ignores the title-bar
+        // safe area too; otherwise it lands a title bar's height below the tab.
         .overlay(alignment: .topLeading) {
-            if let card = store.hoverCard, let tab = store.tabs.first(where: { $0.id == card.id }) {
-                TabHoverCard(tab: tab, isSelected: tab.id == store.selectedID)
-                    .offset(x: max(8, card.frame.minX), y: card.frame.maxY + 6)
-                    .transition(.opacity)
+            GeometryReader { geo in
+                if let card = store.hoverCard, let tab = store.tabs.first(where: { $0.id == card.id }) {
+                    let origin = TabHoverCard.origin(below: card.frame, in: geo.size)
+                    TabHoverCard(tab: tab, isSelected: tab.id == store.selectedID)
+                        .offset(x: origin.x, y: origin.y)
+                        .transition(.opacity)
+                }
             }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
         .animation(.easeOut(duration: 0.12), value: store.hoverCard?.id)
         .overlay(alignment: .bottom) {
