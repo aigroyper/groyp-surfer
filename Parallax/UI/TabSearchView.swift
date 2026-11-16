@@ -9,8 +9,9 @@ struct HistorySuggestions: View {
         let matches = store.historySuggestions()
         VStack(spacing: 0) {
             ForEach(Array(matches.enumerated()), id: \.element.id) { index, entry in
+                let openTab = store.openTab(showing: entry.url) != nil
                 HStack(spacing: 10) {
-                    Image(systemName: store.isBookmarked(entry.url) ? "star.fill" : "clock")
+                    Image(systemName: openTab ? "square.on.square" : (store.isBookmarked(entry.url) ? "star.fill" : "clock"))
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textTertiary)
                         .frame(width: 16)
@@ -25,6 +26,13 @@ struct HistorySuggestions: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if openTab {
+                        Text("Switch to Tab")
+                            .spaceLabel(9.5, tracking: 1.2)
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                    }
                 }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)

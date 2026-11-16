@@ -1,0 +1,43 @@
+import SwiftUI
+
+/// Settings ▸ Privacy: tracking prevention, Global Privacy Control, autoplay, clearing data.
+struct PrivacySettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @Binding var modal: SettingsModal?
+
+    var body: some View {
+        SettingsCard(title: "Clear browsing data",
+                     footer: "Removes history, cookies, cache or the download list for a time range in this profile.") {
+            SettingsRow(title: "Clear browsing data", detail: "⇧⌘⌫") {
+                Button("Clear…") { store.showClearBrowsingData() }
+                    .buttonStyle(SettingsButtonStyle())
+            }
+        }
+        SettingsCard(title: "Tracking",
+                     footer: "Prevent cross-site tracking is WebKit’s tracking prevention, the same switch as in Safari. It blocks third-party cookies and limits how long trackers can keep data. Turning it off allows third-party cookies, which some older sign-in and embed flows need. Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load.") {
+            ToggleRow(title: "Prevent cross-site tracking (blocks third-party cookies)", isOn: $settings.preventCrossSiteTracking)
+            RowDivider()
+            ToggleRow(title: "Send Global Privacy Control", isOn: $settings.sendGlobalPrivacyControl)
+            RowDivider()
+            SettingsRow(title: "Always use secure connections", detail: "Addresses are upgraded to HTTPS. A site you allow on HTTP is listed under Sites.") {
+                Text("On").font(.ui(TypeScale.footnote, .semibold)).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        SettingsCard(title: "Media",
+                     footer: "When on, sites can still play muted video on their own, but sound waits until you click. Allow or block a single site from the site info button in the address bar.") {
+            ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)
+        }
+        SettingsCard(title: "Secure DNS",
+                     footer: "WebKit looks up addresses through macOS, so Parallax can’t pick its own DNS server the way Chrome does. To encrypt lookups for every app, install an encrypted DNS profile from your DNS provider (Cloudflare, NextDNS, Quad9) or turn on iCloud Private Relay.") {
+            SettingsRow(title: "Uses the Mac’s DNS settings") {
+                Button("Open Network Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(SettingsButtonStyle())
+            }
+        }
+    }
+}

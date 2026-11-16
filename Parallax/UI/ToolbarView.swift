@@ -22,6 +22,12 @@ struct ToolbarView: View {
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
+            if !tab.isStartPage, tab.internalPage == nil, tab.readerAvailable || tab.readerArticle != nil {
+                ChromeButton(symbol: tab.readerArticle != nil ? "doc.plaintext.fill" : "doc.plaintext",
+                             help: tab.readerArticle != nil ? "Hide Reader (⇧⌘R)" : "Show Reader (⇧⌘R)") {
+                    store.toggleReader()
+                }
+            }
             if let bookmarks = store.bookmarks, !tab.isStartPage, tab.internalPage == nil {
                 BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
             }
@@ -99,8 +105,10 @@ struct AddressBar: View {
     @ObservedObject var tab: BrowserTab
     @State private var text = ""
     @FocusState private var focused: Bool
+    /// The inline completion on screen: what was typed and the full address shown.
+    @State private var inlineCompleted: (base: String, full: String)?
 
-    private var classification: AddressInput { InputClassifier.classify(text) }
+    private var classification: AddressInput { InputClassifier.classify(inlineCompleted?.full ?? text) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -120,6 +128,9 @@ struct AddressBar: View {
                 .onSubmit(submit)
                 .onKeyPress(.downArrow) { moveSuggestion(1); return .handled }
                 .onKeyPress(.upArrow) { moveSuggestion(-1); return .handled }
+                // Delete removes the selected completion. The typed text is unchanged, so no onChange runs.
+                .onKeyPress(.delete) { inlineCompleted = nil; return .ignored }
+                .onKeyPress(.deleteForward) { inlineCompleted = nil; return .ignored }
                 .onExitCommand {
                     text = displayText
                     focused = false
@@ -149,16 +160,25 @@ struct AddressBar: View {
         .shadow(color: focused ? Theme.accentInk.opacity(0.10) : .clear, radius: 8)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        .onAppear { text = displayText }
+        .onAppear {
+            text = displayText
+            AddressFieldMenu.install()
+        }
         .onChange(of: tab.id) { _, _ in text = displayText }
         .onChange(of: tab.displayURL) { _, _ in if !focused { text = displayText } }
         .onChange(of: store.internalPage) { _, _ in if !focused { text = displayText } }
-        .onChange(of: text) { _, value in
+        .onChange(of: text) { old, value in
             store.addressDraft = value
             store.suggestionIndex = -1
+            inlineCompleted = nil
+            // Only typing at the end completes. Deleting, or editing in the middle, does not.
+            if focused, value.count > old.count, value.hasPrefix(old) {
+                DispatchQueue.main.async { applyInlineCompletion(typed: value) }
+            }
         }
         .onChange(of: focused) { _, isFocused in
             store.addressFocused = isFocused
+            if isFocused { AddressFieldMenu.focusedStore = store }
             if !isFocused {
                 store.suggestionIndex = -1
                 if text.isEmpty || store.internalPage != nil { text = displayText }
@@ -190,7 +210,28 @@ struct AddressBar: View {
         }
     }
 
+    /// The window's field editor while it is editing this address field.
+    private var fieldEditor: NSTextView? {
+        guard focused, let editor = store.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor
+    }
+
+    /// Fills in the rest of the best match after the caret and selects it, so the next key
+    /// replaces it and Return accepts it (Chrome's inline autocomplete).
+    private func applyInlineCompletion(typed: String) {
+        guard focused, text == typed, let editor = fieldEditor, editor.string == typed,
+              editor.selectedRange() == NSRange(location: (typed as NSString).length, length: 0),
+              let tail = store.inlineCompletion(for: typed) else { return }
+        editor.string = typed + tail
+        inlineCompleted = (typed, typed + tail)
+        editor.setSelectedRange(NSRange(location: (typed as NSString).length, length: (tail as NSString).length))
+    }
+
     private func submit() {
+        // An inline completion lives only in the field editor until editing ends.
+        // The field editor is gone by the time Return reaches here, so the completion is kept aside.
+        if let completed = inlineCompleted, completed.base == text { text = completed.full }
+        inlineCompleted = nil
         let suggestions = store.historySuggestions()
         if suggestions.indices.contains(store.suggestionIndex) {
             store.chooseSuggestion(suggestions[store.suggestionIndex])
@@ -204,8 +245,11 @@ struct AddressBar: View {
         focused = false
     }
 
+    private var siteSearch: SiteSearch? { SiteSearch.match(text, in: store.settings.siteSearches)?.search }
+
     private var submitHint: String? {
         guard text != displayText else { return nil }
+        if let siteSearch { return "↩ Search \(siteSearch.name)" }
         switch classification {
         case .navigate: return "↩ Open"
         case .prompt: return "↩ Search \(store.settings.searchEngine.label)"
@@ -225,11 +269,15 @@ struct AddressBar: View {
 
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
+            if siteSearch != nil {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.text)
+            } else {
             switch classification {
             case .prompt: Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
             case .navigate: Image(systemName: "globe").foregroundStyle(Theme.textSecondary)
             case .rejected: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.danger)
             case .empty: EmptyView()
+            }
             }
         } else if let url = tab.displayURL {
             if SiteHost.key(for: url) != nil {

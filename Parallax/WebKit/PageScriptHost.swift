@@ -37,6 +37,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     func applySettings() {
         let key = [
             settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
+            settings.sendGlobalPrivacyControl,
         ].map { $0 ? "1" : "0" }.joined()
         if key == appliedScriptKey { return }
         appliedScriptKey = key
@@ -47,6 +48,9 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(SelectionQuote.pageScript)
         contentController.addUserScript(PagePaint.pageScript)
         contentController.addUserScript(FocusedVideo.pageScript)
+        if settings.sendGlobalPrivacyControl {
+            contentController.addUserScript(PrivacyControls.gpcScript)
+        }
         if settings.blockYouTubeAds {
             contentController.addUserScript(YouTubeAdBlock.pageScript)
         }

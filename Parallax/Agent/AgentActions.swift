@@ -236,7 +236,7 @@ enum AgentActions {
             case .tab(let tab): tab
             }
         }
-        var webView: WKWebView { tab.webView }
+        @MainActor var webView: WKWebView { tab.webView }
     }
 
     /// A tab id, 1-based index, or the selected tab. The assistant column is not a surface.

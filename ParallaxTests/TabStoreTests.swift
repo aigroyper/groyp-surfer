@@ -66,7 +66,7 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
         XCTAssertFalse(suffix.contains("Parallax"))
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource])
+        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource, PrivacyControls.gpcScript.source])
     }
 
     func testLoadWaitsUntilTheWebViewHasAFrame() {

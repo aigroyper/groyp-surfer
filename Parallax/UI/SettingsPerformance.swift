@@ -1,0 +1,107 @@
+import SwiftUI
+
+/// One choice in the "Sleep inactive tabs" control.
+struct SleepChoice: Identifiable, Hashable {
+    let minutes: Int
+    var id: Int { minutes }
+    var label: String {
+        switch minutes {
+        case 0: "Never"
+        case let m where m < 60: "\(m) min"
+        case 60: "1 hour"
+        default: "\(minutes / 60) hours"
+        }
+    }
+    static let all = BrowserSettings.sleepChoices.map(SleepChoice.init)
+}
+
+/// Settings ▸ Performance: Chrome's Memory Saver (tab sleeping), keep-awake sites, memory warnings.
+struct PerformanceSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @State private var newSite = ""
+
+    var body: some View {
+        SettingsCard(title: "Memory Saver",
+                     footer: "A tab you haven’t looked at for this long is unloaded to free memory. Its address, back and forward pages, and scroll position are kept, and it loads again when you click it. Tabs playing sound never sleep. When macOS runs low on memory, background tabs sleep right away.") {
+            SettingsRow(title: "Sleep inactive tabs after") {
+                SegmentedChoice(options: SleepChoice.all, label: \.label,
+                                selection: Binding(get: { SleepChoice(minutes: settings.sleepTabsAfterMinutes) },
+                                                   set: { settings.sleepTabsAfterMinutes = $0.minutes }))
+            }
+            RowDivider()
+            SettingsRow(title: "Sleeping now", detail: "Tabs in every window whose pages are unloaded.") {
+                HStack(spacing: 12) {
+                    Text("\(sleepingCount)")
+                        .font(.dataMono(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                    Button("Sleep Background Tabs Now") {
+                        for window in store.app?.stores ?? [store] { window.sleepIdleTabs(force: true) }
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            RowDivider()
+            ToggleRow(title: "Warn when a tab uses a lot of memory", isOn: $settings.memoryWarnings)
+            RowDivider()
+            SettingsRow(title: "Task Manager", detail: "Every tab’s memory and state. Sleep a tab from there.") {
+                Button("Open Task Manager") { store.showTaskManager() }
+                    .buttonStyle(SettingsButtonStyle())
+            }
+        }
+        SettingsCard(title: "Always keep these sites active",
+                     footer: "Tabs on these sites, and on their subdomains, never sleep.") {
+            ForEach(settings.keepAwakeSites, id: \.self) { site in
+                SettingsRow(title: site) {
+                    Button("Remove") { settings.keepAwakeSites.removeAll { $0 == site } }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+                RowDivider()
+            }
+            HStack(spacing: 10) {
+                TextField("example.com", text: $newSite)
+                    .textFieldStyle(.plain)
+                    .font(.dataMono(TypeScale.footnote))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .overlay(Rectangle().strokeBorder(Theme.stroke))
+                    .onSubmit(add)
+                Button("Add") { add() }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(Self.siteKey(newSite) == nil)
+                if let current = currentSite, !settings.keepAwakeSites.contains(current) {
+                    Button("Add \(current)") { settings.keepAwakeSites.append(current) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var sleepingCount: Int {
+        (store.app?.stores ?? [store]).reduce(0) { $0 + $1.tabs.filter(\.isAsleep).count }
+    }
+
+    private var currentSite: String? {
+        guard let tab = store.app?.stores.lazy.compactMap(\.selectedTab).first(where: { $0.internalPage == nil && !$0.isStartPage })
+                ?? store.tabs.first(where: { $0.internalPage == nil && !$0.isStartPage }) else { return nil }
+        return SiteHost.key(for: tab.url ?? tab.displayURL)
+    }
+
+    private func add() {
+        guard let key = Self.siteKey(newSite) else { return }
+        if !settings.keepAwakeSites.contains(key) { settings.keepAwakeSites.append(key) }
+        newSite = ""
+    }
+
+    /// "https://www.Example.com/x" → "example.com". Nil for text that is not a host.
+    static func siteKey(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(" ") else { return nil }
+        let url = URL(string: text.contains("://") ? text : "https://\(text)")
+        guard let host = url?.host(), host.contains(".") || host == "localhost" else { return nil }
+        return SiteHost.stripWWW(host.lowercased())
+    }
+}

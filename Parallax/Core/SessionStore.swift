@@ -18,6 +18,8 @@ struct SessionSnapshot: Codable, Equatable {
         var trailIndex: Int
         /// Opaque WebKit session (back-forward list and scroll). Nil when the trail alone is enough.
         var interaction: Data?
+        /// The tab's group, repeated on each of its tabs. Nil for an ungrouped tab.
+        var group: TabGroup?
 
         init(url: URL, title: String, pinned: Bool = false, trail: [Entry] = [], trailIndex: Int = 0, interaction: Data? = nil) {
             self.url = url
@@ -29,7 +31,7 @@ struct SessionSnapshot: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case url, title, pinned, trail, trailIndex, interaction
+            case url, title, pinned, trail, trailIndex, interaction, group
         }
 
         init(from decoder: Decoder) throws {
@@ -40,6 +42,7 @@ struct SessionSnapshot: Codable, Equatable {
             trail = try c.decodeIfPresent([Entry].self, forKey: .trail) ?? []
             trailIndex = try c.decodeIfPresent(Int.self, forKey: .trailIndex) ?? 0
             interaction = try c.decodeIfPresent(Data.self, forKey: .interaction)
+            group = try? c.decodeIfPresent(TabGroup.self, forKey: .group)
         }
 
         func encode(to encoder: Encoder) throws {
@@ -50,6 +53,7 @@ struct SessionSnapshot: Codable, Equatable {
             try c.encode(trail, forKey: .trail)
             try c.encode(trailIndex, forKey: .trailIndex)
             try c.encodeIfPresent(interaction, forKey: .interaction)
+            try c.encodeIfPresent(group, forKey: .group)
         }
     }
 
@@ -101,8 +105,10 @@ struct SessionStore {
             return SessionSnapshot.Entry(url: url, title: entry.title)
         }
         let index = trail.indices.contains(tab.trailIndex) ? tab.trailIndex : max(0, trail.count - 1)
-        return SessionSnapshot.Tab(url: url, title: tab.title, pinned: tab.pinned, trail: trail,
-                                    trailIndex: trail.isEmpty ? 0 : index, interaction: tab.interaction)
+        var clean = SessionSnapshot.Tab(url: url, title: tab.title, pinned: tab.pinned, trail: trail,
+                                        trailIndex: trail.isEmpty ? 0 : index, interaction: tab.interaction)
+        clean.group = tab.pinned ? nil : tab.group
+        return clean
     }
 
     /// Only http(s) URLs are persisted, with any embedded `user:password@` credentials removed.

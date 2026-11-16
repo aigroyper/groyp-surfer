@@ -7,7 +7,8 @@ import Combine
 @MainActor
 final class BrowserTab: ObservableObject, Identifiable {
     let id = UUID()
-    let webView: WKWebView
+    /// Replaced by an empty web view when the tab goes to sleep, so the page's memory is freed.
+    @Published private(set) var webView: WKWebView
 
     @Published private(set) var title: String
     @Published private(set) var url: URL?
@@ -38,6 +39,8 @@ final class BrowserTab: ObservableObject, Identifiable {
     private(set) var handedLoadToWebKit = false
 
     @Published private(set) var isPinned = false
+    /// The tab group this tab belongs to in its window. Set by `TabStore`.
+    @Published var groupID: UUID?
     /// This tab shows a browser page (`parallax://settings`, `history`, `downloads`).
     /// Whatever web page was here stays loaded underneath. Set through `TabStore.open` and
     /// `closeInternalPage`, so the window updates with it.
@@ -47,6 +50,16 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var isAudible = false
     /// The link under the pointer, shown in the window's status bubble. Nil when none.
     @Published private(set) var hoveredLink: String?
+    /// The article shown in Reader over this page. Cleared when the page changes.
+    @Published var readerArticle: ReaderArticle?
+    /// This page looks like an article, so the address bar offers Reader.
+    @Published var readerAvailable = false
+    /// The page was unloaded to save memory (Chrome's Memory Saver). Selecting the tab reloads it.
+    @Published private(set) var isAsleep = false
+    /// When this tab was last the selected one. Idle tabs go to sleep after a while.
+    var lastActiveAt = Date()
+    /// A picture of the page taken when the tab was last on screen, for the tab hover card.
+    @Published var previewImage: NSImage?
 
     /// Invoked whenever persisted state (URL/title) changes.
     var onSessionRelevantChange: (() -> Void)?
@@ -90,7 +103,8 @@ final class BrowserTab: ObservableObject, Identifiable {
     init(pendingURL: URL? = nil, title: String = "", pinned: Bool = false,
          trail: [SessionSnapshot.Entry] = [], trailIndex: Int = 0, interaction: Data? = nil,
          configuration: WKWebViewConfiguration? = nil, host: TabHost?) {
-        self.webView = WebViewFactory.makeWebView(configuration: configuration ?? host?.makeWebViewConfiguration())
+        let webView = WebViewFactory.makeWebView(configuration: configuration ?? host?.makeWebViewConfiguration())
+        self.webView = webView
         self.title = title
         self.pendingURL = pendingURL
         self.isPinned = pinned
@@ -99,13 +113,14 @@ final class BrowserTab: ObservableObject, Identifiable {
         if trail.count > 1 {
             self.fallbackTrail = trail
             self.fallbackIndex = trail.indices.contains(trailIndex) ? trailIndex : trail.count - 1
-            self.webView.allowsBackForwardNavigationGestures = false
+            webView.allowsBackForwardNavigationGestures = false
         }
         self.controller = TabWebController(host: host)
         controller.tab = self
         webView.navigationDelegate = controller
         webView.uiDelegate = controller
         observe()
+        installDropHandler()
         refreshHistoryButtons()
     }
 
@@ -159,6 +174,7 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// tab is created already pointed at a URL (Open in New Tab). The default is true only
     /// while the new-tab page is what's on screen.
     func load(_ url: URL, fromNewTab: Bool? = nil) {
+        if url.isFileURL, allowsFileNavigation(url) { loadFile(url); return }
         if fromNewTab ?? isStartPage { canReturnToNewTab = true }
         let replaceParkedPage = coveringWithStartPage && webView.backForwardList.currentItem != nil
         coveringWithStartPage = false
@@ -178,10 +194,64 @@ final class BrowserTab: ObservableObject, Identifiable {
         onSessionRelevantChange?()
     }
 
+    // MARK: Local files (⌘O, drag and drop)
+
+    /// The file the person opened in this tab. Only this file may load as a `file:` page.
+    private(set) var openedFile: URL?
+    /// Files just dropped on the page. WebKit's own drop handling navigates to them.
+    private var droppedFiles: [URL] = []
+
+    /// Opens a file the person chose. WebKit gets read access to that one file only.
+    func loadFile(_ file: URL) {
+        let file = file.standardizedFileURL
+        if isStartPage { canReturnToNewTab = true }
+        coveringWithStartPage = false
+        openedFile = file
+        pendingURL = nil
+        requestedURL = file
+        loadError = nil
+        mainFramePainted = false
+        loadRequestCount += 1
+        handedLoadToWebKit = true
+        webView.loadFileURL(file, allowingReadAccessTo: file)
+        refreshHistoryButtons()
+        onSessionRelevantChange?()
+    }
+
+    func allowsFileNavigation(_ url: URL) -> Bool {
+        guard url.isFileURL, let openedFile else { return false }
+        return Self.sameFile(url, openedFile)
+    }
+
+    /// A dropped file the page did not take. Returns true when it is one, and opens it properly.
+    func takeDroppedFileNavigation(_ url: URL) -> Bool {
+        guard url.isFileURL, let match = droppedFiles.first(where: { Self.sameFile($0, url) }) else { return false }
+        droppedFiles.removeAll()
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.loadFile(match) } }
+        return true
+    }
+
+    func noteDroppedFiles(_ urls: [URL]) {
+        droppedFiles = urls
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            MainActor.assumeIsolated { self?.droppedFiles.removeAll() }
+        }
+    }
+
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        a.standardizedFileURL.path(percentEncoded: false) == b.standardizedFileURL.path(percentEncoded: false)
+    }
+
+    private func installDropHandler() {
+        (webView as? ParallaxWebView)?.onFileDrop = { [weak self] urls in self?.noteDroppedFiles(urls) }
+    }
+
     /// The main frame started a new navigation. The progress line comes back until the next paint.
     func noteProvisionalNavigation() {
         mainFramePainted = false
         hoveredLink = nil
+        if readerArticle != nil { readerArticle = nil }
+        if readerAvailable { readerAvailable = false }
     }
 
     func setHoveredLink(_ link: String?) {
@@ -247,12 +317,21 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.bounds.width > 1 && webView.bounds.height > 1
     }
 
+    /// A request for a load the browser starts, with `Sec-GPC: 1` when the profile sends it.
+    private func request(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        if controller.host?.sendsGlobalPrivacyControl == true {
+            request.setValue("1", forHTTPHeaderField: PrivacyControls.gpcHeader)
+        }
+        return request
+    }
+
     /// Hands `url` to WebKit once the view is large enough for the page to measure.
     private func deliver(_ url: URL) {
         if hasFrame {
             loadWhenFramed = nil
             handedLoadToWebKit = true
-            webView.load(URLRequest(url: url))
+            webView.load(request(for: url))
         } else {
             handedLoadToWebKit = false
             loadWhenFramed = url
@@ -264,7 +343,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         guard let url = loadWhenFramed, hasFrame else { return }
         loadWhenFramed = nil
         handedLoadToWebKit = true
-        webView.load(URLRequest(url: url))
+        webView.load(request(for: url))
     }
 
     /// True when a Back step would land on the page that was hidden under the new tab.
@@ -303,6 +382,8 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     /// Called when the tab is selected. Loads a restored URL the first time only.
     func activate() {
+        lastActiveAt = Date()
+        if isAsleep { isAsleep = false }
         if let data = pendingInteraction {
             pendingInteraction = nil
             let url = pendingURL
@@ -318,6 +399,69 @@ final class BrowserTab: ObservableObject, Identifiable {
         }
         if fallbackTrail != nil { preserveFallback = true }
         if let pending = pendingURL { load(pending) }
+    }
+
+    /// True when nothing on this tab would be lost or interrupted by unloading it.
+    var canSleep: Bool {
+        !isAsleep && pendingURL == nil && pendingInteraction == nil && internalPage == nil
+            && !coveringWithStartPage && !isStartPage && !isLoading && loadWhenFramed == nil
+            && loadError == nil && !(isAudible && !isAudioMuted) && webView.fullscreenState == .notInFullscreen
+            && SessionStore.sanitize(url ?? requestedURL) != nil
+    }
+
+    /// Unloads the page and keeps what's needed to bring it back on the next `activate`: the
+    /// address, the back/forward list and WebKit's interaction state (scroll and form contents).
+    /// The interaction state taken here stays in memory; a login page's is never written to disk.
+    @discardableResult
+    func sleep() -> Bool {
+        guard canSleep, let record = sessionRecord() else { return false }
+        let state = InteractionArchive.capture(webView)
+        if !withholdInteraction, let state { cachedInteraction = state }
+        let old = webView
+        let config = WebViewFactory.makeConfiguration(
+            contentController: old.configuration.userContentController,
+            dataStore: old.configuration.websiteDataStore)
+        let fresh = WebViewFactory.makeWebView(configuration: config)
+        fresh.pageZoom = old.pageZoom
+        observations.removeAll()
+        old.stopLoading()
+        old.pauseAllMediaPlayback { }
+        old.closeAllMediaPresentations { }
+        old.navigationDelegate = nil
+        old.uiDelegate = nil
+        old.removeFromSuperview()
+        webView = fresh
+        fresh.navigationDelegate = controller
+        fresh.uiDelegate = controller
+        observe()
+        installDropHandler()
+
+        title = record.title
+        url = record.url
+        requestedURL = nil
+        pendingURL = record.url
+        pendingInteraction = state
+        parkedItem = nil
+        isLoading = false
+        progress = 0
+        mainFramePainted = false
+        handedLoadToWebKit = false
+        hasLoginForm = false
+        isAudible = false
+        hoveredLink = nil
+        suspendedBecauseHidden = false
+        suspendedForNewTab = false
+        appliedZoomHost = nil
+        if record.trail.count > 1 {
+            fallbackTrail = record.trail
+            fallbackIndex = record.trail.indices.contains(record.trailIndex) ? record.trailIndex : record.trail.count - 1
+            fresh.allowsBackForwardNavigationGestures = false
+        } else {
+            fallbackTrail = nil
+        }
+        isAsleep = true
+        refreshHistoryButtons()
+        return true
     }
 
     func reload() {
@@ -455,7 +599,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         }
         if webView.backForwardList.currentItem == nil, let target = requestedURL ?? url {
             loadRequestCount += 1
-            webView.load(URLRequest(url: target))
+            webView.load(request(for: target))
         }
         refreshHistoryButtons()
         onSessionRelevantChange?()
@@ -482,6 +626,30 @@ final class BrowserTab: ObservableObject, Identifiable {
         config.caseSensitive = false
         config.wraps = true
         webView.find(text, configuration: config) { result in completion(result.matchFound) }
+    }
+
+    /// How many times `text` appears in the page's visible text, case-insensitively, up to 1000.
+    /// Counted in the browser's own script world, so the page cannot see or change it.
+    func countMatches(_ text: String, completion: @escaping (Int) -> Void) {
+        guard !text.isEmpty else { completion(0); return }
+        let js = """
+        const t = ((document.body && document.body.innerText) || '').toLocaleLowerCase();
+        const q = query.toLocaleLowerCase();
+        let n = 0, i = 0;
+        while ((i = t.indexOf(q, i)) !== -1) { n++; i += q.length; if (n >= 1000) break; }
+        return n;
+        """
+        webView.callAsyncJavaScript(js, arguments: ["query": text], in: nil, in: .defaultClient) { result in
+            let count = (try? result.get()) as? NSNumber
+            completion(count?.intValue ?? 0)
+        }
+    }
+
+    /// The page's selected text, for ⌘E (Use Selection for Find).
+    func selectedText(completion: @escaping (String) -> Void) {
+        webView.evaluateJavaScript("String(window.getSelection ? window.getSelection() : '')", in: nil, in: .defaultClient) { result in
+            completion(((try? result.get()) as? String) ?? "")
+        }
     }
 
     func setZoom(_ factor: CGFloat) {

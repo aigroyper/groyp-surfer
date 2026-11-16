@@ -23,16 +23,22 @@ extension TabStore {
         TabMetrics.step(pinned: pinned, open: openTabWidth)
     }
 
-    /// The first and last index of the pinned or unpinned group.
+    /// Tabs drawn in the strip, in order. Tabs of a collapsed group are left out, so drag
+    /// math counts only what is on screen.
+    var visibleTabs: [BrowserTab] { tabs.filter { !isHiddenByGroup($0) } }
+
+    /// The first and last visible index of the pinned or unpinned tabs.
     func groupRange(pinned: Bool) -> (lower: Int, upper: Int) {
-        let indexes = tabs.indices.filter { tabs[$0].isPinned == pinned }
+        let visible = visibleTabs
+        let indexes = visible.indices.filter { visible[$0].isPinned == pinned }
         return (indexes.first ?? 0, indexes.last ?? 0)
     }
 
-    /// The slot a reordering tab would drop into.
+    /// The visible slot a reordering tab would drop into.
     func reorderTarget(for drag: StripDrag) -> Int? {
-        guard !drag.detached, let from = tabs.firstIndex(where: { $0.id == drag.tabID }) else { return nil }
-        let pinned = tabs[from].isPinned
+        let visible = visibleTabs
+        guard !drag.detached, let from = visible.firstIndex(where: { $0.id == drag.tabID }) else { return nil }
+        let pinned = visible[from].isPinned
         let range = groupRange(pinned: pinned)
         return TabDrag.targetIndex(from: from, translation: drag.translation, lower: range.lower,
                                    upper: range.upper, step: stripStep(pinned: pinned))
@@ -40,10 +46,11 @@ extension TabStore {
 
     /// How far a tab is drawn from its slot while a drag is in progress, in this strip or into it.
     func dragOffset(for id: UUID) -> CGFloat {
-        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return 0 }
+        let visible = visibleTabs
+        guard let index = visible.firstIndex(where: { $0.id == id }) else { return 0 }
         var offset: CGFloat = 0
-        if let drag = stripDrag, let from = tabs.firstIndex(where: { $0.id == drag.tabID }) {
-            let pinned = tabs[from].isPinned
+        if let drag = stripDrag, let from = visible.firstIndex(where: { $0.id == drag.tabID }) {
+            let pinned = visible[from].isPinned
             let step = stripStep(pinned: pinned)
             if drag.detached {
                 if index > from { offset -= step }
@@ -53,7 +60,9 @@ extension TabStore {
                                          lower: range.lower, upper: range.upper, step: step)
             }
         }
-        if let incoming = incomingSlot, index >= incoming.index { offset += incoming.width }
+        if let incoming = incomingSlot, let real = tabs.firstIndex(where: { $0.id == id }), real >= incoming.index {
+            offset += incoming.width
+        }
         return offset
     }
 
@@ -70,18 +79,21 @@ extension TabStore {
     /// Drop a reordering tab: commit the new order at once, keeping the same pixels under the
     /// pointer by pulling the drag offset back by the distance the slot moved, then slide it home.
     func finishReorder(_ drag: StripDrag) {
+        let visible = visibleTabs
         guard stripDrag?.session == drag.session,
-              let from = tabs.firstIndex(where: { $0.id == drag.tabID }),
+              let from = visible.firstIndex(where: { $0.id == drag.tabID }),
               let target = reorderTarget(for: drag) else {
             stripDrag = nil
             return
         }
-        let step = stripStep(pinned: tabs[from].isPinned)
+        let step = stripStep(pinned: visible[from].isPinned)
         let shift = target - from
+        // The visible slot maps to the real index of the tab now drawn there.
+        let realTarget = tabs.firstIndex { $0.id == visible[target].id } ?? target
         var snap = Transaction()
         snap.disablesAnimations = true
         withTransaction(snap) {
-            if shift != 0 { moveTab(drag.tabID, to: target) }
+            if shift != 0 { moveTab(drag.tabID, to: realTarget) }
             stripDrag?.translation = drag.translation - CGFloat(shift) * step
         }
         withAnimation(.easeOut(duration: 0.12)) {

@@ -1,18 +1,24 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, newTab
+    case general, newTab, privacy, autofill, performance
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: "General"
         case .newTab: "New Tab"
+        case .privacy: "Privacy"
+        case .autofill: "Autofill"
+        case .performance: "Performance"
         }
     }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .newTab: "square.grid.2x2"
+        case .privacy: "hand.raised"
+        case .autofill: "text.badge.checkmark"
+        case .performance: "speedometer"
         }
     }
 }
@@ -69,6 +75,9 @@ struct SettingsPage: View {
                         switch store.settingsTab {
                         case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
+                        case .privacy: PrivacySettings(store: store, settings: store.settings, modal: $modal)
+                        case .autofill: AutofillSettings(store: store, settings: store.settings)
+                        case .performance: PerformanceSettings(store: store, settings: store.settings)
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)

@@ -71,14 +71,18 @@ struct BrowserMenuPanel: View {
                 item("Downloads", "arrow.down.circle", "⌥⌘L") { store.showDownloads() }
                 submenu("Bookmarks", "star", enabled: store.bookmarks != nil) { bookmarkFolder = BookmarkFolder.barID }
                 item("Search Tabs", "rectangle.stack", "⇧⌘A") { store.showTabSearch() }
-                item("Clear Data for This Site…", "trash", nil, enabled: onPage && siteHost != nil) {
+                item("Clear Browsing Data…", "trash", "⇧⌘⌫") { store.showClearBrowsingData() }
+                item("Clear Data for This Site…", "trash.slash", nil, enabled: onPage && siteHost != nil) {
                     store.confirmClearSiteData()
                 }
+                item("Task Manager", "gauge.with.dots.needle.67percent", nil) { store.showTaskManager() }
             }
             section { zoomRow }
             section {
                 item("Print…", "printer", "⌘P", enabled: onPage) { store.printPage() }
                 item("Save as PDF…", "doc.richtext", nil, enabled: onPage) { store.savePageAsPDF() }
+                item("Share…", "square.and.arrow.up", nil, enabled: store.shareableURL != nil) { store.showSharePicker() }
+                item("Copy Link", "link", "⇧⌘C", enabled: store.shareableURL != nil) { store.copyPageLink() }
                 item("Find in Page…", "text.magnifyingglass", "⌘F", enabled: onPage) { store.showFindBar() }
                 item("Send Page to Assistant", "sparkles", nil, enabled: onPage) { store.sendPageToAssistant() }
             }

@@ -85,7 +85,7 @@ private struct DownloadPageRow: View {
                     .buttonStyle(.plain)
                     .help("Open the download’s address")
                 }
-                if item.state == .downloading {
+                if item.state == .downloading || item.state == .paused {
                     ProgressView(value: item.fraction)
                         .progressViewStyle(.linear)
                         .tint(Theme.accentInkMuted)
@@ -101,10 +101,20 @@ private struct DownloadPageRow: View {
                 switch item.state {
                 case .finished:
                     ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 26) { downloads.reveal(item) }
-                case .downloading, .choosingDestination:
+                case .downloading:
+                    ChromeButton(symbol: "pause.fill", help: "Pause", size: 26) { item.pause() }
+                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                case .paused:
+                    ChromeButton(symbol: "play.fill", help: "Resume", size: 26) { downloads.resume(item) }
+                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                case .choosingDestination:
                     ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
                 default:
-                    EmptyView()
+                    if item.canResume {
+                        ChromeButton(symbol: "play.fill", help: "Resume", size: 26) { downloads.resume(item) }
+                    } else if item.canRetry {
+                        ChromeButton(symbol: "arrow.clockwise", help: "Retry", size: 26) { downloads.retry(item) }
+                    }
                 }
                 if !item.isActive {
                     ChromeButton(symbol: "trash", help: "Remove from list (the file stays)", size: 26) {
@@ -119,6 +129,9 @@ private struct DownloadPageRow: View {
         .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
         .contextMenu {
+            if item.state == .downloading { Button("Pause") { item.pause() } }
+            if item.canResume { Button("Resume") { downloads.resume(item) } }
+            if item.canRetry { Button("Retry") { downloads.retry(item) } }
             if item.state == .finished {
                 Button("Open") { downloads.open(item) }
                 Button("Show in Finder") { downloads.reveal(item) }
@@ -155,7 +168,10 @@ private struct DownloadPageRow: View {
             if let url = item.destination, !FileManager.default.fileExists(atPath: url.path) { return "Deleted" }
             let size = item.bytesExpected > 0 ? fmt.string(fromByteCount: item.bytesExpected) + " · " : ""
             return size + "Saved to \(item.destination?.deletingLastPathComponent().lastPathComponent ?? "disk")"
-        case .failed(let message): return "Failed — \(message)"
+        case .paused:
+            let got = fmt.string(fromByteCount: item.bytesReceived)
+            return "Paused · " + (item.bytesExpected > 0 ? "\(got) of \(fmt.string(fromByteCount: item.bytesExpected))" : got)
+        case .failed(let message): return "Failed — \(message)" + (item.canResume ? " · can resume" : "")
         case .cancelled: return "Cancelled"
         }
     }

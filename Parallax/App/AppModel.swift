@@ -35,6 +35,32 @@ final class AppModel: ObservableObject {
     private var recentIncoming: [(URL, Date)] = []
     private var audioTimer: Timer?
     private var interactionTimer: Timer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
+    private var memoryTimer: Timer?
+    /// Pages already warned about, so one heavy page gets one notice.
+    private var memoryWarned = Set<String>()
+
+    /// Chrome's high memory notice: one tab above `TabMemory.warningBytes` gets a notice in its
+    /// window, with a button to sleep it when it is in the background or reload it when it is not.
+    func checkTabMemory() {
+        guard settings.memoryWarnings else { return }
+        for store in stores {
+            for tab in store.tabs where !tab.isAsleep && tab.pendingURL == nil && !tab.isStartPage {
+                guard let bytes = TabMemory.footprint(of: tab), bytes > TabMemory.warningBytes else { continue }
+                let key = "\(tab.id)|\(tab.url?.absoluteString ?? "")"
+                guard memoryWarned.insert(key).inserted else { continue }
+                let name = tab.displayTitle
+                let background = tab.id != store.selectedID
+                store.post(Notice(text: "“\(name)” is using \(TabMemory.format(bytes)) of memory",
+                                  symbol: "memorychip", kind: .error,
+                                  actionTitle: background ? "Sleep Tab" : "Reload",
+                                  action: { [weak store, weak tab] in
+                                      guard let tab else { return }
+                                      if background { if tab.sleep() { store?.rememberInteractions() } } else { tab.reload() }
+                                  }))
+            }
+        }
+    }
     /// Windows asked of SwiftUI and not built yet, keyed by the token in their window value.
     private var queued: [String: PendingWindow] = [:]
     /// Asks SwiftUI for a window with this value (see `WindowRequest`).
@@ -422,6 +448,19 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 for store in self?.stores ?? [] { store.sampleVisibleAudio() }
             }
+        }
+        // When macOS runs short of memory, background tabs sleep at once, as Chrome's Memory Saver does.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.settings.sleepTabsAfterMinutes > 0 else { return }
+                for store in self.stores { store.sleepIdleTabs(force: true) }
+            }
+        }
+        pressure.activate()
+        memoryPressure = pressure
+        memoryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkTabMemory() }
         }
     }
 

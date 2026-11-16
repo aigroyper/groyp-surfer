@@ -117,13 +117,19 @@ struct TabBarView: View {
     @State private var stripWidth: CGFloat = 0
 
     private var pinnedCount: Int { store.tabs.filter(\.isPinned).count }
-    private var openCount: Int { store.tabs.count - pinnedCount }
+    /// Unpinned tabs on screen. Tabs of a collapsed group take no room.
+    private var openCount: Int { store.visibleTabs.count - pinnedCount }
+    /// Room taken by group chips, which the tabs share the strip with.
+    private var chipsWidth: CGFloat {
+        store.groups.filter { group in store.tabs.contains { $0.groupID == group.id } }
+            .reduce(0) { $0 + TabGroupChip.width(for: $1) + TabMetrics.spacing }
+    }
     private var openWidth: CGFloat {
-        TabMetrics.openWidth(available: stripWidth, openCount: openCount, pinnedCount: pinnedCount)
+        TabMetrics.openWidth(available: stripWidth - chipsWidth, openCount: openCount, pinnedCount: pinnedCount)
     }
     /// True once even the narrowest tabs don't fit, so the strip scrolls and its edges fade.
     private var overflows: Bool {
-        stripWidth > 0 && TabMetrics.contentWidth(openCount: openCount, pinnedCount: pinnedCount, open: openWidth) > stripWidth + 0.5
+        stripWidth > 0 && TabMetrics.contentWidth(openCount: openCount, pinnedCount: pinnedCount, open: openWidth) + chipsWidth > stripWidth + 0.5
     }
 
     /// Changes whenever a neighbor has to slide: the reorder slot, a tab leaving, or one arriving.
@@ -138,21 +144,27 @@ struct TabBarView: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: TabMetrics.spacing) {
-                        ForEach(store.tabs) { tab in
-                            let dragged = store.stripDrag?.tabID == tab.id
-                            TabPill(
-                                store: store,
-                                tab: tab,
-                                width: TabMetrics.width(pinned: tab.isPinned, open: openWidth),
-                                isSelected: tab.id == store.selectedID,
-                                isDragging: dragged
-                            )
-                            .offset(x: store.dragOffset(for: tab.id))
-                            // A tab carried out of the window leaves its slot empty until it comes back.
-                            .opacity(dragged && store.stripDrag?.detached == true ? 0 : 1)
-                            .animation(dragged && store.stripDrag?.detached != true ? nil : .easeOut(duration: 0.12), value: layoutKey)
-                            .zIndex(dragged ? 1 : 0)
-                            .id(tab.id)
+                        ForEach(store.stripItems) { item in
+                            switch item {
+                            case .header(let group):
+                                TabGroupChip(store: store, group: group)
+                                    .id("group-\(group.id)")
+                            case .tab(let tab):
+                                let dragged = store.stripDrag?.tabID == tab.id
+                                TabPill(
+                                    store: store,
+                                    tab: tab,
+                                    width: TabMetrics.width(pinned: tab.isPinned, open: openWidth),
+                                    isSelected: tab.id == store.selectedID,
+                                    isDragging: dragged
+                                )
+                                .offset(x: store.dragOffset(for: tab.id))
+                                // A tab carried out of the window leaves its slot empty until it comes back.
+                                .opacity(dragged && store.stripDrag?.detached == true ? 0 : 1)
+                                .animation(dragged && store.stripDrag?.detached != true ? nil : .easeOut(duration: 0.12), value: layoutKey)
+                                .zIndex(dragged ? 1 : 0)
+                                .id(tab.id)
+                            }
                         }
                         // Sits right after the last tab and scrolls with the tabs.
                         // A plain SwiftUI button here is not an NSControl, so the strip's
@@ -204,10 +216,14 @@ struct TabBarView: View {
         }
         .frame(height: TabMetrics.barHeight)
         .background(receivingDrop ? Theme.surfaceRaised : Theme.window)
-        .onDrop(of: [UTType.url, UTType.plainText], isTargeted: $receivingDrop) { providers in
-            LinkDrop.open(providers) { url in
+        .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: $receivingDrop) { providers in
+            LinkDrop.open(providers, opened: { url in
                 store.newTab(url: url, select: true, focusAddressBar: false)
-            }
+            }, files: { files in
+                for file in files {
+                    store.newTab(select: true, focusAddressBar: false).loadFile(file)
+                }
+            })
         }
     }
 }
@@ -219,6 +235,7 @@ private struct TabPill: View {
     let isSelected: Bool
     let isDragging: Bool
     @State private var hovering = false
+    @State private var frame: CGRect = .zero
 
     var body: some View {
         HStack(spacing: 0) {
@@ -248,6 +265,27 @@ private struct TabPill: View {
                     onDragEvent: { TabDragSession.route($0, tab: tab, store: store) },
                     onContext: { event, view in
                         let menu = NSMenu()
+                        if !tab.isPinned {
+                            menu.addItem(menuItem("Add Tab to New Group") { store.addToNewGroup(tab) })
+                            let others = store.groups.filter { $0.id != tab.groupID }
+                            if !others.isEmpty {
+                                let parent = NSMenuItem(title: "Add Tab to Group", action: nil, keyEquivalent: "")
+                                let sub = NSMenu()
+                                for group in others {
+                                    let item = menuItem(group.title.isEmpty ? "Unnamed group" : group.title) {
+                                        store.addTab(tab, to: group.id)
+                                    }
+                                    item.image = TabGroupChip.swatch(group.color)
+                                    sub.addItem(item)
+                                }
+                                parent.submenu = sub
+                                menu.addItem(parent)
+                            }
+                            if tab.groupID != nil {
+                                menu.addItem(menuItem("Remove from Group") { store.removeFromGroup(tab) })
+                            }
+                            menu.addItem(.separator())
+                        }
                         menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
                         let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                         mute.isEnabled = !tab.isStartPage
@@ -297,6 +335,12 @@ private struct TabPill: View {
             LinearGradient(colors: [Theme.text.opacity(isSelected ? 0.0 : 0), Theme.text.opacity(isSelected ? 0.07 : (hovering ? 0.035 : 0))],
                            startPoint: .top, endPoint: .bottom)
         )
+        // A grouped tab carries its group's color along the top edge, as Chrome's group line.
+        .overlay(alignment: .top) {
+            if let group = store.group(of: tab) {
+                Rectangle().fill(group.color.color).frame(height: 2)
+            }
+        }
         // Selected tab: a bright bar along the bottom edge, like a lit console key.
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -311,7 +355,9 @@ private struct TabPill: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .help(tab.displayURL?.absoluteString ?? "New Tab")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .onChange(of: hovering) { _, now in store.hoverTab(now ? tab : nil, frame: frame) }
+        .onChange(of: isDragging) { _, dragging in if dragging { store.hoverTab(nil, frame: frame) } }
         .contextMenu {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
             Button("Duplicate Tab") { store.duplicateTab(tab) }
@@ -369,5 +415,185 @@ struct TabIcon: View {
             }
         }
         .frame(width: 15, height: 15)
+        // A sleeping tab's page is unloaded. Its icon fades, as in Chrome.
+        .opacity(tab.isAsleep ? 0.45 : 1)
+    }
+}
+
+/// Chrome's tab hover card: title, site, a picture of the page, and whether it is sleeping.
+struct TabHoverCard: View {
+    @ObservedObject var tab: BrowserTab
+    let isSelected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tab.displayTitle)
+                    .font(.ui(TypeScale.footnote, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                if let site = siteText {
+                    Text(site)
+                        .font(.dataMono(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if tab.isAsleep {
+                    Label("Sleeping to save memory", systemImage: "moon.zzz")
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(Theme.textSecondary)
+                } else if let bytes = TabMemory.footprint(of: tab) {
+                    Text("Memory usage: \(TabMemory.format(bytes))")
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(bytes > TabMemory.warningBytes ? Theme.warning : Theme.textSecondary)
+                }
+            }
+            .padding(12)
+            if !isSelected, let image = tab.previewImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 260, height: 150, alignment: .top)
+                    .clipped()
+                    .opacity(tab.isAsleep ? 0.6 : 1)
+            }
+        }
+        .frame(width: 260, alignment: .leading)
+        .background(Rectangle().fill(Theme.surfaceRaised))
+        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .themeShadow()
+        .allowsHitTesting(false)
+    }
+
+    private var siteText: String? {
+        if let page = tab.internalPage { return page.url.absoluteString }
+        guard let url = tab.displayURL else { return nil }
+        return HostDisplay.string(for: url)
+    }
+}
+
+/// A tab group's label in the strip. Click collapses or expands the group; right-click (or a
+/// click on an unnamed group's dot while it's new) opens the editor: name, color and actions.
+struct TabGroupChip: View {
+    @ObservedObject var store: TabStore
+    let group: TabGroup
+    @State private var hovering = false
+
+    var body: some View {
+        let editing = Binding(get: { store.editingGroupID == group.id },
+                              set: { if !$0, store.editingGroupID == group.id { store.editingGroupID = nil } })
+        TitlebarButton(help: group.collapsed ? "Expand group" : "Collapse group",
+                       onHover: { hovering = $0 },
+                       onRightClick: { _, _ in store.editingGroupID = group.id }) {
+            store.toggleCollapsed(group.id)
+        }
+        .frame(width: Self.width(for: group), height: 22)
+        .overlay {
+            HStack(spacing: 5) {
+                if group.title.isEmpty {
+                    Rectangle().fill(group.color.color).frame(width: 10, height: 10)
+                } else {
+                    Text(group.title)
+                        .font(.ui(11, .semibold))
+                        .foregroundStyle(Color.black.opacity(0.85))
+                        .lineLimit(1)
+                }
+                if group.collapsed {
+                    Text("\(store.tabs(in: group.id).count)")
+                        .font(.dataMono(10))
+                        .foregroundStyle(group.title.isEmpty ? Theme.textSecondary : Color.black.opacity(0.7))
+                }
+            }
+            .padding(.horizontal, group.title.isEmpty ? 0 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Rectangle().fill(group.title.isEmpty ? Color.clear : group.color.color.opacity(hovering ? 1 : 0.9)))
+            .overlay(Rectangle().strokeBorder(group.title.isEmpty ? group.color.color.opacity(hovering ? 1 : 0.6) : .clear))
+            .allowsHitTesting(false)
+        }
+        .popover(isPresented: editing, arrowEdge: .bottom) {
+            TabGroupEditor(store: store, groupID: group.id)
+        }
+        .accessibilityLabel("Tab group \(group.title.isEmpty ? group.color.label : group.title)")
+    }
+
+    static func width(for group: TabGroup) -> CGFloat {
+        guard !group.title.isEmpty else { return group.collapsed ? 40 : 24 }
+        let text = CGFloat(min(group.title.count, 18)) * 6.6 + 18
+        return min(140, text + (group.collapsed ? 18 : 0))
+    }
+
+    /// A square of the group's color for menus.
+    static func swatch(_ color: TabGroupColor) -> NSImage {
+        let image = NSImage(size: NSSize(width: 10, height: 10))
+        image.lockFocus()
+        NSColor(color.color).setFill()
+        NSRect(x: 0, y: 0, width: 10, height: 10).fill()
+        image.unlockFocus()
+        return image
+    }
+}
+
+/// Chrome's group editor bubble: name, color, and New Tab in Group / Ungroup / Close Group.
+struct TabGroupEditor: View {
+    @ObservedObject var store: TabStore
+    let groupID: UUID
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let group = store.groups.first { $0.id == groupID }
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Name this group", text: $name)
+                .textFieldStyle(.plain)
+                .font(.ui(TypeScale.callout))
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .overlay(Rectangle().strokeBorder(focused ? Theme.text.opacity(0.85) : Theme.stroke))
+                .focused($focused)
+                .onSubmit { store.editingGroupID = nil }
+                .onChange(of: name) { _, value in store.updateGroup(groupID) { $0.title = value } }
+            HStack(spacing: 6) {
+                ForEach(TabGroupColor.allCases) { color in
+                    Button { store.updateGroup(groupID) { $0.color = color } } label: {
+                        Rectangle().fill(color.color)
+                            .frame(width: 20, height: 20)
+                            .overlay(Rectangle().strokeBorder(Theme.text, lineWidth: group?.color == color ? 2 : 0).padding(-3))
+                    }
+                    .buttonStyle(.plain)
+                    .help(color.label)
+                    .accessibilityLabel(color.label)
+                }
+            }
+            .padding(.vertical, 3)
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+            VStack(alignment: .leading, spacing: 2) {
+                row("New Tab in Group", "plus") { store.editingGroupID = nil; store.newTab(inGroup: groupID) }
+                row("Ungroup", "rectangle.on.rectangle.slash") { store.ungroup(groupID) }
+                row("Close Group", "xmark.square") { store.closeGroup(groupID) }
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+        .background(Theme.surface)
+        .onAppear {
+            name = group?.title ?? ""
+            focused = true
+        }
+    }
+
+    private func row(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 16).foregroundStyle(Theme.textSecondary)
+                Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.text)
+                Spacer()
+            }
+            .padding(.horizontal, 6).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BrowserPageRowStyle())
     }
 }

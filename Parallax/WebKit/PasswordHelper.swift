@@ -61,7 +61,12 @@ enum PasswordHelper {
       target.dispatchEvent(new Event('input', { bubbles: true }));
       target.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    return target.type === 'password' ? 'password' : 'text';
+    if (target.type === 'password') return 'password';
+    // A username went in: put the caret in the password field, so the next fill lands there.
+    const scope = target.form || document;
+    const next = Array.from(scope.querySelectorAll('input[type="password"]')).find(el => visible(el) && !el.value);
+    if (next) { next.focus(); return 'textThenPassword'; }
+    return 'text';
     """
 
     /// Fills from the clipboard into `tab`, posting a notice with the result.
@@ -94,6 +99,9 @@ enum PasswordHelper {
                             symbol: "key.fill", kind: .success))
             case .text:
                 post(Notice(text: "Filled the selected field. Now copy the password and fill again (⌥⌘P).",
+                            symbol: "person.text.rectangle", kind: .info))
+            case .textThenPassword:
+                post(Notice(text: "Username filled. The password field is ready: copy the password and press ⌥⌘P.",
                             symbol: "person.text.rectangle", kind: .info))
             case .none:
                 post(Notice(text: "No login field found. Click the field you want to fill, then try again.",

@@ -27,6 +27,10 @@ protocol TabHost: AnyObject {
     /// A new main-frame document is starting. Session-only grants end here.
     func pageStartedLoading()
     var profile: BrowserProfile { get }
+    /// Whether pages on `host` may autoplay with sound (per-site choice, else the profile default).
+    func allowsAudibleAutoplay(host: String?) -> Bool
+    /// Add `Sec-GPC: 1` to loads the browser starts.
+    var sendsGlobalPrivacyControl: Bool { get }
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -50,7 +54,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let decision = navigationDecision(for: navigationAction, webView: webView)
         if decision == .allow {
-            MediaAutoplay.allowAudiblePlayback(preferences)
+            let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+            let page = isMain ? navigationAction.request.url : webView.url
+            MediaAutoplay.apply(preferences, allowSound: host?.allowsAudibleAutoplay(host: SiteHost.key(for: page)) ?? true)
         }
         let replacement = pendingReplacement
         pendingReplacement = nil
@@ -68,6 +74,12 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if navigationAction.navigationType == .backForward, isMainFrame,
            tab?.coversInsteadOfGoingBack(to: url) == true {
             return .cancel
+        }
+
+        // A file the person opened (⌘O, or dropped on a tab) may load. Every other file: address is blocked.
+        if url.isFileURL, isMainFrame, let tab {
+            if tab.takeDroppedFileNavigation(url) { return .cancel }
+            if tab.allowsFileNavigation(url) { return .allow }
         }
 
         switch NavigationPolicy.decide(for: url) {

@@ -9,6 +9,16 @@ import WebKit
 @MainActor
 final class ParallaxWebView: WKWebView {
     private var pendingHit: (hit: LinkContext.Hit, tab: BrowserTab, at: Date)?
+    /// Files being dropped on the page. A page drop zone may take them; if it doesn't, WebKit
+    /// navigates to the file and the tab opens it.
+    var onFileDrop: (([URL]) -> Void)?
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !files.isEmpty { onFileDrop?(files) }
+        return super.performDragOperation(sender)
+    }
 
     /// Records the hit for the menu that is about to open.
     func noteContextHit(_ hit: LinkContext.Hit, tab: BrowserTab) {
@@ -141,6 +151,18 @@ enum PageContextMenu {
                             replacesCopy: entries.joined().contains(.copy)) {
             menu.addItem(item)
         }
+        // Chrome puts Autofill first in a form field's menu.
+        if hit.editable, let store = host as? TabStore, !store.settings.autofillAddresses.isEmpty {
+            let addresses = store.settings.autofillAddresses
+            let fill = NSMenuItem(title: "Fill Address", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for address in addresses {
+                sub.addItem(ClosureMenuItem(address.summary) { [weak store] in store?.fillAddress(address) })
+            }
+            fill.submenu = sub
+            menu.insertItem(.separator(), at: 0)
+            menu.insertItem(fill, at: 0)
+        }
     }
 
     private static func item(for entry: Entry, hit: LinkContext.Hit, tab: BrowserTab,
@@ -244,4 +266,19 @@ enum WebInspector {
         inspector.perform(selector)
         return true
     }
+}
+
+/// A menu item that runs a closure. It is its own target, so the menu keeps it alive.
+final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(_ title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire(_:)), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire(_ sender: Any?) { run() }
 }

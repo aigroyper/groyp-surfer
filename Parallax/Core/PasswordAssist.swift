@@ -69,6 +69,7 @@ enum PasswordAssist {
     enum FillOutcome: String {
         case password   // filled a password field
         case text       // filled the focused username/email/text field
+        case textThenPassword // filled a username and moved focus to the empty password field
         case none       // no suitable field on the page
     }
 }

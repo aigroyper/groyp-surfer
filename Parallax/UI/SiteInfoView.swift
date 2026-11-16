@@ -177,6 +177,21 @@ struct SiteInfoPanel: View {
                     set: { on in if on == sites.policy(for: host).audioMuted { store.toggleMute(tab) } }
                 ), label: "Sound on \(host)")
             }
+            rowLayout(symbol: "play.rectangle", title: "Autoplay with sound") {
+                Menu(autoplayLabel(policy.autoplay)) {
+                    ForEach([SiteChoice.ask, .allow, .deny], id: \.self) { choice in
+                        Button(autoplayLabel(choice)) {
+                            guard sites.policy(for: host).autoplay != choice else { return }
+                            sites.setAutoplay(choice, host: host)
+                            needsReload = true
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.ui(TypeScale.footnote))
+                .accessibilityLabel("Autoplay with sound: \(autoplayLabel(policy.autoplay))")
+            }
             if tab.url?.scheme?.lowercased() == "http" || policy.allowHTTP {
                 rowLayout(symbol: "network", title: "Allow HTTP",
                           detail: "Don’t upgrade this site to HTTPS.") {
@@ -212,6 +227,14 @@ struct SiteInfoPanel: View {
             }
         }
         .padding(.bottom, 8)
+    }
+
+    private func autoplayLabel(_ choice: SiteChoice) -> String {
+        switch choice {
+        case .allow: "Allow"
+        case .deny: "Block"
+        case .ask: store.settings.blockAutoplaySound ? "Default (Block)" : "Default (Allow)"
+        }
     }
 
     private var hasCustomPermissions: Bool {

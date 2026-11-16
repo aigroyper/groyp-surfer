@@ -40,6 +40,9 @@ struct BrowserCommands: Commands {
             Button("New Tab") { store?.newTab() }
                 .keyboardShortcut("t", modifiers: .command)
                 .disabled(store == nil)
+            Button("Open File…") { store?.openLocalFile() }
+                .keyboardShortcut("o", modifiers: .command)
+                .disabled(store == nil)
             Button("Open Location…") { store?.requestAddressFocus() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(store == nil)
@@ -69,6 +72,18 @@ struct BrowserCommands: Commands {
                 .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
             Button("Save as PDF…") { store?.savePageAsPDF() }
                 .disabled(tab?.isStartPage ?? true)
+            Divider()
+            Menu("Share") {
+                ForEach(store?.shareServices ?? [], id: \.title) { service in
+                    Button(service.menuItemTitle) { store?.share(using: service) }
+                }
+                Divider()
+                Button("More…") { store?.showSharePicker() }
+            }
+            .disabled(store?.shareableURL == nil)
+            Button("Copy Link") { store?.copyPageLink() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(store?.shareableURL == nil)
         }
 
         // Removes the default File ▸ Close (⌘W) so ⌘W closes a tab, not the window.
@@ -85,6 +100,9 @@ struct BrowserCommands: Commands {
             Button("Find Previous") { store?.findInPage(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(store == nil)
+            Button("Use Selection for Find") { store?.useSelectionForFind() }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(tab?.isStartPage ?? true)
             Divider()
             Button("Open Passwords for This Site") { store?.openPasswords() }
                 .keyboardShortcut("p", modifiers: [.command, .shift, .option])
@@ -92,6 +110,16 @@ struct BrowserCommands: Commands {
             Button("Fill Login Field from Clipboard") { store?.fillFromClipboard() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(store == nil)
+            Button("AutoFill Address") { store?.fillAddress() }
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(tab?.isStartPage ?? true)
+            if let addresses = store?.settings.autofillAddresses, addresses.count > 1 {
+                Menu("AutoFill Address With") {
+                    ForEach(addresses) { address in
+                        Button(address.summary) { store?.fillAddress(address) }
+                    }
+                }
+            }
         }
 
         CommandGroup(before: .toolbar) {
@@ -101,6 +129,10 @@ struct BrowserCommands: Commands {
             Button("Stop Loading") { tab?.stop() }
                 .keyboardShortcut(".", modifiers: .command)
                 .disabled(tab == nil)
+            Divider()
+            Button(tab?.readerArticle != nil ? "Hide Reader" : "Show Reader") { store?.toggleReader() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
             Divider()
             Button("Actual Size") { tab?.setZoom(1) }
                 .keyboardShortcut("0", modifiers: .command)
@@ -134,6 +166,9 @@ struct BrowserCommands: Commands {
                 .disabled(store?.history == nil)
             Button("Downloads") { store?.showDownloads() }
                 .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(store == nil)
+            Button("Clear Browsing Data…") { store?.showClearBrowsingData() }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled(store == nil)
             Button("Clear Data for This Site") { store?.confirmClearSiteData() }
             .disabled(SiteHost.key(for: tab?.url ?? tab?.displayURL) == nil)
@@ -180,6 +215,8 @@ struct BrowserCommands: Commands {
         CommandGroup(before: .windowList) {
             Button("Search Tabs") { store?.showTabSearch() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("Task Manager") { store?.showTaskManager() }
                 .disabled(store == nil)
             Divider()
             Button("Show Next Tab") { store?.selectNext() }

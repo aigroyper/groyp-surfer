@@ -56,11 +56,24 @@ struct BrowserWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator(store: store))
         .overlay {
+            if store.isClearDataVisible {
+                ClearBrowsingDataSheet(store: store)
+            }
+        }
+        .overlay {
             if let target = store.bookmarkEdit, let bookmarks = store.bookmarks {
                 BookmarkEditSheet(store: store, bookmarks: bookmarks, target: target)
                     .id(target.id)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if let card = store.hoverCard, let tab = store.tabs.first(where: { $0.id == card.id }) {
+                TabHoverCard(tab: tab, isSelected: tab.id == store.selectedID)
+                    .offset(x: max(8, card.frame.minX), y: card.frame.maxY + 6)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: store.hoverCard?.id)
         .overlay(alignment: .bottom) {
             NoticeView(store: store)
                 .padding(.bottom, 18)
@@ -109,6 +122,11 @@ private struct ContentArea: View {
                 .id("web") // one container; web views are swapped inside it
                 .overlay { LinkStatusBubble(tab: tab) }
 
+            if let article = tab.readerArticle, tab.internalPage == nil, !tab.isStartPage {
+                ReaderOverlay(store: store, tab: tab, article: article, settings: store.settings)
+                    .transition(.opacity)
+            }
+
             Group {
                 if tab.isStartPage {
                     StartPageView(store: store, settings: store.settings)
@@ -145,6 +163,9 @@ private struct ContentArea: View {
                     ProfilesPage(store: store, app: app, profiles: app.profiles)
                         .transition(.opacity)
                 }
+            case .taskManager:
+                TaskManagerPage(store: store)
+                    .transition(.opacity)
             case nil:
                 EmptyView()
             }
@@ -252,6 +273,42 @@ private struct BookmarksBarSlot: View {
     var body: some View {
         if settings.showBookmarksBar {
             BookmarksBar(store: store, bookmarks: bookmarks)
+        }
+    }
+}
+
+/// Reader over the page, with text size and close controls.
+private struct ReaderOverlay: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    let article: ReaderArticle
+    @ObservedObject var settings: BrowserSettings
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            (scheme == .dark ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color(red: 0.984, green: 0.98, blue: 0.969))
+            ReaderView(article: article, dark: scheme == .dark, fontSize: settings.readerFontSize) { url, newTab in
+                if newTab {
+                    store.openInNewTab(url, from: tab, select: false)
+                } else {
+                    tab.readerArticle = nil
+                    tab.load(url, fromNewTab: false)
+                }
+            }
+            HStack(spacing: 2) {
+                ChromeButton(symbol: "textformat.size.smaller", help: "Smaller text", isEnabled: settings.readerFontSize > 14, size: 28) {
+                    settings.readerFontSize -= 1
+                }
+                ChromeButton(symbol: "textformat.size.larger", help: "Larger text", isEnabled: settings.readerFontSize < 30, size: 28) {
+                    settings.readerFontSize += 1
+                }
+                ChromeButton(symbol: "xmark", help: "Hide Reader (⇧⌘R)", size: 28) { tab.readerArticle = nil }
+            }
+            .padding(4)
+            .background(Rectangle().fill(Theme.surfaceRaised))
+            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .padding(14)
         }
     }
 }

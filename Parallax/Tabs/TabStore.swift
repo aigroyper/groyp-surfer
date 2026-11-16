@@ -39,6 +39,10 @@ final class TabStore: ObservableObject, TabHost {
     @Published private(set) var tabs: [BrowserTab] = []
     @Published private(set) var selectedID: UUID?
     @Published private(set) var closedTabs: [ClosedTab] = []
+    /// Tab groups in this window, in no particular order. Tabs point at them by `groupID`.
+    @Published var groups: [TabGroup] = []
+    /// The group whose editor bubble is open under its chip.
+    @Published var editingGroupID: UUID?
     @Published var notice: Notice?
     @Published var isFindBarVisible = false
     /// The selected tab shows Settings (browser menu, ⌘, or `parallax://settings`).
@@ -66,6 +70,30 @@ final class TabStore: ObservableObject, TabHost {
     @Published var stripDrag: StripDrag?
     /// A tab from another window hovering over this strip, and the gap opened for it.
     @Published var incomingSlot: IncomingSlot?
+    /// The tab whose hover card is showing, and the tab's frame in the window.
+    @Published private(set) var hoverCard: (id: UUID, frame: CGRect)?
+    private var hoverWork: DispatchWorkItem?
+
+    /// Shows a tab's hover card after a short rest, as Chrome does. Moving to a neighbor while a
+    /// card is up switches at once.
+    func hoverTab(_ tab: BrowserTab?, frame: CGRect) {
+        hoverWork?.cancel()
+        guard let tab, stripDrag == nil else {
+            let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.hoverCard = nil } }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+            return
+        }
+        if hoverCard != nil {
+            hoverCard = (tab.id, frame)
+            return
+        }
+        let id = tab.id
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.hoverCard = (id, frame) } }
+        hoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
     /// Width of an unpinned tab as last laid out. The drag math works in tab steps.
     var openTabWidth: CGFloat = TabMetrics.openWidth
     /// Where this window should appear. Set for a window made from a torn-off tab.
@@ -96,11 +124,13 @@ final class TabStore: ObservableObject, TabHost {
     private var youtubeAdsObserver: AnyCancellable?
     private var primeVideoAdsObserver: AnyCancellable?
     private var trackerObserver: AnyCancellable?
+    private var trackingObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
     /// Background tabs that were playing when they were left. They keep playing; every other hidden tab has its media suspended.
     private var backgroundAudioIDs = Set<UUID>()
     private var terminateObserver: NSObjectProtocol?
+    private var sleepTimer: Timer?
     /// Called instead of closing when the only tab left is a start page (the live app quits).
     /// Nil keeps the old behaviour of leaving a fresh start page, which tests rely on.
     var onCloseLastStartPage: (() -> Void)?
@@ -129,6 +159,7 @@ final class TabStore: ObservableObject, TabHost {
         self.assistant = AssistantSession(settings: settings)
         self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
         self.downloads.onNotice = { [weak self] in self?.post($0) }
+        self.downloads.webViewForRestart = { [weak self] in self?.selectedTab?.webView }
         // A tab dragged to another window keeps this window's content controller, so look
         // in every window. This must keep working after this window is gone.
         self.pageScripts.tabForWebView = { [weak self] wv in
@@ -173,6 +204,12 @@ final class TabStore: ObservableObject, TabHost {
                     tab.reload()
                 }
             }
+        trackingObserver = settings.$preventCrossSiteTracking
+            .receive(on: RunLoop.main)
+            .sink { [weak self] on in
+                guard let self else { return }
+                PrivacyControls.setTrackingPrevention(on, for: self.dataStore)
+            }
         trackerObserver = settings.$blockTrackers
             .dropFirst()
             .receive(on: RunLoop.main)
@@ -189,6 +226,10 @@ final class TabStore: ObservableObject, TabHost {
                 let tab = BrowserTab(pendingURL: saved.url, title: saved.title, pinned: saved.pinned,
                                       trail: saved.trail, trailIndex: saved.trailIndex,
                                       interaction: saved.interaction, host: self)
+                if let group = saved.group, !saved.pinned {
+                    if !groups.contains(where: { $0.id == group.id }) { groups.append(group) }
+                    tab.groupID = group.id
+                }
                 append(tab, at: tabs.count)
             }
             let index = min(max(0, snap.selectedIndex), tabs.count - 1)
@@ -197,6 +238,9 @@ final class TabStore: ObservableObject, TabHost {
             newTab(select: true, focusAddressBar: false)
         }
 
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sleepIdleTabs() }
+        }
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -214,12 +258,79 @@ final class TabStore: ObservableObject, TabHost {
     /// Bookmarks come first, then history, without repeating a page.
     func historySuggestions() -> [HistoryEntry] {
         guard addressFocused else { return [] }
+        let draft = addressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if SiteSearch.match(draft, in: settings.siteSearches) != nil { return [] }
         let saved = (bookmarks?.suggestions(matching: addressDraft) ?? []).map {
             HistoryEntry(url: $0.url, title: $0.title, visitCount: 0, lastVisit: $0.added)
         }
-        let seen = Set(saved.map(\.id))
+        var seen = Set(saved.map(\.id))
         let visited = (history?.suggestions(matching: addressDraft) ?? []).filter { !seen.contains($0.id) }
-        return Array((saved + visited).prefix(8))
+        seen.formUnion(visited.map(\.id))
+        // Open tabs that match by title or address, as Chrome's "Switch to this tab" rows.
+        let tabs = openTabMatches(draft).filter { !seen.contains($0.id) }.prefix(2)
+        return Array((Array(tabs) + saved + visited).prefix(8))
+    }
+
+    /// Open tabs in this profile's windows, other than the one on screen here, that match `query`.
+    private func openTabMatches(_ query: String) -> [HistoryEntry] {
+        let needle = query.lowercased()
+        guard needle.count >= 2 else { return [] }
+        return (app?.stores ?? [self]).filter { $0.profile == profile }.flatMap { window in
+            window.tabs.filter { tab in
+                !(window === self && tab.id == selectedID) && tab.internalPage == nil && !tab.isStartPage
+                    && (tab.displayTitle.lowercased().contains(needle)
+                        || (tab.displayURL.map(HostDisplay.string(for:))?.lowercased().contains(needle) ?? false))
+            }.compactMap { tab in
+                tab.displayURL.map { HistoryEntry(url: $0, title: tab.displayTitle, visitCount: 0, lastVisit: tab.lastActiveAt) }
+            }
+        }
+    }
+
+    /// A tab already showing `url` in a window of this profile, other than the selected tab here.
+    func openTab(showing url: URL) -> (store: TabStore, tab: BrowserTab)? {
+        let key = Self.tabMatchKey(url)
+        for window in app?.stores ?? [self] where window.profile == profile {
+            if let tab = window.tabs.first(where: { tab in
+                !(window === self && tab.id == selectedID) && tab.internalPage == nil
+                    && tab.displayURL.map(Self.tabMatchKey) == key
+            }) { return (window, tab) }
+        }
+        return nil
+    }
+
+    /// Address without fragment, trailing slash or `www.`, for "same page" checks.
+    static func tabMatchKey(_ url: URL) -> String {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.fragment = nil
+        var text = parts?.string ?? url.absoluteString
+        if text.hasSuffix("/") { text.removeLast() }
+        return text.replacingOccurrences(of: "://www.", with: "://").lowercased()
+    }
+
+    /// Chrome's inline autocomplete: the rest of the best matching address after `typed`, such
+    /// as `tube.com` for `you`. Nil when nothing in history or bookmarks starts with it.
+    func inlineCompletion(for typed: String) -> String? {
+        let lower = typed.lowercased()
+        guard !lower.isEmpty, !lower.contains(where: \.isWhitespace), !lower.contains("://") else { return nil }
+        for entry in historySuggestions() {
+            for form in Self.completionForms(of: entry.url) where form.count > lower.count && form.hasPrefix(lower) {
+                return String(form.dropFirst(lower.count))
+            }
+        }
+        return nil
+    }
+
+    /// `https://www.youtube.com/feed` → ["youtube.com", "www.youtube.com", "youtube.com/feed", …].
+    /// The bare host comes first, so typing a site's name completes to the site, not a deep page.
+    static func completionForms(of url: URL) -> [String] {
+        guard let host = url.host()?.lowercased() else { return [] }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        var path = url.path
+        if let query = url.query(), !query.isEmpty { path += "?" + query }
+        if path == "/" { path = "" }
+        var forms = [bare, host]
+        if !path.isEmpty { forms += [bare + path, host + path] }
+        return forms.map { $0.lowercased() }
     }
 
     func isBookmarked(_ url: URL?) -> Bool { bookmarks?.contains(url) ?? false }
@@ -351,6 +462,12 @@ final class TabStore: ObservableObject, TabHost {
         addressFocused = false
         suggestionIndex = -1
         guard modifiers.contains(.command) else {
+            if let open = openTab(showing: entry.url) {
+                addressRevertToken += 1
+                open.store.select(open.tab)
+                open.store.window?.makeKeyAndOrderFront(nil)
+                return
+            }
             navigateSelected(to: entry.url)
             return
         }
@@ -376,6 +493,8 @@ final class TabStore: ObservableObject, TabHost {
                 focusAddressBar: Bool = true) -> BrowserTab {
         let tab = BrowserTab(host: self)
         append(tab, at: insertionIndex(after: opener))
+        // A tab opened from a grouped tab joins that group, as in Chrome.
+        if let group = opener?.groupID, !(opener?.isPinned ?? true) { tab.groupID = group }
         if let url { tab.load(url, fromNewTab: false) }
         if shouldSelect { select(tab) }
         if shouldSelect && url == nil && focusAddressBar { requestAddressFocus() }
@@ -385,9 +504,17 @@ final class TabStore: ObservableObject, TabHost {
 
     func select(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        // Choosing a tab inside a collapsed group (⌘1, tab search, Task Manager) opens the group.
+        if let id = tab.groupID, let i = groups.firstIndex(where: { $0.id == id }), groups[i].collapsed {
+            groups[i].collapsed = false
+        }
         if selectedID != tab.id {
             printJob = nil // the preview belongs to the page it was opened on
             let previous = selectedTab
+            if let previous {
+                previous.lastActiveAt = Date()
+                capturePreview(of: previous)
+            }
             selectedID = tab.id
             scheduleSave()
             if let previous { park(previous) }
@@ -450,6 +577,83 @@ final class TabStore: ObservableObject, TabHost {
     func showDownloads() {
         isDownloadsVisible = false
         open(.downloads)
+    }
+
+    func showTaskManager() { open(.taskManager) }
+
+    // MARK: Address autofill
+
+    /// Fills `address` (the first saved one when nil) into the page's empty form fields.
+    func fillAddress(_ address: AutofillAddress? = nil) {
+        guard let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
+        guard let address = address ?? settings.autofillAddresses.first else {
+            post(Notice(text: "No saved addresses. Add one in Settings ▸ Autofill.", symbol: "person.text.rectangle", kind: .info,
+                        actionTitle: "Open Settings", action: { [weak self] in self?.showSettings(.autofill) }))
+            return
+        }
+        if PasswordAssist.pageAllowsFill(tab.url) == .insecurePage {
+            post(Notice(text: "Not filled: this page uses plain HTTP.", symbol: "lock.open", kind: .error))
+            return
+        }
+        tab.webView.callAsyncJavaScript(AutofillScript.fill, arguments: ["values": address.fields], in: nil,
+                                        in: .defaultClient) { [weak self] result in
+            let count = ((try? result.get()) as? NSNumber)?.intValue ?? 0
+            self?.post(count > 0
+                ? Notice(text: "Filled \(count) field\(count == 1 ? "" : "s")", symbol: "person.text.rectangle.fill", kind: .success)
+                : Notice(text: "No empty address fields found on this page", symbol: "person.text.rectangle", kind: .info))
+        }
+    }
+
+    // MARK: Reader
+
+    /// ⇧⌘R: shows the page's article as plain text over the page, or hides it again.
+    func toggleReader() {
+        guard let tab = selectedTab, tab.internalPage == nil, !tab.isStartPage else { return }
+        if tab.readerArticle != nil { tab.readerArticle = nil; return }
+        ReaderMode.extract(from: tab.webView) { [weak self, weak tab] article in
+            guard let tab else { return }
+            if let article { tab.readerArticle = article; return }
+            self?.post(Notice(text: "Reader isn’t available for this page", symbol: "doc.plaintext", kind: .info))
+        }
+    }
+
+    // MARK: Local files
+
+    /// File types a tab can show: web pages, PDFs, images, text, audio and video.
+    static let openableFileTypes: [UTType] = [.html, .pdf, .image, .svg, .plainText, .xml, .json, .audiovisualContent, .webArchive]
+
+    /// ⌘O: choose files and open each in a tab, as in Chrome.
+    func openLocalFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Open File"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = Self.openableFileTypes
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let self else { return }
+            self.openFiles(panel.urls)
+        }
+        if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// The first file replaces a blank new tab; the rest (or all, on a page) open in new tabs.
+    func openFiles(_ urls: [URL], after opener: BrowserTab? = nil) {
+        for (index, file) in urls.enumerated() where file.isFileURL {
+            if index == 0, let current = selectedTab, current.isStartPage, current.internalPage == nil {
+                current.loadFile(file)
+                continue
+            }
+            let tab = newTab(select: true, after: opener ?? selectedTab, focusAddressBar: false)
+            tab.loadFile(file)
+        }
+    }
+
+    /// The Clear Browsing Data dialog (⇧⌘⌫).
+    @Published var isClearDataVisible = false
+
+    func showClearBrowsingData() {
+        isFindBarVisible = false
+        isClearDataVisible = true
     }
 
     /// The print preview on screen (⌘P), Chrome style. Nil when closed.
@@ -544,6 +748,7 @@ final class TabStore: ObservableObject, TabHost {
         let wasSelected = tab.id == selectedID
         tabs.remove(at: index)
         tab.tearDown()
+        pruneGroups()
 
         if tabs.isEmpty {
             // Closing the last tab leaves a fresh start page rather than an empty window.
@@ -584,6 +789,7 @@ final class TabStore: ObservableObject, TabHost {
     func togglePin(_ tab: BrowserTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         tab.setPinned(!tab.isPinned)
+        if tab.isPinned { tab.groupID = nil }
         tabs.removeAll { $0.id == tab.id }
         // A new pin goes last among the pins; an unpinned tab goes first among the rest.
         // Both are the boundary between the two groups.
@@ -614,6 +820,7 @@ final class TabStore: ObservableObject, TabHost {
         guard dest != from else { return }
         let tab = tabs.remove(at: from)
         tabs.insert(tab, at: dest)
+        regroupAfterMove(tab)
         scheduleSave()
     }
 
@@ -628,6 +835,8 @@ final class TabStore: ObservableObject, TabHost {
         backgroundAudioIDs.remove(tab.id)
         let wasSelected = tab.id == selectedID
         tabs.remove(at: index)
+        tab.groupID = nil
+        pruneGroups()
         tab.onSessionRelevantChange = nil
         tab.onZoomChanged = nil
         if tab.webView.fullscreenState == .notInFullscreen { tab.webView.removeFromSuperview() }
@@ -696,6 +905,39 @@ final class TabStore: ObservableObject, TabHost {
         }
     }
 
+    // MARK: Tab sleeping (Chrome's Memory Saver)
+
+    /// Unloads background tabs that have not been selected for `settings.sleepTabsAfterMinutes`.
+    /// `force` sleeps every eligible background tab now, as Chrome does under memory pressure.
+    func sleepIdleTabs(now: Date = Date(), force: Bool = false) {
+        let minutes = settings.sleepTabsAfterMinutes
+        guard force || minutes > 0 else { return }
+        let cutoff = now.addingTimeInterval(-Double(minutes) * 60)
+        var slept = false
+        for tab in tabs where tab.id != selectedID && (force || tab.lastActiveAt < cutoff) && mayAutoSleep(tab) {
+            if tab.sleep() { slept = true }
+        }
+        if slept { scheduleSave() }
+    }
+
+    /// Playing tabs and sites on the keep-awake list stay loaded.
+    func mayAutoSleep(_ tab: BrowserTab) -> Bool {
+        guard tab.canSleep, !backgroundAudioIDs.contains(tab.id) else { return false }
+        if let host = SiteHost.key(for: tab.url ?? tab.displayURL),
+           settings.keepAwakeSites.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return false }
+        return true
+    }
+
+    /// Takes a small picture of a tab that is still on screen, for its hover card.
+    func capturePreview(of tab: BrowserTab) {
+        guard !tab.isStartPage, tab.internalPage == nil, tab.webView.window != nil else { return }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 320
+        tab.webView.takeSnapshot(with: config) { [weak tab] image, _ in
+            MainActor.assumeIsolated { if let image { tab?.previewImage = image } }
+        }
+    }
+
     /// Refresh interaction blobs, then write the session. Used when the window resigns and on a slow timer.
     func rememberInteractions() {
         for tab in tabs { tab.rememberInteraction() }
@@ -750,6 +992,10 @@ final class TabStore: ObservableObject, TabHost {
     /// Interprets address-bar text and acts on it in the selected tab.
     @discardableResult
     func submitAddress(_ text: String) -> AddressInput {
+        if let match = SiteSearch.match(text, in: settings.siteSearches), let url = match.search.url(for: match.query) {
+            navigateSelected(to: url)
+            return .navigate(url)
+        }
         let input = InputClassifier.classify(text)
         switch input {
         case .navigate(let url):
@@ -847,6 +1093,11 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func showFindBar() {
+        // As on the Mac generally, the find text from another app (or ⌘E) is where a new search starts.
+        if !isFindBarVisible, findQuery.isEmpty,
+           let shared = NSPasteboard(name: .find).string(forType: .string), !shared.isEmpty {
+            findQuery = String(shared.prefix(200))
+        }
         isFindBarVisible = true
         findFocusToken += 1
     }
@@ -855,15 +1106,67 @@ final class TabStore: ObservableObject, TabHost {
     @Published private(set) var lastFindMatched = true
     @Published private(set) var findResultToken = 0
 
+    /// Matches for the find query on this page (Chrome's "3 of 12"), and which one is highlighted.
+    @Published private(set) var findMatchCount = 0
+    @Published private(set) var findMatchIndex = 0
+    /// The query and page the count belongs to. A new query starts again at the first match.
+    private var countedQuery: (text: String, tab: UUID, url: URL?)?
+
     func findInPage(backwards: Bool) {
         guard let tab = selectedTab else { return }
         if !isFindBarVisible { showFindBar() }
-        guard !findQuery.isEmpty else { return }
-        tab.find(findQuery, backwards: backwards) { [weak self] matched in
-            self?.lastFindMatched = matched
-            self?.findResultToken += 1
+        guard !findQuery.isEmpty else {
+            findMatchCount = 0
+            findMatchIndex = 0
+            return
+        }
+        let query = findQuery
+        let fresh = countedQuery.map { $0.text != query || $0.tab != tab.id || $0.url != tab.url } ?? true
+        tab.find(query, backwards: backwards) { [weak self] matched in
+            guard let self, self.findQuery == query else { return }
+            self.lastFindMatched = matched
+            self.findResultToken += 1
+            if !matched {
+                self.findMatchCount = 0
+                self.findMatchIndex = 0
+                self.countedQuery = nil
+                return
+            }
+            if fresh {
+                self.countedQuery = (query, tab.id, tab.url)
+                self.findMatchIndex = backwards ? 0 : 1
+                tab.countMatches(query) { [weak self] count in
+                    guard let self, self.findQuery == query else { return }
+                    self.findMatchCount = max(count, 1)
+                    if self.findMatchIndex == 0 { self.findMatchIndex = self.findMatchCount }
+                    self.findMatchIndex = min(self.findMatchIndex, self.findMatchCount)
+                }
+            } else if self.findMatchCount > 0 {
+                let next = self.findMatchIndex + (backwards ? -1 : 1)
+                self.findMatchIndex = next < 1 ? self.findMatchCount : (next > self.findMatchCount ? 1 : next)
+            }
         }
     }
+
+    /// ⌘E: the page's selection becomes the find text, as in Safari and Chrome on the Mac.
+    func useSelectionForFind() {
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        tab.selectedText { [weak self] text in
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let self, !trimmed.isEmpty else { return }
+            let query = String(trimmed.prefix(200))
+            let board = NSPasteboard(name: .find)
+            board.clearContents()
+            board.setString(query, forType: .string)
+            self.findQuery = query
+            self.countedQuery = nil
+            if self.isFindBarVisible { self.findInPage(backwards: false) }
+            self.findQueryToken += 1
+        }
+    }
+
+    /// Bumped when the find text is set from outside the bar (⌘E), so the bar shows it.
+    @Published private(set) var findQueryToken = 0
 
     // MARK: Passwords
 
@@ -892,6 +1195,7 @@ final class TabStore: ObservableObject, TabHost {
         tab.markOpenedByPage(url: initialURL)
         let index = (tabs.firstIndex { $0.id == opener.id } ?? tabs.count - 1) + 1
         append(tab, at: index)
+        if let group = opener.groupID, !opener.isPinned { tab.groupID = group }
         select(tab)
         scheduleSave()
         return tab
@@ -906,6 +1210,17 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func pageDidFinishLoading(_ tab: BrowserTab) {
+        if tab.url?.scheme?.hasPrefix("http") == true {
+            ReaderMode.checkAvailable(in: tab.webView) { [weak tab] available in tab?.readerAvailable = available }
+        }
+        if tab.id == selectedID {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak tab] in
+                MainActor.assumeIsolated {
+                    guard let self, let tab, tab.id == self.selectedID else { return }
+                    self.capturePreview(of: tab)
+                }
+            }
+        }
         if let history, let url = tab.url {
             history.record(url: url, title: tab.title)
         }
@@ -925,6 +1240,17 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
+
+    var sendsGlobalPrivacyControl: Bool { settings.sendGlobalPrivacyControl }
+
+    func allowsAudibleAutoplay(host: String?) -> Bool {
+        let choice = host.map { siteSettings.policy(for: $0).autoplay } ?? .ask
+        switch choice {
+        case .allow: return true
+        case .deny: return false
+        case .ask: return !settings.blockAutoplaySound
+        }
+    }
 
     /// Removes cookies and other website data. `host == nil` clears the whole profile store.
     func clearWebsiteData(matching host: String?) {
@@ -969,7 +1295,8 @@ final class TabStore: ObservableObject, TabHost {
         var saved: [SessionSnapshot.Tab] = []
         var selected = 0
         for tab in tabs {
-            guard let record = tab.sessionRecord() else { continue }
+            guard var record = tab.sessionRecord() else { continue }
+            record.group = group(of: tab)
             if tab.id == selectedID { selected = saved.count }
             saved.append(record)
         }
@@ -1019,5 +1346,139 @@ final class TabStore: ObservableObject, TabHost {
             guard generation == self.agentAttentionGeneration, self.agentAttentionDepth == 0 else { return }
             self.agentAttention = false
         }
+    }
+}
+
+// MARK: - Tab groups (Chrome style)
+
+extension TabStore {
+    func group(of tab: BrowserTab) -> TabGroup? {
+        guard let id = tab.groupID else { return nil }
+        return groups.first { $0.id == id }
+    }
+
+    func tabs(in groupID: UUID) -> [BrowserTab] { tabs.filter { $0.groupID == groupID } }
+
+    /// A tab hidden because its group is collapsed.
+    func isHiddenByGroup(_ tab: BrowserTab) -> Bool { group(of: tab)?.collapsed == true }
+
+    /// The strip's contents in order: each group's chip before its first tab, then its tabs
+    /// (none while collapsed).
+    var stripItems: [StripItem] {
+        var items: [StripItem] = []
+        var lastGroup: UUID?
+        for tab in tabs {
+            if let id = tab.groupID, id != lastGroup, let group = groups.first(where: { $0.id == id }) {
+                items.append(.header(group))
+            }
+            lastGroup = tab.groupID
+            if !isHiddenByGroup(tab) { items.append(.tab(tab)) }
+        }
+        return items
+    }
+
+    /// "Add Tab to New Group": the tab starts a group of its own where it stands.
+    @discardableResult
+    func addToNewGroup(_ tab: BrowserTab) -> TabGroup? {
+        guard !tab.isPinned, tabs.contains(where: { $0.id == tab.id }) else { return nil }
+        if tab.groupID != nil { removeFromGroup(tab) }
+        let group = TabGroup(color: TabGroupColor.next(after: groups.map(\.color)))
+        groups.append(group)
+        tab.groupID = group.id
+        editingGroupID = group.id
+        scheduleSave()
+        return group
+    }
+
+    /// Moves the tab to the end of `group` and makes it a member.
+    func addTab(_ tab: BrowserTab, to groupID: UUID) {
+        guard !tab.isPinned, tab.groupID != groupID, groups.contains(where: { $0.id == groupID }) else { return }
+        tabs.removeAll { $0.id == tab.id }
+        let last = tabs.lastIndex { $0.groupID == groupID } ?? (tabs.count - 1)
+        tabs.insert(tab, at: last + 1)
+        tab.groupID = groupID
+        pruneGroups()
+        scheduleSave()
+    }
+
+    /// Takes the tab out of its group. A tab from the middle of the group moves to just after it,
+    /// so the rest of the group stays together.
+    func removeFromGroup(_ tab: BrowserTab) {
+        guard let id = tab.groupID else { return }
+        tabs.removeAll { $0.id == tab.id }
+        let last = tabs.lastIndex { $0.groupID == id }
+        let first = tabs.firstIndex { $0.groupID == id }
+        let original = tabs.count
+        tabs.insert(tab, at: last.map { $0 + 1 } ?? first ?? min(original, max(firstUnpinnedIndex, 0)))
+        tab.groupID = nil
+        pruneGroups()
+        scheduleSave()
+    }
+
+    func ungroup(_ groupID: UUID) {
+        for tab in tabs where tab.groupID == groupID { tab.groupID = nil }
+        groups.removeAll { $0.id == groupID }
+        if editingGroupID == groupID { editingGroupID = nil }
+        scheduleSave()
+    }
+
+    func closeGroup(_ groupID: UUID) {
+        editingGroupID = nil
+        for tab in tabs(in: groupID) { closeTab(tab) }
+        groups.removeAll { $0.id == groupID }
+    }
+
+    func newTab(inGroup groupID: UUID) {
+        guard let last = tabs.lastIndex(where: { $0.groupID == groupID }) else { return }
+        if let i = groups.firstIndex(where: { $0.id == groupID }) { groups[i].collapsed = false }
+        let tab = newTab(select: true, after: tabs[last])
+        tab.groupID = groupID
+        scheduleSave()
+    }
+
+    func updateGroup(_ groupID: UUID, _ change: (inout TabGroup) -> Void) {
+        guard let i = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        change(&groups[i])
+        scheduleSave()
+    }
+
+    /// Collapses or expands a group. Collapsing the group of the selected tab moves the
+    /// selection to the nearest tab outside it, or a new tab when there is none, as in Chrome.
+    func toggleCollapsed(_ groupID: UUID) {
+        guard let i = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        let collapsing = !groups[i].collapsed
+        if collapsing, let selected = selectedTab, selected.groupID == groupID {
+            let index = tabs.firstIndex { $0.id == selected.id } ?? 0
+            let after = tabs[index...].first { $0.groupID != groupID && !isHiddenByGroup($0) }
+            let before = tabs[..<index].last { $0.groupID != groupID && !isHiddenByGroup($0) }
+            groups[i].collapsed = true
+            if let next = after ?? before { select(next) } else { newTab(select: true, focusAddressBar: false) }
+        } else {
+            groups[i].collapsed = collapsing
+        }
+        scheduleSave()
+    }
+
+    /// After a drag: a tab dropped between two tabs of one group joins it, and a grouped tab
+    /// dropped away from the rest of its group leaves it.
+    func regroupAfterMove(_ tab: BrowserTab) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }), !tab.isPinned else { return }
+        let left = index > 0 ? tabs[index - 1].groupID : nil
+        let right = index + 1 < tabs.count ? tabs[index + 1].groupID : nil
+        if let left, left == right {
+            tab.groupID = left
+        } else if let own = tab.groupID, left != own, right != own {
+            tab.groupID = tabs.contains(where: { $0.id != tab.id && $0.groupID == own }) ? nil : own
+        }
+        pruneGroups()
+    }
+
+    /// Drops groups with no tabs left.
+    func pruneGroups() {
+        let used = Set(tabs.compactMap(\.groupID))
+        if groups.contains(where: { !used.contains($0.id) }) {
+            groups.removeAll { !used.contains($0.id) }
+        }
+        if let editing = editingGroupID, !used.contains(editing) { editingGroupID = nil }
     }
 }

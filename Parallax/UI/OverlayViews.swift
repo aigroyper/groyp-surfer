@@ -108,8 +108,12 @@ struct FindBarView: View {
                 .focused($focused)
                 .onSubmit { run(backwards: false) }
                 .onExitCommand { store.hideFindBar() }
-            if notFound {
-                Text("Not found").font(.ui(11)).foregroundStyle(Theme.danger)
+            if !query.isEmpty {
+                Text(notFound ? "0 of 0" : (store.findMatchCount > 0 ? "\(store.findMatchIndex) of \(store.findMatchCount)" : ""))
+                    .font(.dataMono(11))
+                    .foregroundStyle(notFound ? Theme.danger : Theme.textSecondary)
+                    .monospacedDigit()
+                    .fixedSize()
             }
             ChromeButton(symbol: "chevron.up", help: "Previous (⇧⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: true) }
             ChromeButton(symbol: "chevron.down", help: "Next (⌘G)", isEnabled: !query.isEmpty, size: 24) { run(backwards: false) }
@@ -127,6 +131,7 @@ struct FindBarView: View {
             if q.isEmpty { notFound = false } else { run(backwards: false) }
         }
         .onChange(of: store.findResultToken) { _, _ in notFound = !store.lastFindMatched }
+        .onChange(of: store.findQueryToken) { _, _ in query = store.findQuery }
     }
 
     private func run(backwards: Bool) {
@@ -258,7 +263,7 @@ private struct DownloadRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.filename).font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
-                if item.state == .downloading {
+                if item.state == .downloading || item.state == .paused {
                     ProgressView(value: item.fraction).progressViewStyle(.linear).tint(Theme.accentInkMuted)
                 }
                 Text(status).font(.ui(11)).foregroundStyle(Theme.textSecondary).lineLimit(2)
@@ -266,8 +271,17 @@ private struct DownloadRow: View {
             Spacer(minLength: 4)
             if item.state == .finished {
                 ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 24) { downloads.reveal(item) }
-            } else if item.isActive {
-                ChromeButton(symbol: "xmark", help: "Cancel", size: 24) { item.cancel() }
+            } else {
+                if item.state == .downloading {
+                    ChromeButton(symbol: "pause.fill", help: "Pause", size: 24) { item.pause() }
+                } else if item.canResume {
+                    ChromeButton(symbol: "play.fill", help: "Resume", size: 24) { downloads.resume(item) }
+                } else if item.canRetry {
+                    ChromeButton(symbol: "arrow.clockwise", help: "Retry", size: 24) { downloads.retry(item) }
+                }
+                if item.isActive {
+                    ChromeButton(symbol: "xmark", help: "Cancel", size: 24) { item.cancel() }
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -278,6 +292,7 @@ private struct DownloadRow: View {
         case .finished: return "checkmark.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
         case .cancelled: return "xmark.circle"
+        case .paused: return "pause.circle"
         default: return "arrow.down.circle"
         }
     }
@@ -300,6 +315,9 @@ private struct DownloadRow: View {
             return item.bytesExpected > 0 ? "\(got) of \(fmt.string(fromByteCount: item.bytesExpected))" : got
         case .finished: return item.destination?.deletingLastPathComponent().lastPathComponent.isEmpty == false
             ? "Saved to \(item.destination!.deletingLastPathComponent().lastPathComponent)" : "Done"
+        case .paused:
+            let got = fmt.string(fromByteCount: item.bytesReceived)
+            return "Paused · " + (item.bytesExpected > 0 ? "\(got) of \(fmt.string(fromByteCount: item.bytesExpected))" : got)
         case .failed(let msg): return "Failed — \(msg)"
         case .cancelled: return "Cancelled"
         }

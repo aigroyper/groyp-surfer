@@ -73,6 +73,12 @@ enum DebugAutomation {
                 case "snap": await snapshot(name: arg)
                 case "dump": await dump(label: arg, store: store)
                 case "menus": dumpMenus()
+                case "sleepall": store.sleepIdleTabs(force: true)
+                case "mem":
+                    log("  app \(TabMemory.appFootprint.map(TabMemory.format) ?? "nil")")
+                    for (i, t) in store.tabs.enumerated() {
+                        log("  tab \(i) asleep=\(t.isAsleep) pid=\(TabMemory.processID(of: t.webView).map(String.init) ?? "nil") mem=\(TabMemory.footprint(of: t).map(TabMemory.format) ?? "nil") url=\(t.displayURL?.absoluteString ?? "-") back=\(t.canGoBack) title=\(t.displayTitle)")
+                    }
                 case "js":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
                     log("  js -> \(String(describing: r))")
@@ -107,6 +113,56 @@ enum DebugAutomation {
                 case "viewsource": store.viewSource()
                 case "inspect": store.showDeveloperTools(console: arg == "console")
                 case "draft": await typeInAddressField(arg, store: store)
+                case "keys":
+                    // Types one character at a time at the caret, as a person would.
+                    guard let editor = store.window?.firstResponder as? NSTextView else { log("  not editing"); break }
+                    for ch in arg {
+                        editor.insertText(String(ch), replacementRange: editor.selectedRange())
+                        try? await Task.sleep(for: .milliseconds(150))
+                    }
+                    log("  field=\(editor.string) selection=\(NSStringFromRange(editor.selectedRange())) suggestions=\(store.historySuggestions().map(\.url.absoluteString))")
+                case "enter":
+                    (store.window?.firstResponder as? NSTextView)?.insertNewline(nil)
+                case "fieldmenu":
+                    guard let editor = store.window?.firstResponder as? NSTextView,
+                          let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: store.window?.windowNumber ?? 0, context: nil,
+                                                         eventNumber: 0, clickCount: 1, pressure: 1) else { log("  not editing"); break }
+                    log("  menu=\(editor.menu(for: event)?.items.map(\.title) ?? [])")
+                case "findstate": log("  find=\(store.findQuery) \(store.findMatchIndex) of \(store.findMatchCount) matched=\(store.lastFindMatched)")
+                case "findnext": store.findInPage(backwards: false)
+                case "findprev": store.findInPage(backwards: true)
+                case "itp": log("  itp=\(PrivacyControls.trackingPreventionIsOn(store.dataStore).map(String.init) ?? "unknown")")
+                case "openfile": store.openFiles([URL(fileURLWithPath: arg)])
+                case "group":
+                    let parts = arg.split(separator: ",").map(String.init)
+                    if let i = Int(parts[0]), store.tabs.indices.contains(i) {
+                        if let g = store.groups.last, parts.count > 1, parts[1] == "join" { store.addTab(store.tabs[i], to: g.id) }
+                        else if let g = store.addToNewGroup(store.tabs[i]) {
+                            store.editingGroupID = nil
+                            if parts.count > 1 { store.updateGroup(g.id) { $0.title = parts[1] } }
+                        }
+                    }
+                case "collapse": if let g = store.groups.first { store.toggleCollapsed(g.id) }
+                case "editgroup": store.editingGroupID = store.groups.first?.id
+                case "share": log("  services=\(store.shareServices.map(\.menuItemTitle)) url=\(store.shareableURL?.absoluteString ?? "nil")")
+                case "reader": store.toggleReader()
+                case "readerstate": log("  available=\(store.selectedTab?.readerAvailable ?? false) article=\(store.selectedTab?.readerArticle.map { "\($0.title) words=\($0.wordCount)" } ?? "nil")")
+                case "snapwebs":
+                    func webs(_ v: NSView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(webs) }
+                    for (i, web) in webs(store.window?.contentView ?? NSView()).enumerated() {
+                        if let image = try? await web.takeSnapshot(configuration: nil), let tiff = image.tiffRepresentation,
+                           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                            try? png.write(to: outputDir.appendingPathComponent("\(arg)-\(i).png"))
+                            log("  web \(i) \(String(describing: type(of: web))) frame=\(web.frame)")
+                        }
+                    }
+                case "fillat":
+                    let sample = AutofillAddress(givenName: "Ada", familyName: "Lovelace", email: "ada@example.com", phone: "555-0100",
+                                                 street1: "1 Main St", street2: "Apt 2", city: "Springfield", region: "IL", postalCode: "62701", country: "United States")
+                    store.fillAddress(sample)
+                case "tabs":
+                    log("  selected=\(store.selectedIndex ?? -1) " + store.tabs.map { $0.displayURL?.absoluteString ?? "-" }.joined(separator: " , "))
                 case "pick": await clickSuggestion(arg, store: store)
                 case "quit": NSApp.terminate(nil)
                 default: log("unknown command \(cmd)")

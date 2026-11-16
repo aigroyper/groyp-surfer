@@ -20,6 +20,20 @@ enum MediaAutoplay {
         setter(preferences, selector, allowPolicy)
     }
 
+    /// `_WKWebsiteAutoplayPolicyAllowWithoutSound`: muted autoplay still works, sound waits for a click.
+    static let allowWithoutSoundPolicy = 2
+
+    /// Per navigation: sound allowed, or only muted autoplay (Chrome's "Sound: Block" for autoplay).
+    static func apply(_ preferences: WKWebpagePreferences, allowSound: Bool) {
+        if allowSound { allowAudiblePlayback(preferences); return }
+        let selector = NSSelectorFromString("_setAutoplayPolicy:")
+        guard preferences.responds(to: selector),
+              let method = class_getInstanceMethod(WKWebpagePreferences.self, selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Int) -> Void
+        let setter = unsafeBitCast(method_getImplementation(method), to: Setter.self)
+        setter(preferences, selector, allowWithoutSoundPolicy)
+    }
+
     static func allowAudiblePlayback(_ configuration: WKWebViewConfiguration) {
         guard let preferences = configuration.defaultWebpagePreferences else { return }
         allowAudiblePlayback(preferences)

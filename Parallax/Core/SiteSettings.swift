@@ -18,16 +18,18 @@ struct SitePolicy: Codable, Equatable {
     var audioMuted: Bool = false
     /// The person allowed this host to stay on plain HTTP.
     var allowHTTP: Bool = false
+    /// Autoplay with sound. `.ask` follows the profile's default in Settings ▸ Privacy.
+    var autoplay: SiteChoice = .ask
 
     var isDefault: Bool {
         camera == .ask && microphone == .ask && popups == .ask && location == .ask
-            && notifications == .ask && abs(zoom - 1) < 0.001 && !audioMuted && !allowHTTP
+            && notifications == .ask && abs(zoom - 1) < 0.001 && !audioMuted && !allowHTTP && autoplay == .ask
     }
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP
+        case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP, autoplay
     }
 
     func encode(to encoder: Encoder) throws {
@@ -40,6 +42,7 @@ struct SitePolicy: Codable, Equatable {
         try c.encode(zoom, forKey: .zoom)
         try c.encode(audioMuted, forKey: .audioMuted)
         try c.encode(allowHTTP, forKey: .allowHTTP)
+        if autoplay != .ask { try c.encode(autoplay, forKey: .autoplay) }
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +55,7 @@ struct SitePolicy: Codable, Equatable {
         zoom = try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1
         audioMuted = try c.decodeIfPresent(Bool.self, forKey: .audioMuted) ?? false
         allowHTTP = try c.decodeIfPresent(Bool.self, forKey: .allowHTTP) ?? false
+        autoplay = try c.decodeIfPresent(SiteChoice.self, forKey: .autoplay) ?? .ask
     }
 }
 
@@ -126,6 +130,12 @@ final class SiteSettingsStore: ObservableObject {
     func setAllowHTTP(_ allowed: Bool, host: String) {
         var policy = policy(for: host)
         policy.allowHTTP = allowed
+        write(policy, host: host)
+    }
+
+    func setAutoplay(_ choice: SiteChoice, host: String) {
+        var policy = policy(for: host)
+        policy.autoplay = choice
         write(policy, host: host)
     }
 

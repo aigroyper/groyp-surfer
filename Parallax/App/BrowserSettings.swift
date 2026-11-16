@@ -109,6 +109,33 @@ final class BrowserSettings: ObservableObject {
         agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
     }
 
+    /// Minutes a background tab stays loaded before it sleeps. 0 keeps every tab loaded.
+    @Published var sleepTabsAfterMinutes: Int { didSet { shared.set(sleepTabsAfterMinutes, forKey: Keys.sleepTabsAfter); sync(\.sleepTabsAfterMinutes) } }
+    /// Sites whose tabs never sleep (host keys, `www.` dropped).
+    @Published var keepAwakeSites: [String] { didSet { shared.set(keepAwakeSites, forKey: Keys.keepAwakeSites); sync(\.keepAwakeSites) } }
+    /// Warn when one tab is using a lot of memory.
+    @Published var memoryWarnings: Bool { didSet { shared.set(memoryWarnings, forKey: Keys.memoryWarnings); sync(\.memoryWarnings) } }
+    static let sleepChoices = [0, 15, 30, 60, 120, 240]
+    /// Reader text size in points.
+    @Published var readerFontSize: Int { didSet { shared.set(readerFontSize, forKey: Keys.readerFontSize); sync(\.readerFontSize) } }
+
+    /// Address-bar keywords such as `yt cats`. Per profile.
+    @Published var siteSearches: [SiteSearch] {
+        didSet { defaults.set(try? JSONEncoder().encode(siteSearches), forKey: Keys.siteSearches) }
+    }
+
+    /// Send Global Privacy Control (`navigator.globalPrivacyControl` and `Sec-GPC: 1`). Per profile.
+    @Published var sendGlobalPrivacyControl: Bool { didSet { defaults.set(sendGlobalPrivacyControl, forKey: Keys.gpc) } }
+    /// WebKit's Intelligent Tracking Prevention, which also blocks third-party cookies. Per profile.
+    @Published var preventCrossSiteTracking: Bool { didSet { defaults.set(preventCrossSiteTracking, forKey: Keys.crossSiteTracking) } }
+    /// Sites may start video or audio with sound only after a click, unless allowed per site. Per profile.
+    @Published var blockAutoplaySound: Bool { didSet { defaults.set(blockAutoplaySound, forKey: Keys.blockAutoplaySound) } }
+
+    /// Saved addresses for form autofill. Per profile.
+    @Published var autofillAddresses: [AutofillAddress] {
+        didSet { defaults.set(try? JSONEncoder().encode(autofillAddresses), forKey: Keys.autofillAddresses) }
+    }
+
     /// Engine for address-bar searches and “Search the Web for…”.
     @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
     /// Light, dark, or follow macOS.
@@ -187,6 +214,15 @@ final class BrowserSettings: ObservableObject {
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let blockTrackers = "settings.trackers.block"
         static let showBookmarksBar = "settings.bookmarks.showBar"
+        static let siteSearches = "settings.search.siteSearches"
+        static let autofillAddresses = "settings.autofill.addresses"
+        static let gpc = "settings.privacy.globalPrivacyControl"
+        static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
+        static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
+        static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
+        static let keepAwakeSites = "settings.performance.keepAwakeSites"
+        static let memoryWarnings = "settings.performance.memoryWarnings"
+        static let readerFontSize = "settings.reader.fontSize"
         /// Old single list shared by every profile. Migrated into `agentGrants`.
         static let allowedHosts = "settings.agent.allowedHosts"
         static let agentGrants = "settings.agent.grants"
@@ -203,6 +239,17 @@ final class BrowserSettings: ObservableObject {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         func sharedBool(_ key: String, _ fallback: Bool) -> Bool { shared.object(forKey: key) as? Bool ?? fallback }
         restoreTabsOnLaunch = sharedBool(Keys.restore, true)
+        sendGlobalPrivacyControl = bool(Keys.gpc, true)
+        preventCrossSiteTracking = bool(Keys.crossSiteTracking, true)
+        blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
+        autofillAddresses = defaults.data(forKey: Keys.autofillAddresses)
+            .flatMap { try? JSONDecoder().decode([AutofillAddress].self, from: $0) } ?? []
+        siteSearches = defaults.data(forKey: Keys.siteSearches)
+            .flatMap { try? JSONDecoder().decode([SiteSearch].self, from: $0) } ?? SiteSearch.defaults
+        sleepTabsAfterMinutes = shared.object(forKey: Keys.sleepTabsAfter) as? Int ?? 60
+        keepAwakeSites = shared.stringArray(forKey: Keys.keepAwakeSites) ?? []
+        memoryWarnings = sharedBool(Keys.memoryWarnings, true)
+        readerFontSize = min(30, max(14, shared.object(forKey: Keys.readerFontSize) as? Int ?? 19))
         showBookmarksBar = bool(Keys.showBookmarksBar, true)
         appearance = shared.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
@@ -350,7 +397,8 @@ final class BrowserSettings: ObservableObject {
     static let profileKeys: [String] = [
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.showBookmarksBar,
-        Keys.assistantChats,
+        Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.blockAutoplaySound,
+        Keys.autofillAddresses,
     ]
 
     /// The settings of one profile on disk. Personal keeps `.standard`, as before profiles.

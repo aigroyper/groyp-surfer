@@ -7,6 +7,8 @@ final class DownloadItem: ObservableObject, Identifiable {
     enum State: Equatable {
         case choosingDestination
         case downloading
+        /// Stopped by the person. `resumeData` picks it up where it left off.
+        case paused
         case finished
         case failed(String)
         case cancelled
@@ -24,17 +26,42 @@ final class DownloadItem: ObservableObject, Identifiable {
     @Published var bytesExpected: Int64 = 0
     fileprivate weak var download: WKDownload?
     fileprivate var progressObservation: NSKeyValueObservation?
+    /// WebKit's resume blob from a pause or a dropped connection. Nil when the server can't resume.
+    fileprivate(set) var resumeData: Data?
+    /// The next destination callback is for a retry of this item, so it reuses the saved file name.
+    fileprivate var restarting = false
 
     init(sourceURL: URL?, filename: String) {
         self.sourceURL = sourceURL
         self.filename = filename
     }
 
-    var isActive: Bool { state == .downloading || state == .choosingDestination }
+    /// Still in progress or waiting to continue. Paused downloads stay in the list on Clear.
+    var isActive: Bool { state == .downloading || state == .choosingDestination || state == .paused }
+
+    var isFailed: Bool { if case .failed = state { return true } else { return false } }
+
+    /// A failed download that WebKit can continue from where it stopped.
+    var canResume: Bool { state == .paused || (isFailed && resumeData != nil) }
+
+    /// A failed or cancelled download that can only start over.
+    var canRetry: Bool { (isFailed || state == .cancelled) && resumeData == nil && sourceURL != nil }
 
     func cancel() {
         download?.cancel { _ in }
+        resumeData = nil
+        if state == .paused, let destination { try? FileManager.default.removeItem(at: destination) }
         state = .cancelled
+    }
+
+    /// Stops the transfer and keeps WebKit's resume data, like Chrome's Pause.
+    func pause() {
+        guard state == .downloading, let download else { return }
+        state = .paused
+        progressObservation = nil
+        download.cancel { [weak self] data in
+            Task { @MainActor in self?.resumeData = data }
+        }
     }
 }
 
@@ -58,7 +85,10 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     var debugAutoSaveDirectory: URL?
     #endif
 
-    var activeCount: Int { items.filter(\.isActive).count }
+    var activeCount: Int { items.filter { $0.state == .downloading || $0.state == .choosingDestination }.count }
+
+    /// A web view to resume or retry a download with, when the page that started it is gone.
+    var webViewForRestart: (() -> WKWebView?)?
 
     func adopt(_ download: WKDownload) {
         download.delegate = self
@@ -67,6 +97,63 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         item.download = download
         itemsByDownload[ObjectIdentifier(download)] = item
         items.insert(item, at: 0)
+    }
+
+    /// Continues a paused or interrupted download from its resume data.
+    func resume(_ item: DownloadItem) {
+        guard item.canResume, let data = item.resumeData, let webView = item.download?.webView ?? webViewForRestart?() else {
+            if item.canRetry || item.sourceURL != nil { retry(item) }
+            return
+        }
+        item.resumeData = nil
+        item.state = .downloading
+        webView.resumeDownload(fromResumeData: data) { [weak self, weak item] download in
+            MainActor.assumeIsolated {
+                guard let self, let item else { return }
+                self.attach(download, to: item)
+            }
+        }
+    }
+
+    /// Starts a failed or cancelled download again from the beginning, into the same file name.
+    func retry(_ item: DownloadItem) {
+        guard let source = item.sourceURL, let webView = item.download?.webView ?? webViewForRestart?() else { return }
+        item.resumeData = nil
+        item.restarting = item.destination != nil
+        item.fraction = 0
+        item.bytesReceived = 0
+        item.state = item.restarting ? .downloading : .choosingDestination
+        webView.startDownload(using: URLRequest(url: source)) { [weak self, weak item] download in
+            MainActor.assumeIsolated {
+                guard let self, let item else { return }
+                self.attach(download, to: item)
+            }
+        }
+    }
+
+    private func attach(_ download: WKDownload, to item: DownloadItem) {
+        download.delegate = self
+        item.download = download
+        itemsByDownload[ObjectIdentifier(download)] = item
+        observeProgress(of: download, item: item)
+    }
+
+    private func observeProgress(of download: WKDownload, item: DownloadItem) {
+        item.progressObservation = download.progress.observe(\.fractionCompleted) { [weak item] p, _ in
+            let fraction = p.fractionCompleted, done = p.completedUnitCount, total = p.totalUnitCount
+            Task { @MainActor in
+                guard let item, item.state == .downloading else { return }
+                item.fraction = fraction
+                item.bytesReceived = done
+                if total > 0 { item.bytesExpected = total }
+            }
+        }
+    }
+
+    /// Drops finished, failed and cancelled downloads started at or after `date` from the list.
+    /// The files stay on disk, as in Chrome.
+    func removeFinished(since date: Date) {
+        items.removeAll { !$0.isActive && $0.started >= date }
     }
 
     func clearFinished() {
@@ -99,6 +186,16 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let item = itemsByDownload[ObjectIdentifier(download)]
+        // A retry writes to the file the person already chose, without asking again.
+        if let item, item.restarting, let destination = item.destination {
+            item.restarting = false
+            try? FileManager.default.removeItem(at: destination)
+            item.state = .downloading
+            if response.expectedContentLength > 0 { item.bytesExpected = response.expectedContentLength }
+            observeProgress(of: download, item: item)
+            completionHandler(destination)
+            return
+        }
         item?.filename = suggestedFilename
         item?.bytesExpected = response.expectedContentLength
 
@@ -111,7 +208,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             panel.directoryURL = downloads
         }
 
-        let commit: (URL) -> Void = { url in
+        let commit: (URL) -> Void = { [unowned self] url in
             // NSSavePanel already asked the user to confirm replacing an existing file;
             // WKDownload refuses to overwrite, so remove it first.
             if FileManager.default.fileExists(atPath: url.path) {
@@ -120,16 +217,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             item?.destination = url
             item?.filename = url.lastPathComponent
             item?.state = .downloading
-            if let item {
-                item.progressObservation = download.progress.observe(\.fractionCompleted) { [weak item] p, _ in
-                    let fraction = p.fractionCompleted, done = p.completedUnitCount, total = p.totalUnitCount
-                    Task { @MainActor in
-                        item?.fraction = fraction
-                        item?.bytesReceived = done
-                        item?.bytesExpected = total
-                    }
-                }
-            }
+            if let item { self.observeProgress(of: download, item: item) }
             completionHandler(url)
         }
 
@@ -224,7 +312,12 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         guard let item = itemsByDownload.removeValue(forKey: ObjectIdentifier(download)) else { return }
         item.progressObservation = nil
         if item.state == .cancelled { return }
+        if item.state == .paused {
+            if let resumeData { item.resumeData = resumeData }
+            return
+        }
         let message = (error as NSError).localizedDescription
+        item.resumeData = resumeData
         item.state = .failed(message)
         onNotice?(Notice(text: "Download failed: \(item.filename) — \(message)", symbol: "exclamationmark.triangle.fill", kind: .error))
     }

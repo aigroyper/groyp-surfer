@@ -12,10 +12,13 @@ struct TitlebarButton: NSViewRepresentable {
     var help: String = ""
     var enabled: Bool = true
     var onHover: (Bool) -> Void = { _ in }
+    /// Right-click, for buttons with a menu (a tab group's chip).
+    var onRightClick: ((NSEvent, NSView) -> Void)? = nil
     var action: () -> Void
 
     func makeNSView(context: Context) -> ButtonView {
         let view = ButtonView()
+        view.onRightClick = onRightClick
         view.toolTip = help
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
@@ -35,19 +38,21 @@ struct TitlebarButton: NSViewRepresentable {
         view.setAccessibilityEnabled(enabled)
         view.enabled = enabled
         view.onHover = onHover
+        view.onRightClick = onRightClick
         view.action = action
         TabDragGate.shared.register(view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ButtonView, context: Context) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height,
-              width > 1, height > 1, width < 80, height < 80 else { return nil }
+              width > 1, height > 1, width < 220, height < 80 else { return nil }
         return CGSize(width: width, height: height)
     }
 
     final class ButtonView: NSView {
         static let identifier = NSUserInterfaceItemIdentifier("TitlebarButton")
         var onHover: ((Bool) -> Void)?
+        var onRightClick: ((NSEvent, NSView) -> Void)?
         var action: (() -> Void)?
         var enabled = true {
             didSet { if enabled != oldValue { TitlebarDragExclusion.invalidate(window) } }
@@ -98,7 +103,12 @@ struct TitlebarButton: NSViewRepresentable {
         override func viewDidUnhide() { super.viewDidUnhide(); TitlebarDragExclusion.invalidate(window) }
 
         override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control), let onRightClick { onRightClick(event, self); return }
             armed = enabled
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            if let onRightClick { onRightClick(event, self) } else { super.rightMouseDown(with: event) }
         }
 
         override func mouseUp(with event: NSEvent) {

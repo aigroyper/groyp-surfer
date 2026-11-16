@@ -11,6 +11,8 @@ enum InternalPage: Equatable {
     case bookmarks
     /// `parallax://profiles`: create, rename, recolor and delete local profiles.
     case profiles
+    /// `parallax://task-manager`: every tab's memory and state, as Chrome's Task Manager.
+    case taskManager
 
     static let scheme = "parallax"
 
@@ -32,6 +34,8 @@ enum InternalPage: Equatable {
             self = .bookmarks
         case ("profiles", 0):
             self = .profiles
+        case ("task-manager", 0):
+            self = .taskManager
         default:
             return nil
         }
@@ -45,6 +49,7 @@ enum InternalPage: Equatable {
         case .downloads: URL(string: "parallax://downloads")!
         case .bookmarks: URL(string: "parallax://bookmarks")!
         case .profiles: URL(string: "parallax://profiles")!
+        case .taskManager: URL(string: "parallax://task-manager")!
         }
     }
 
@@ -55,6 +60,7 @@ enum InternalPage: Equatable {
         case .downloads: "Downloads"
         case .bookmarks: "Bookmarks"
         case .profiles: "Profiles"
+        case .taskManager: "Task Manager"
         }
     }
 
@@ -65,13 +71,14 @@ enum InternalPage: Equatable {
         case .downloads: "arrow.down.circle.fill"
         case .bookmarks: "star.fill"
         case .profiles: "person.2.fill"
+        case .taskManager: "gauge.with.dots.needle.67percent"
         }
     }
 
     /// Same page, ignoring the settings section. One tab per kind is reused.
     func isSameKind(as other: InternalPage) -> Bool {
         switch (self, other) {
-        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles): true
+        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles), (.taskManager, .taskManager): true
         default: false
         }
     }
@@ -83,6 +90,9 @@ extension SettingsTab {
         switch self {
         case .general: "general"
         case .newTab: "new-tab"
+        case .privacy: "privacy"
+        case .autofill: "autofill"
+        case .performance: "performance"
         }
     }
 }
