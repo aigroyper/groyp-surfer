@@ -12,7 +12,7 @@ struct StartPageView: View {
 
     var body: some View {
         ZStack {
-            Theme.window
+            ThemeBackdrop()
             VStack(spacing: 0) {
                 header
                     .padding(.top, 16)
@@ -36,8 +36,24 @@ struct StartPageView: View {
                 }
             }
         }
+        .environment(\.colorScheme, inkScheme ?? colorScheme)
         .onAppear(perform: installShortcutKeys)
         .onDisappear(perform: removeShortcutKeys)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Over a backdrop, use the palette whose text reads on it: dark ink on a pale backdrop, light ink otherwise.
+    private var inkScheme: ColorScheme? {
+        let bg = Theme.spec.background
+        switch bg.kind {
+        case .none: return nil
+        case .image: return .dark
+        case .color, .gradient:
+            let mid = bg.kind == .color ? bg.color.luminance : (bg.color.luminance + bg.gradientEnd.luminance) / 2
+            // Dimming darkens the backdrop toward black.
+            return mid * (1 - bg.dim) > 0.35 ? .light : .dark
+        }
     }
 
     /// Wordmark on the left, a live UTC readout and assistant status on the right.
@@ -83,8 +99,7 @@ struct StartPageView: View {
         VStack(spacing: 0) {
             Text("Where to next?")
                 .font(.display(40))
-                .textCase(.uppercase)
-                .tracking(6)
+                .labelCase(tracking: 6)
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.6)
@@ -122,8 +137,7 @@ struct StartPageView: View {
 
     private var promptField: some View {
         HStack(spacing: 14) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 14, weight: .regular))
+            Icon(.sparkles, size: 17)
                 .foregroundStyle(promptFocused ? Theme.text : Theme.textTertiary)
             TextField(promptPlaceholder, text: $prompt)
                 .textFieldStyle(.plain)
@@ -134,8 +148,7 @@ struct StartPageView: View {
             Button(action: send) {
                 HStack(spacing: 8) {
                     Text("Ask")
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 10, weight: .semibold))
+                    Icon(.arrowRight, size: 12)
                 }
             }
             .buttonStyle(PillButtonStyle(prominent: canSend))
@@ -146,10 +159,10 @@ struct StartPageView: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .frame(height: 56)
-        .background(Rectangle().fill(Theme.window.opacity(0.65)))
-        .background(.ultraThinMaterial.opacity(0.4))
+        .background(Theme.cardShape.fill(Theme.window.opacity(0.65)))
+        .background(.ultraThinMaterial.opacity(0.4), in: Theme.cardShape)
         .overlay(
-            Rectangle()
+            Theme.cardShape
                 .strokeBorder(promptFocused ? Theme.text.opacity(0.85) : Theme.strokeStrong, lineWidth: 1)
         )
         .overlay { if promptFocused { CornerTicks(length: 8, inset: -5).allowsHitTesting(false) } }
@@ -249,10 +262,10 @@ private struct ShortcutGlyph: View {
         } else {
             switch shortcut.id {
             case "x": Text("𝕏").font(.system(size: 26, weight: .bold))
-            case "youtube": Image(systemName: "play.rectangle.fill").font(.system(size: 24, weight: .semibold))
-            case "spotify": Image(systemName: "music.note").font(.system(size: 24, weight: .semibold))
-            case "grok": Image(systemName: "sparkle").font(.system(size: 22, weight: .semibold))
-            case "amazon": Image(systemName: "shippingbox.fill").font(.system(size: 22, weight: .semibold))
+            case "youtube": Icon(.tvPlay, size: 29)
+            case "spotify": Icon(.music, size: 29)
+            case "grok": Icon(.sparkles, size: 26.5)
+            case "amazon": Icon(.package, size: 26.5)
             default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
             }
         }
@@ -296,8 +309,7 @@ private struct ShortcutTile: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(shortcut.title)
                             .font(.display(14))
-                            .textCase(.uppercase)
-                            .tracking(2.2)
+                            .labelCase(tracking: 2.2)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(shortcut.subtitle)
@@ -306,8 +318,7 @@ private struct ShortcutTile: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .medium))
+                    Icon(.arrowUpRight, size: 13)
                         .foregroundStyle(Theme.text)
                         .opacity(hovering ? 1 : 0)
                         .offset(x: hovering ? 0 : -6, y: hovering ? 0 : 6)
@@ -315,12 +326,12 @@ private struct ShortcutTile: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
-            .background(Rectangle().fill(Theme.window.opacity(hovering ? 0.85 : 0.7)))
+            .background(Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.85 : 0.7)))
             .background(
                 LinearGradient(colors: [Theme.text.opacity(hovering ? 0.06 : 0.02), .clear],
-                               startPoint: .top, endPoint: .bottom)
+                               startPoint: .top, endPoint: .bottom),
+                in: Theme.cardShape
             )
-            .overlay(Rectangle().strokeBorder(hovering ? Theme.text.opacity(0.7) : Theme.stroke))
             .overlay(alignment: .bottom) {
                 // Accent bar wipes in from the left on hover.
                 Rectangle().fill(tint)
@@ -328,6 +339,8 @@ private struct ShortcutTile: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .scaleEffect(x: hovering ? 1 : 0, anchor: .leading)
             }
+            .clipShape(Theme.cardShape)
+            .overlay(Theme.cardShape.strokeBorder(hovering ? Theme.text.opacity(0.7) : Theme.stroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

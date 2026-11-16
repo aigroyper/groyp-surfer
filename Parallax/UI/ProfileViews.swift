@@ -12,8 +12,7 @@ struct ProfileAvatar: View {
         ZStack {
             Circle().fill(isPrivate ? Theme.surfaceRaised : (info?.color.color ?? Theme.surfaceRaised))
             if isPrivate {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: size * 0.45, weight: .semibold))
+                Icon(.eyeOff, size: size * 0.55)
                     .foregroundStyle(Theme.warning)
             } else {
                 Text(info?.initials ?? "?")
@@ -54,8 +53,7 @@ struct ProfileMenuSection: View {
                             .foregroundStyle(Theme.textTertiary)
                     }
                     Spacer(minLength: 8)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                    Icon(expanded ? .chevronUp : .chevronDown, size: 12)
                         .foregroundStyle(Theme.textTertiary)
                 }
                 .padding(.horizontal, 14)
@@ -69,16 +67,16 @@ struct ProfileMenuSection: View {
                 ForEach(profiles.profiles.filter { $0.id != store.ownerProfile || store.profile.isPrivate }) { info in
                     row(info.name, avatar: info, symbol: nil) { app.switchTo(info.id) }
                 }
-                row("Add Profile…", avatar: nil, symbol: "plus") {
+                row("Add Profile…", avatar: nil, symbol: .plus) {
                     profiles.composeRequested = true
                     store.showProfiles()
                 }
-                row("Manage Profiles", avatar: nil, symbol: "person.2") { store.showProfiles() }
+                row("Manage Profiles", avatar: nil, symbol: .users) { store.showProfiles() }
             }
         }
     }
 
-    private func row(_ title: String, avatar: ProfileInfo?, symbol: String?, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, avatar: ProfileInfo?, symbol: Lucide?, action: @escaping () -> Void) -> some View {
         Button {
             close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: action)
@@ -87,8 +85,7 @@ struct ProfileMenuSection: View {
                 if let avatar {
                     ProfileAvatar(info: avatar, size: 18)
                 } else if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12, weight: .semibold))
+                    Icon(symbol, size: 14.5)
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 18)
                 }
@@ -125,17 +122,16 @@ struct ProfilesPage: View {
             HStack(spacing: 16) {
                 Text("Profiles")
                     .font(.display(28))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
+                    .labelCase(tracking: 1.2)
                     .foregroundStyle(Theme.text)
                 Spacer(minLength: 12)
                 Button { startComposing() } label: {
-                    Label("Add Profile", systemImage: "plus")
+                    Label("Add Profile", icon: .plus)
                         .font(.ui(TypeScale.body, .medium))
                 }
                 .buttonStyle(.bordered)
                 .disabled(composing)
-                ChromeButton(symbol: "xmark", help: "Close") { store.closeInternalPage() }
+                ChromeButton(symbol: .x, help: "Close") { store.closeInternalPage() }
             }
             .frame(maxWidth: 860)
             .padding(.horizontal, 32)
@@ -160,8 +156,9 @@ struct ProfilesPage: View {
                             }
                         }
                     }
-                    .overlay(Rectangle().strokeBorder(Theme.cardStroke))
                     .background(Theme.card)
+                    .clipShape(Theme.cardShape)
+                    .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
                 }
                 .frame(maxWidth: 860, alignment: .leading)
                 .padding(.horizontal, 32)
@@ -196,8 +193,9 @@ struct ProfilesPage: View {
             }
         }
         .padding(16)
-        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
         .background(Theme.card)
+        .clipShape(Theme.cardShape)
+        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
     }
 
     private func takeComposeRequest() {
@@ -288,18 +286,18 @@ private struct ProfileRow: View {
                 Button("Done", action: commit)
             } else {
                 Button("Open") { app.switchTo(info.id) }
-                ChromeButton(symbol: "pencil", help: "Rename or change color", size: 26) {
+                ChromeButton(symbol: .pencil, help: "Rename or change color", size: 26) {
                     name = info.name
                     editing = true
                     DispatchQueue.main.async { nameFocused = true }
                 }
-                ChromeButton(symbol: "trash", help: canDelete ? "Delete profile" : "The last profile can't be deleted",
+                ChromeButton(symbol: .trash, help: canDelete ? "Delete profile" : "The last profile can't be deleted",
                              isEnabled: canDelete, size: 26) { confirmDelete() }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
     }
 

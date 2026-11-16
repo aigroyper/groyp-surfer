@@ -61,6 +61,6 @@ extension TabStore {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
         NSPasteboard.general.setString(url.absoluteString, forType: .URL)
-        post(Notice(text: "Link copied", symbol: "link", kind: .success))
+        post(Notice(text: "Link copied", symbol: .link, kind: .success))
     }
 }

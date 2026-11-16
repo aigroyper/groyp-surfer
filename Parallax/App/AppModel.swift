@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
                 let name = tab.displayTitle
                 let background = tab.id != store.selectedID
                 store.post(Notice(text: "“\(name)” is using \(TabMemory.format(bytes)) of memory",
-                                  symbol: "memorychip", kind: .error,
+                                  symbol: .memoryStick, kind: .error,
                                   actionTitle: background ? "Sleep Tab" : "Reload",
                                   action: { [weak store, weak tab] in
                                       guard let tab else { return }

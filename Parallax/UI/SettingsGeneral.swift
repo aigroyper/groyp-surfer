@@ -9,12 +9,6 @@ struct GeneralSettings: View {
     @ObservedObject private var updater = SelfUpdater.shared
 
     var body: some View {
-        SettingsCard(title: "Appearance",
-                     footer: "Changes Parallax’s tabs, toolbar and new-tab page. Websites choose their own colors.") {
-            SettingsRow(title: "Theme") {
-                SegmentedChoice(options: AppAppearance.allCases, label: \.label, selection: $settings.appearance)
-            }
-        }
         SettingsCard(title: "Search",
                      footer: "Text typed in the address bar that isn’t a web address is searched with this engine.") {
             SettingsRow(title: "Search engine") {

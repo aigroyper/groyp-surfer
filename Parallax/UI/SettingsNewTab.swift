@@ -28,14 +28,14 @@ struct NewTabSettings: View {
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 12)
-                    ChromeButton(symbol: "arrow.left", help: "Move left", isEnabled: index > 0, size: 26) {
+                    ChromeButton(symbol: .arrowLeft, help: "Move left", isEnabled: index > 0, size: 26) {
                         settings.moveShortcut(id: s.id, by: -1)
                     }
-                    ChromeButton(symbol: "arrow.right", help: "Move right",
+                    ChromeButton(symbol: .arrowRight, help: "Move right",
                                  isEnabled: index < settings.startShortcuts.count - 1, size: 26) {
                         settings.moveShortcut(id: s.id, by: 1)
                     }
-                    ChromeButton(symbol: "trash", help: "Remove \(s.title)", size: 26) { settings.removeShortcut(id: s.id) }
+                    ChromeButton(symbol: .trash, help: "Remove \(s.title)", size: 26) { settings.removeShortcut(id: s.id) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             }

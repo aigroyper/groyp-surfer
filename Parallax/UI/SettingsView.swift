@@ -1,24 +1,26 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, newTab, privacy, autofill, performance
+    case general, appearance, newTab, privacy, autofill, performance
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: "General"
+        case .appearance: "Appearance"
         case .newTab: "New Tab"
         case .privacy: "Privacy"
         case .autofill: "Autofill"
         case .performance: "Performance"
         }
     }
-    var symbol: String {
+    var symbol: Lucide {
         switch self {
-        case .general: "gearshape"
-        case .newTab: "square.grid.2x2"
-        case .privacy: "hand.raised"
-        case .autofill: "text.badge.checkmark"
-        case .performance: "speedometer"
+        case .general: .settings
+        case .appearance: .palette
+        case .newTab: .layoutGrid
+        case .privacy: .hand
+        case .autofill: .listChecks
+        case .performance: .gauge
         }
     }
 }
@@ -51,7 +53,7 @@ struct SettingsPage: View {
                 // so a floating close button there never fires.
                 HStack {
                     Spacer(minLength: 0)
-                    ChromeButton(symbol: "xmark", help: "Close Settings (Esc)") { store.hideSettings() }
+                    ChromeButton(symbol: .x, help: "Close Settings (Esc)") { store.hideSettings() }
                         .accessibilityLabel("Close Settings")
                 }
                 .padding(.top, 14)
@@ -62,11 +64,10 @@ struct SettingsPage: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(store.settingsTab.title)
                                 .font(.display(28))
-                                .textCase(.uppercase)
-                                .tracking(1.2)
+                                .labelCase(tracking: 1.2)
                                 .foregroundStyle(Theme.text)
                             if let profiles = store.app?.profiles, profiles.profiles.count > 1 {
-                                Text("Settings for the \(store.ownerProfile.label) profile. Appearance, tab restore and the assistant setup apply to every profile.")
+                                Text("Settings for the \(store.ownerProfile.label) profile. Appearance, the theme, tab restore and the assistant setup apply to every profile.")
                                     .font(.ui(TypeScale.footnote))
                                     .foregroundStyle(Theme.textTertiary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -74,6 +75,7 @@ struct SettingsPage: View {
                         }
                         switch store.settingsTab {
                         case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
+                        case .appearance: AppearanceSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
                         case .privacy: PrivacySettings(store: store, settings: store.settings, modal: $modal)
                         case .autofill: AutofillSettings(store: store, settings: store.settings)
@@ -108,8 +110,7 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Settings")
                 .font(.ui(TypeScale.caption, .semibold))
-                .textCase(.uppercase)
-                .tracking(1.4)
+                .labelCase(tracking: 1.4)
                 .foregroundStyle(Theme.textTertiary)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
@@ -186,8 +187,7 @@ struct SidebarItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                Icon(tab.symbol, size: 14.5)
                     .frame(width: 16)
                 Text(tab.title).font(.ui(TypeScale.body, isSelected ? .semibold : .regular))
                 Spacer(minLength: 0)
@@ -195,7 +195,7 @@ struct SidebarItem: View {
             .foregroundStyle(isSelected ? Theme.text : (hovering ? Theme.text : Theme.textSecondary))
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(Rectangle().fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+            .background(Theme.controlShape.fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
             .overlay(alignment: .leading) {
                 if isSelected { Rectangle().fill(Theme.glow).frame(width: 2) }
             }

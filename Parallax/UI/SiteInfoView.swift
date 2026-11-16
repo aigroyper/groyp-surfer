@@ -39,16 +39,16 @@ struct SiteInfoButton: View {
     @ViewBuilder private var icon: some View {
         switch connection {
         case .blocked:
-            Icon(.shieldOff).foregroundStyle(Theme.danger)
+            Icon(.shieldOff, size: 15).foregroundStyle(Theme.danger)
         case .insecure:
-            Icon(.triangleAlert).foregroundStyle(Theme.warning)
+            Icon(.triangleAlert, size: 15).foregroundStyle(Theme.warning)
         case .mixed:
-            Icon(.lockOpen).foregroundStyle(Theme.warning)
+            Icon(.lockOpen, size: 15).foregroundStyle(Theme.warning)
         case .secure, .local:
             if GrokLink.isGrok(url) {
-                Icon(.sparkles).foregroundStyle(Theme.glowDiagonal)
+                Icon(.sparkles, size: 15).foregroundStyle(Theme.glowDiagonal)
             } else {
-                Icon(.toggleRight).foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
+                Icon(.slidersHorizontal, size: 15).foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
             }
         }
     }

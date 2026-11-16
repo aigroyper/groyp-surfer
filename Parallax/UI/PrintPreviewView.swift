@@ -22,7 +22,8 @@ struct PrintPreviewView: View {
             }
             .frame(maxWidth: 1180, maxHeight: 820)
             .background(Theme.window)
-            .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+            .clipShape(Theme.panelShape)
+            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
             .shadow(color: Theme.shadow.color, radius: Theme.shadow.radius, y: Theme.shadow.y)
             .padding(28)
         }
@@ -56,7 +57,7 @@ struct PrintPreviewView: View {
                 }
                 .opacity(job.isRendering ? 0.55 : 1)
             } else if job.failed {
-                BrowserPageEmpty(symbol: "exclamationmark.triangle", text: "This page couldn’t be prepared for printing.")
+                BrowserPageEmpty(symbol: .triangleAlert, text: "This page couldn’t be prepared for printing.")
             }
             if job.isRendering {
                 ProgressView().controlSize(.small)
@@ -72,8 +73,7 @@ struct PrintPreviewView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Print")
                     .font(.display(22))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
+                    .labelCase(tracking: 1.2)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Text(pageCountText)
@@ -89,7 +89,7 @@ struct PrintPreviewView: View {
                     field("Destination") {
                         Picker("", selection: $job.destination) {
                             ForEach(job.destinations, id: \.self) { destination in
-                                Label(destination.label, systemImage: destination == .pdf ? "doc.richtext" : "printer")
+                                Label(destination.label, icon: destination == .pdf ? .fileText : .printer)
                                     .tag(destination)
                             }
                         }
@@ -132,8 +132,7 @@ struct PrintPreviewView: View {
                                 .font(.ui(TypeScale.body, .medium))
                                 .foregroundStyle(Theme.text)
                             Spacer()
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
+                            Icon(.chevronDown, size: 12)
                                 .foregroundStyle(Theme.textTertiary)
                                 .rotationEffect(.degrees(moreSettings ? 180 : 0))
                         }
@@ -218,8 +217,7 @@ struct PrintPreviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.ui(TypeScale.caption, .semibold))
-                .textCase(.uppercase)
-                .tracking(1.2)
+                .labelCase(tracking: 1.2)
                 .foregroundStyle(Theme.textTertiary)
             content()
         }
@@ -258,7 +256,7 @@ struct PrintPreviewView: View {
             guard ok else { return }
             store.closePrintPreview()
             if destination == .pdf && !systemDialog {
-                store.post(Notice(text: "Saved PDF", symbol: "doc.richtext", kind: .success))
+                store.post(Notice(text: "Saved PDF", symbol: .fileText, kind: .success))
             }
         }
     }

@@ -18,12 +18,12 @@ struct TaskManagerPage: View {
                 let rows = self.rows
                 VStack(alignment: .leading, spacing: 22) {
                     BrowserPageSection(title: "Parallax") {
-                        TaskRowLayout(icon: AnyView(Image(systemName: "macwindow").foregroundStyle(Theme.textSecondary)),
+                        TaskRowLayout(icon: AnyView(Icon(.appWindowMac).foregroundStyle(Theme.textSecondary)),
                                       title: "Browser", detail: "Windows, tabs and the assistant column",
                                       memory: TabMemory.appFootprint, status: "", actions: AnyView(EmptyView()))
                     }
                     if rows.isEmpty {
-                        BrowserPageEmpty(symbol: "gauge.with.dots.needle.67percent", text: "No tabs match “\(query)”.")
+                        BrowserPageEmpty(symbol: .gauge, text: "No tabs match “\(query)”.")
                     } else {
                         BrowserPageSection(title: "Tabs · \(rows.count)") {
                             ForEach(Array(rows.enumerated()), id: \.element.tab.id) { index, row in
@@ -70,14 +70,14 @@ struct TaskManagerPage: View {
                 memory: TabMemory.footprint(of: tab),
                 status: status(tab, selected: selected, window: window),
                 actions: AnyView(HStack(spacing: 4) {
-                    ChromeButton(symbol: "arrow.up.forward.square", help: "Show this tab", size: 26) {
+                    ChromeButton(symbol: .externalLink, help: "Show this tab", size: 26) {
                         window.select(tab)
                         window.window?.makeKeyAndOrderFront(nil)
                     }
-                    ChromeButton(symbol: "moon.zzz", help: "Sleep this tab", isEnabled: !selected && tab.canSleep, size: 26) {
+                    ChromeButton(symbol: .moon, help: "Sleep this tab", isEnabled: !selected && tab.canSleep, size: 26) {
                         if tab.sleep() { window.rememberInteractions() }
                     }
-                    ChromeButton(symbol: "xmark", help: "Close this tab", size: 26) { window.closeTab(tab) }
+                    ChromeButton(symbol: .x, help: "Close this tab", size: 26) { window.closeTab(tab) }
                 })
             )
         }

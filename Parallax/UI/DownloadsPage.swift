@@ -25,7 +25,7 @@ struct DownloadsPage: View {
         } content: {
             let items = filtered
             if items.isEmpty {
-                BrowserPageEmpty(symbol: "arrow.down.circle",
+                BrowserPageEmpty(symbol: .circleArrowDown,
                                  text: query.isEmpty ? "Files you download will appear here." : "No downloads match “\(query)”.")
             } else {
                 ForEach(DayLabel.group(items, date: \.started), id: \.title) { group in
@@ -100,24 +100,24 @@ private struct DownloadPageRow: View {
             HStack(spacing: 4) {
                 switch item.state {
                 case .finished:
-                    ChromeButton(symbol: "magnifyingglass", help: "Show in Finder", size: 26) { downloads.reveal(item) }
+                    ChromeButton(symbol: .search, help: "Show in Finder", size: 26) { downloads.reveal(item) }
                 case .downloading:
-                    ChromeButton(symbol: "pause.fill", help: "Pause", size: 26) { item.pause() }
-                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                    ChromeButton(symbol: .pauseFill, help: "Pause", size: 26) { item.pause() }
+                    ChromeButton(symbol: .x, help: "Cancel download", size: 26) { item.cancel() }
                 case .paused:
-                    ChromeButton(symbol: "play.fill", help: "Resume", size: 26) { downloads.resume(item) }
-                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                    ChromeButton(symbol: .playFill, help: "Resume", size: 26) { downloads.resume(item) }
+                    ChromeButton(symbol: .x, help: "Cancel download", size: 26) { item.cancel() }
                 case .choosingDestination:
-                    ChromeButton(symbol: "xmark", help: "Cancel download", size: 26) { item.cancel() }
+                    ChromeButton(symbol: .x, help: "Cancel download", size: 26) { item.cancel() }
                 default:
                     if item.canResume {
-                        ChromeButton(symbol: "play.fill", help: "Resume", size: 26) { downloads.resume(item) }
+                        ChromeButton(symbol: .playFill, help: "Resume", size: 26) { downloads.resume(item) }
                     } else if item.canRetry {
-                        ChromeButton(symbol: "arrow.clockwise", help: "Retry", size: 26) { downloads.retry(item) }
+                        ChromeButton(symbol: .rotateCw, help: "Retry", size: 26) { downloads.retry(item) }
                     }
                 }
                 if !item.isActive {
-                    ChromeButton(symbol: "trash", help: "Remove from list (the file stays)", size: 26) {
+                    ChromeButton(symbol: .trash, help: "Remove from list (the file stays)", size: 26) {
                         downloads.remove(item)
                     }
                     .opacity(hovering ? 1 : 0)
@@ -126,7 +126,7 @@ private struct DownloadPageRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
         .contextMenu {
             if item.state == .downloading { Button("Pause") { item.pause() } }

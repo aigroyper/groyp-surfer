@@ -30,8 +30,9 @@ struct ClearBrowsingDataSheet: View {
                     RowDivider()
                     ToggleRow(title: "Cached images and files", isOn: $choice.cache)
                 }
-                .background(Rectangle().fill(Theme.surface))
-                .overlay(Rectangle().strokeBorder(Theme.stroke))
+                .background(Theme.cardShape.fill(Theme.surface))
+                .clipShape(Theme.cardShape)
+                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
                 Text(choice.cookies ? "Signs you out of most sites changed in this time. Only the \(store.ownerProfile.label) profile is cleared." : "Only the \(store.ownerProfile.label) profile is cleared.")
                     .font(.ui(TypeScale.footnote))
                     .foregroundStyle(Theme.textTertiary)
@@ -62,7 +63,7 @@ struct ClearBrowsingDataSheet: View {
                                   dataStore: store.dataStore) {
             working = false
             store.isClearDataVisible = false
-            store.post(Notice(text: "Cleared browsing data (\(range.label.lowercased()))", symbol: "trash", kind: .success))
+            store.post(Notice(text: "Cleared browsing data (\(range.label.lowercased()))", symbol: .trash, kind: .success))
         }
     }
 }

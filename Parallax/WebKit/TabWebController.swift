@@ -231,7 +231,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if tab.reloadAfterWebContentCrash() {
             crashLog.error("Web content process ended for \(page?.host() ?? "page", privacy: .public); reloaded")
             host?.post(Notice(text: "\u{201C}\(name)\u{201D} stopped working and was reloaded.",
-                              symbol: "exclamationmark.arrow.circlepath", kind: .error))
+                              symbol: .refreshCcwDot, kind: .error))
             return
         }
         crashLog.error("Web content process ended again for \(page?.host() ?? "page", privacy: .public); showing error")
@@ -397,7 +397,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func grantLocation(_ decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         grantLocation { [weak self] allowed in
             if !allowed {
-                self?.host?.post(Notice(text: "Location is turned off for Parallax in System Settings", symbol: "location", kind: .info))
+                self?.host?.post(Notice(text: "Location is turned off for Parallax in System Settings", symbol: .mapPin, kind: .info))
             }
             decisionHandler(allowed ? .grant : .deny)
         }
@@ -451,7 +451,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let host, !externalPromptShowing else { return }
         let scheme = url.scheme ?? "this"
         guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else {
-            host.post(Notice(text: "No app on this Mac can open \(scheme): links", symbol: "questionmark.app", kind: .error))
+            host.post(Notice(text: "No app on this Mac can open \(scheme): links", symbol: .badgeHelp, kind: .error))
             return
         }
         let appName = FileManager.default.displayName(atPath: appURL.path).replacingOccurrences(of: ".app", with: "")

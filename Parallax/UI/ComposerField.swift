@@ -19,7 +19,7 @@ enum ComposerCommand: Equatable {
 /// Return sends. Shift+Return inserts a newline. The SwiftUI text editor cannot make that split.
 struct ComposerField: NSViewRepresentable {
     /// Same face and size as the placeholder drawn over it (`TypeScale.callout`).
-    static let font = Typeface.uiFont(size: TypeScale.callout)
+    static var font: NSFont { Typeface.uiFont(size: TypeScale.callout) }
 
     @Binding var text: String
     var focusToken: Int

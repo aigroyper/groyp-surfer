@@ -21,7 +21,7 @@ struct BookmarksPage: View {
                         Button("Export Bookmarks…") { store.exportBookmarks() }
                             .disabled(bookmarks.bookmarks.isEmpty)
                     } label: {
-                        Image(systemName: "ellipsis")
+                        Lucide.ellipsis.image(size: 16)
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
@@ -34,7 +34,7 @@ struct BookmarksPage: View {
             if let bookmarks = store.bookmarks {
                 ManagerBody(store: store, bookmarks: bookmarks, query: query, folder: $folder)
             } else {
-                BrowserPageEmpty(symbol: "eye.slash", text: "Private windows don’t keep bookmarks.")
+                BrowserPageEmpty(symbol: .eyeOff, text: "Private windows don’t keep bookmarks.")
             }
         }
     }
@@ -86,8 +86,7 @@ private struct ManagerBody: View {
         HStack {
             Text(bookmarks.title(ofFolder: folder))
                 .font(.ui(TypeScale.footnote, .semibold))
-                .textCase(.uppercase)
-                .tracking(1.2)
+                .labelCase(tracking: 1.2)
                 .foregroundStyle(Theme.textTertiary)
             Spacer()
             if !bookmarks.allBookmarks(in: folder).isEmpty {
@@ -108,8 +107,9 @@ private struct ManagerBody: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
-            .background(Rectangle().fill(Theme.surface))
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .background(Theme.cardShape.fill(Theme.surface))
+            .clipShape(Theme.cardShape)
+            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: folder, at: nil) }
         } else {
             VStack(spacing: 0) {
@@ -122,8 +122,9 @@ private struct ManagerBody: View {
                     .dropDestination(for: String.self) { ids, _ in drop(ids, into: folder, at: index) }
                 }
             }
-            .background(Rectangle().fill(Theme.surface))
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .background(Theme.cardShape.fill(Theme.surface))
+            .clipShape(Theme.cardShape)
+            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
             Text("Drag rows to reorder them, or onto a folder on the left to move them. Right-click for more.")
                 .font(.ui(TypeScale.footnote))
                 .foregroundStyle(Theme.textTertiary)
@@ -136,11 +137,10 @@ private struct ManagerBody: View {
         let hits = bookmarks.browse(matching: query)
         Text("Search results")
             .font(.ui(TypeScale.footnote, .semibold))
-            .textCase(.uppercase)
-            .tracking(1.2)
+            .labelCase(tracking: 1.2)
             .foregroundStyle(Theme.textTertiary)
         if hits.isEmpty {
-            BrowserPageEmpty(symbol: "star", text: "No bookmarks match “\(query)”.")
+            BrowserPageEmpty(symbol: .star, text: "No bookmarks match “\(query)”.")
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(hits.enumerated()), id: \.element.id) { index, b in
@@ -148,8 +148,9 @@ private struct ManagerBody: View {
                     ManagerRow(store: store, bookmarks: bookmarks, node: .bookmark(b), showsFolderPath: true) {}
                 }
             }
-            .background(Rectangle().fill(Theme.surface))
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .background(Theme.cardShape.fill(Theme.surface))
+            .clipShape(Theme.cardShape)
+            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
         }
     }
 
@@ -185,8 +186,7 @@ private struct ManagerBody: View {
         var body: some View {
             Button(action: select) {
                 HStack(spacing: 8) {
-                    Image(systemName: folder.id == BookmarkFolder.barID ? "menubar.rectangle" : (isSelected ? "folder.fill" : "folder"))
-                        .font(.system(size: 12, weight: .semibold))
+                    Icon(folder.id == BookmarkFolder.barID ? .panelTop : (isSelected ? .folderFill : .folder), size: 14)
                         .frame(width: 16)
                     Text(folder.title)
                         .font(.ui(TypeScale.body, isSelected ? .semibold : .regular))
@@ -197,7 +197,7 @@ private struct ManagerBody: View {
                 .padding(.leading, 12 + CGFloat(depth) * 14)
                 .padding(.trailing, 8)
                 .frame(height: 32)
-                .background(Rectangle().fill(targeted ? Theme.surfaceRaised : (isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))))
+                .background(Theme.controlShape.fill(targeted ? Theme.surfaceRaised : (isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))))
                 .overlay(alignment: .leading) {
                     if isSelected || targeted { Rectangle().fill(Theme.glow).frame(width: 2) }
                 }
@@ -259,14 +259,14 @@ private struct ManagerBody: View {
                 HStack(spacing: 2) {
                     switch node {
                     case .bookmark(let b):
-                        ChromeButton(symbol: "pencil", help: "Edit", size: 24) { store.bookmarkEdit = .bookmark(b.url) }
+                        ChromeButton(symbol: .pencil, help: "Edit", size: 24) { store.bookmarkEdit = .bookmark(b.url) }
                     case .folder(let f):
-                        ChromeButton(symbol: "pencil", help: "Rename", size: 24) { store.bookmarkEdit = .folder(f.id) }
+                        ChromeButton(symbol: .pencil, help: "Rename", size: 24) { store.bookmarkEdit = .folder(f.id) }
                     }
                     Menu {
                         BookmarkContextItems(store: store, bookmarks: bookmarks, node: node)
                     } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold))
+                        Lucide.ellipsis.image(size: 15)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -276,7 +276,7 @@ private struct ManagerBody: View {
                 .opacity(hovering ? 1 : 0)
                 .padding(.trailing, 10)
             }
-            .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
             .overlay(alignment: .leading) {
                 if hovering { Rectangle().fill(Theme.glow).frame(width: 2) }
             }

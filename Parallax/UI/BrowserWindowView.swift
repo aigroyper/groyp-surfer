@@ -253,7 +253,13 @@ private struct WindowConfigurator: NSViewRepresentable {
                 ) { _ in
                     MainActor.assumeIsolated { store.rememberInteractions() }
                 }
-                self.observers = [key, close, resign]
+                // The window background shows through the transparent title bar: follow theme edits.
+                let theme = NotificationCenter.default.addObserver(
+                    forName: ThemeManager.didChange, object: nil, queue: .main
+                ) { [weak window] _ in
+                    window?.backgroundColor = Theme.windowNS
+                }
+                self.observers = [key, close, resign, theme]
                 store.app?.windowDidBecomeKey(store)
             }
         }
@@ -297,17 +303,17 @@ private struct ReaderOverlay: View {
                 }
             }
             HStack(spacing: 2) {
-                ChromeButton(symbol: "textformat.size.smaller", help: "Smaller text", isEnabled: settings.readerFontSize > 14, size: 28) {
+                ChromeButton(symbol: .aArrowDown, help: "Smaller text", isEnabled: settings.readerFontSize > 14, size: 28) {
                     settings.readerFontSize -= 1
                 }
-                ChromeButton(symbol: "textformat.size.larger", help: "Larger text", isEnabled: settings.readerFontSize < 30, size: 28) {
+                ChromeButton(symbol: .aArrowUp, help: "Larger text", isEnabled: settings.readerFontSize < 30, size: 28) {
                     settings.readerFontSize += 1
                 }
-                ChromeButton(symbol: "xmark", help: "Hide Reader (⇧⌘R)", size: 28) { tab.readerArticle = nil }
+                ChromeButton(symbol: .x, help: "Hide Reader (⇧⌘R)", size: 28) { tab.readerArticle = nil }
             }
             .padding(4)
-            .background(Rectangle().fill(Theme.surfaceRaised))
-            .overlay(Rectangle().strokeBorder(Theme.stroke))
+            .background(Theme.cardShape.fill(Theme.surfaceRaised))
+            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
             .padding(14)
         }
     }

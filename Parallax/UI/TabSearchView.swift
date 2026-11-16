@@ -11,8 +11,7 @@ struct HistorySuggestions: View {
             ForEach(Array(matches.enumerated()), id: \.element.id) { index, entry in
                 let openTab = store.openTab(showing: entry.url) != nil
                 HStack(spacing: 10) {
-                    Image(systemName: openTab ? "square.on.square" : (store.isBookmarked(entry.url) ? "star.fill" : "clock"))
-                        .font(.system(size: 11))
+                    Icon(openTab ? .copy : (store.isBookmarked(entry.url) ? .starFill : .clock), size: 13)
                         .foregroundStyle(Theme.textTertiary)
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
@@ -31,7 +30,7 @@ struct HistorySuggestions: View {
                             .spaceLabel(9.5, tracking: 1.2)
                             .foregroundStyle(Theme.text)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                            .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
                     }
                 }
                     .padding(.horizontal, 10)
@@ -54,7 +53,8 @@ struct HistorySuggestions: View {
             }
         }
         .background(Theme.surface)
-        .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
+        .clipShape(Theme.panelShape)
+        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
         .themeShadow(Theme.shadowSmall)
     }
 }
@@ -137,7 +137,8 @@ struct TabSearchOverlay: View {
             }
             .frame(maxWidth: 460)
             .background(Theme.surface)
-            .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            .clipShape(Theme.panelShape)
+            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
             .themeShadow()
             .padding(.horizontal, 16)
         }

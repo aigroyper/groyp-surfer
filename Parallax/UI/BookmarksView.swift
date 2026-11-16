@@ -14,8 +14,7 @@ struct BookmarkIcon: View {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
             } else {
-                Image(systemName: "globe")
-                    .font(.system(size: size * 0.8))
+                Icon(.globe, size: size * 0.95)
                     .foregroundStyle(Theme.textTertiary)
             }
         }
@@ -31,8 +30,7 @@ struct BookmarkIcon: View {
 struct FolderIcon: View {
     var size: CGFloat = 14
     var body: some View {
-        Image(systemName: "folder")
-            .font(.system(size: size * 0.85, weight: .medium))
+        Icon(.folder, size: size)
             .foregroundStyle(Theme.textSecondary)
             .frame(width: size, height: size)
     }
@@ -71,11 +69,10 @@ struct BookmarkBubble: View {
             HStack {
                 Text(store.bookmarkEditorIsNew ? "Bookmark added" : "Edit bookmark")
                     .font(.display(15))
-                    .textCase(.uppercase)
-                    .tracking(1)
+                    .labelCase(tracking: 1)
                     .foregroundStyle(Theme.text)
                 Spacer()
-                ChromeButton(symbol: "xmark", help: "Close", size: 22) { done() }
+                ChromeButton(symbol: .x, help: "Close", size: 22) { done() }
             }
             FieldLabel("Name") {
                 SettingsField(placeholder: "Name", text: $name) { done() }
@@ -254,7 +251,7 @@ struct BookmarkContextItems: View {
             Divider()
             Button("Delete") {
                 bookmarks.remove(url: b.url)
-                store.post(Notice(text: "Bookmark deleted", symbol: "star", kind: .info, actionTitle: "Undo") { [weak bookmarks] in
+                store.post(Notice(text: "Bookmark deleted", symbol: .star, kind: .info, actionTitle: "Undo") { [weak bookmarks] in
                     bookmarks?.add(url: b.url, title: b.title, at: b.added, folder: b.folder)
                 })
             }
@@ -318,13 +315,13 @@ struct BookmarkFolderMenuItems: View {
                 Button {
                     store.openBookmark(b.url, newTab: NSEvent.modifierFlags.contains(.command))
                 } label: {
-                    Label(node.title, systemImage: "globe")
+                    Label(node.title, icon: .globe)
                 }
             case .folder(let f):
                 Menu {
                     BookmarkFolderMenuItems(store: store, bookmarks: bookmarks, folder: f.id)
                 } label: {
-                    Label(f.title, systemImage: "folder")
+                    Label(f.title, icon: .folder)
                 }
             }
         }
@@ -343,7 +340,7 @@ struct BookmarksBar: View {
     @ObservedObject var store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
 
-    private static let font = NSFont(name: Typeface.body, size: 12) ?? .systemFont(ofSize: 12)
+    private static var font: NSFont { Typeface.uiFont(size: 12) }
     private static let maxItemWidth: CGFloat = 170
 
     var body: some View {
@@ -378,8 +375,7 @@ struct BookmarksBar: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "chevron.right.2")
-                            .font(.system(size: 10, weight: .semibold))
+                        Icon(.chevronsRight, size: 12)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     .menuStyle(.borderlessButton)
@@ -477,7 +473,7 @@ struct BookmarksBar: View {
             }
             .padding(.horizontal, 8)
             .frame(width: width, height: 24, alignment: .leading)
-            .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
             .contentShape(Rectangle())
         }
     }

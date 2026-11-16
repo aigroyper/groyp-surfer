@@ -396,19 +396,16 @@ struct TabIcon: View {
     var body: some View {
         Group {
             if let page = tab.internalPage {
-                Icon(page.symbol).foregroundStyle(Theme.textSecondary)
-                    .font(.system(size: 11, weight: .semibold))
+                Icon(page.symbol, size: 13).foregroundStyle(Theme.textSecondary)
             } else if tab.isLoading && tab.favicon == nil {
                 ProgressView().controlSize(.mini).scaleEffect(0.8)
             } else if let icon = tab.favicon {
                 Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .clipShape(Rectangle())
             } else if GrokLink.isGrok(tab.displayURL) {
-                Icon(.sparkles).foregroundStyle(Theme.glowDiagonal)
-                    .font(.system(size: 11, weight: .semibold))
+                Icon(.sparkles, size: 13).foregroundStyle(Theme.glowDiagonal)
             } else {
-                Icon(.globe).foregroundStyle(Theme.textTertiary)
-                    .font(.system(size: 11))
+                Icon(.globe, size: 13).foregroundStyle(Theme.textTertiary)
             }
         }
         .frame(width: 15, height: 15)
@@ -585,7 +582,7 @@ struct TabGroupEditor: View {
     private func row(_ title: String, _ symbol: Lucide, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Icon(symbol).frame(width: 16).foregroundStyle(Theme.textSecondary)
+                Icon(symbol, size: 15).frame(width: 16).foregroundStyle(Theme.textSecondary)
                 Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.text)
                 Spacer()
             }

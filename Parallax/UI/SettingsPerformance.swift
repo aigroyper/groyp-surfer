@@ -65,7 +65,7 @@ struct PerformanceSettings: View {
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 10)
                     .frame(height: 28)
-                    .overlay(Rectangle().strokeBorder(Theme.stroke))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
                     .onSubmit(add)
                 Button("Add") { add() }
                     .buttonStyle(SettingsButtonStyle())

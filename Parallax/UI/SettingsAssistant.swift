@@ -78,8 +78,8 @@ struct AssistantSettings: View {
                     .padding(10)
                     .frame(height: 280)
                     .clipped()
-                    .background(Rectangle().fill(Theme.window))
-                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                    .background(Theme.controlShape.fill(Theme.window))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
                 HStack {
                     Spacer()
                     Button("Reset") { preamble = AssistantPreamble.defaultText }
@@ -103,8 +103,7 @@ struct AssistantSettings: View {
                 HStack(spacing: 8) {
                     Text(panel.localBadge)
                         .font(.ui(TypeScale.caption, .semibold))
-                        .textCase(.uppercase)
-                        .tracking(0.6)
+                        .labelCase(tracking: 0.6)
                         .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
                     Button("Check") { panel.checkLocal() }
                         .buttonStyle(SettingsButtonStyle())
@@ -142,8 +141,7 @@ struct AssistantSettings: View {
             HStack(spacing: 8) {
                 Text(path.isEmpty ? "Not found" : "Found")
                     .font(.ui(TypeScale.caption, .semibold))
-                    .textCase(.uppercase)
-                    .tracking(0.6)
+                    .labelCase(tracking: 0.6)
                     .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
                 Button(store.settings.assistantBackend == backend ? "Connected" : "Connect") {
                     panel.connect(backend)

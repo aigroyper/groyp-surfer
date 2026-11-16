@@ -14,7 +14,7 @@ extension TabStore {
     func showDeveloperTools(console: Bool = false) {
         guard let tab = pageToolTab else { return }
         if !WebInspector.show(tab.webView, console: console) {
-            post(Notice(text: "Developer tools aren’t available on this page", symbol: "hammer", kind: .info))
+            post(Notice(text: "Developer tools aren’t available on this page", symbol: .hammer, kind: .info))
         }
     }
 
@@ -37,7 +37,7 @@ extension TabStore {
                         show(source)
                     } else {
                         self?.post(Notice(text: "Couldn’t read this page’s source",
-                                          symbol: "chevron.left.forwardslash.chevron.right", kind: .error))
+                                          symbol: .code, kind: .error))
                     }
                 }
             }
@@ -68,7 +68,7 @@ extension TabStore {
             tab.webView.createWebArchiveData { result in
                 MainActor.assumeIsolated {
                     guard case .success(let archive) = result else {
-                        self?.post(Notice(text: "Couldn’t save this page", symbol: "square.and.arrow.down", kind: .error))
+                        self?.post(Notice(text: "Couldn’t save this page", symbol: .download, kind: .error))
                         return
                     }
                     let htmlOnly = destination.pathExtension.lowercased().hasPrefix("htm")
@@ -77,9 +77,9 @@ extension TabStore {
                         guard let data else { throw CocoaError(.fileWriteUnknown) }
                         try data.write(to: destination, options: .atomic)
                         DownloadSafety.applyQuarantine(to: destination, host: source)
-                        self?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: "checkmark.circle.fill", kind: .success))
+                        self?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: .circleCheck, kind: .success))
                     } catch {
-                        self?.post(Notice(text: "Couldn’t save this page", symbol: "square.and.arrow.down", kind: .error))
+                        self?.post(Notice(text: "Couldn’t save this page", symbol: .download, kind: .error))
                     }
                 }
             }

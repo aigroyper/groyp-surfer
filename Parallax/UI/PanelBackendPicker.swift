@@ -17,8 +17,7 @@ struct PanelBackendPicker: View {
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
                     Text("Connect an assistant")
                         .font(.display(18))
-                        .textCase(.uppercase)
-                        .tracking(2.6)
+                        .labelCase(tracking: 2.6)
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -46,12 +45,12 @@ struct PanelBackendPicker: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.display(13)).textCase(.uppercase).tracking(1.8).foregroundStyle(Theme.text)
+                    Text(name).font(.display(13)).labelCase(tracking: 1.8).foregroundStyle(Theme.text)
                     HStack(spacing: Theme.Space.xs) {
                         Text(path.isEmpty ? "Not found" : "Found")
                             .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
                         Text("·").foregroundStyle(Theme.textTertiary)
-                        Label(destination, systemImage: "cloud")
+                        Label(destination, icon: .cloud)
                             .labelStyle(.titleAndIcon)
                             .foregroundStyle(Theme.textSecondary)
                     }
@@ -72,20 +71,20 @@ struct PanelBackendPicker: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Rectangle().fill(Theme.card))
-        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
+        .background(Theme.cardShape.fill(Theme.card))
+        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
     }
 
     private var localCard: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Local model").font(.display(13)).textCase(.uppercase).tracking(1.8).foregroundStyle(Theme.text)
+                    Text("Local model").font(.display(13)).labelCase(tracking: 1.8).foregroundStyle(Theme.text)
                     Text(panel.localChecked && !panel.localFound ? panel.localStatusText : panel.localBadge)
                         .font(.ui(TypeScale.footnote))
                         .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
                         .lineLimit(2)
-                    Label("On-device", systemImage: "lock.laptopcomputer")
+                    Label("On-device", icon: .laptop)
                         .font(.ui(TypeScale.footnote))
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -114,8 +113,8 @@ struct PanelBackendPicker: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Rectangle().fill(Theme.card))
-        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
+        .background(Theme.cardShape.fill(Theme.card))
+        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
     }
 
     private func localField(_ placeholder: String, text: Binding<String>, mono: Bool = false, secure: Bool = false) -> some View {
@@ -131,8 +130,8 @@ struct PanelBackendPicker: View {
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Rectangle().fill(Theme.window))
-        .overlay(Rectangle().strokeBorder(Theme.stroke))
+        .background(Theme.controlShape.fill(Theme.window))
+        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
         .accessibilityLabel(placeholder)
     }
 

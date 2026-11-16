@@ -156,7 +156,7 @@ final class LinkMenuActions: NSObject {
         let host = self.host
         PageImage.load(url) { data in
             guard let data, let image = PageImage.decode(data) else {
-                host?.post(Notice(text: "Couldn’t copy that image", symbol: "photo", kind: .error))
+                host?.post(Notice(text: "Couldn’t copy that image", symbol: .image, kind: .error))
                 return
             }
             NSPasteboard.general.clearContents()
@@ -179,15 +179,15 @@ final class LinkMenuActions: NSObject {
             let save = {
                 PageImage.load(url) { data in
                     guard let data else {
-                        host?.post(Notice(text: "Couldn’t download that image", symbol: "photo", kind: .error))
+                        host?.post(Notice(text: "Couldn’t download that image", symbol: .image, kind: .error))
                         return
                     }
                     do {
                         try data.write(to: destination, options: .atomic)
                         DownloadSafety.applyQuarantine(to: destination, host: source)
-                        host?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: "photo", kind: .success))
+                        host?.post(Notice(text: "Saved \(destination.lastPathComponent)", symbol: .image, kind: .success))
                     } catch {
-                        host?.post(Notice(text: "Couldn’t save that image", symbol: "photo", kind: .error))
+                        host?.post(Notice(text: "Couldn’t save that image", symbol: .image, kind: .error))
                     }
                 }
             }
@@ -212,7 +212,7 @@ final class LinkMenuActions: NSObject {
 
     @objc func pictureInPicture(_ sender: Any?) {
         PictureInPicture.toggle(in: opener.webView) { [weak self] in
-            self?.host?.post(Notice(text: "This video can’t use picture in picture", symbol: "play.rectangle", kind: .info))
+            self?.host?.post(Notice(text: "This video can’t use picture in picture", symbol: .tvPlay, kind: .info))
         }
     }
 

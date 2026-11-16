@@ -17,8 +17,7 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
             HStack(spacing: 16) {
                 Text(title)
                     .font(.display(28))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
+                    .labelCase(tracking: 1.2)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .fixedSize()
@@ -47,8 +46,7 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
+            Icon(.search, size: 14.5)
                 .foregroundStyle(Theme.textTertiary)
             TextField(searchPrompt, text: $query)
                 .textFieldStyle(.plain)
@@ -58,7 +56,7 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
                 .onExitCommand { query = "" }
             if !query.isEmpty {
                 Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textTertiary)
+                    Icon(.circleX, size: 14).foregroundStyle(Theme.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
@@ -67,8 +65,8 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
         .padding(.horizontal, 12)
         .frame(minWidth: 180, maxWidth: 320)
         .frame(height: 32)
-        .background(Rectangle().fill(searchFocused ? Theme.surface : Theme.surface.opacity(0.6)))
-        .overlay(Rectangle().strokeBorder(searchFocused ? Theme.text.opacity(0.85) : Theme.stroke))
+        .background(Theme.controlShape.fill(searchFocused ? Theme.surface : Theme.surface.opacity(0.6)))
+        .overlay(Theme.controlShape.strokeBorder(searchFocused ? Theme.text.opacity(0.85) : Theme.stroke))
         .overlay { if searchFocused { CornerTicks().allowsHitTesting(false) } }
     }
 }
@@ -82,26 +80,25 @@ struct BrowserPageSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.ui(TypeScale.footnote, .semibold))
-                .textCase(.uppercase)
-                .tracking(1.2)
+                .labelCase(tracking: 1.2)
                 .foregroundStyle(Theme.textTertiary)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Rectangle().fill(Theme.surface))
-                .overlay(Rectangle().strokeBorder(Theme.stroke))
+                .background(Theme.cardShape.fill(Theme.surface))
+                .clipShape(Theme.cardShape)
+                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
         }
     }
 }
 
 struct BrowserPageEmpty: View {
-    let symbol: String
+    let symbol: Lucide
     let text: String
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 28, weight: .light))
+            Icon(symbol, size: 33.5)
                 .foregroundStyle(Theme.textTertiary)
             Text(text)
                 .font(.ui(TypeScale.callout))
@@ -124,7 +121,7 @@ struct BrowserPageRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .background(Rectangle().fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+                .background(Theme.controlShape.fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
                 .onHover { hovering = $0 }
         }
     }

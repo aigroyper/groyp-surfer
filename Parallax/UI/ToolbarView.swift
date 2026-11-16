@@ -104,7 +104,7 @@ struct AddressBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if let page = store.internalPage, !(focused && text != displayText) {
-                Icon(page.symbol).foregroundStyle(Theme.textSecondary)
+                Icon(page.symbol, size: 15).foregroundStyle(Theme.textSecondary)
                     .frame(width: 16)
                     .help("Parallax page")
             } else if showsLeadingIcon {
@@ -261,12 +261,12 @@ struct AddressBar: View {
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
             if siteSearch != nil {
-                Icon(.search).foregroundStyle(Theme.text)
+                Icon(.search, size: 15).foregroundStyle(Theme.text)
             } else {
             switch classification {
-            case .prompt: Icon(.search).foregroundStyle(Theme.textTertiary)
-            case .navigate: Icon(.globe).foregroundStyle(Theme.textSecondary)
-            case .rejected: Icon(.hand).foregroundStyle(Theme.danger)
+            case .prompt: Icon(.search, size: 15).foregroundStyle(Theme.textTertiary)
+            case .navigate: Icon(.globe, size: 15).foregroundStyle(Theme.textSecondary)
+            case .rejected: Icon(.hand, size: 15).foregroundStyle(Theme.danger)
             case .empty: EmptyView()
             }
             }
@@ -274,10 +274,10 @@ struct AddressBar: View {
             if SiteHost.key(for: url) != nil {
                 SiteInfoButton(store: store, tab: tab, url: url)
             } else if tab.loadError?.isSecurityError == true {
-                Icon(.shieldOff).foregroundStyle(Theme.danger)
+                Icon(.shieldOff, size: 15).foregroundStyle(Theme.danger)
                     .help("Connection blocked")
             } else {
-                Icon(.globe).foregroundStyle(Theme.textSecondary)
+                Icon(.globe, size: 15).foregroundStyle(Theme.textSecondary)
             }
         }
     }

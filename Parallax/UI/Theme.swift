@@ -2,41 +2,43 @@ import SwiftUI
 import AppKit
 import CoreText
 
-/// Browser chrome palette. Applies to Parallax's own UI only — web content is never recolored.
-/// Every color adapts to the effective appearance (Settings ▸ General ▸ Appearance).
+/// Browser chrome tokens. Applies to Parallax's own UI only — web content is never recolored.
+/// Every value comes from the active theme (`ThemeManager`, Settings ▸ Appearance) and every color
+/// adapts to the effective appearance (dark or light). Reading a token inside a view's body
+/// subscribes that view to theme changes.
 enum Theme {
-    // Dark: "launch control" palette — true-black surfaces, off-white ink, hairline white strokes,
-    // square corners, uppercase tracked labels. Light: the same idea on paper.
-    static let window = adaptive(dark: 0x000000, light: 0xF4F4F2)
-    static let chrome = adaptive(dark: 0x000000, light: 0xF4F4F2)
-    static let surface = adaptive(dark: 0x0B0B0C, light: 0xFFFFFF)
-    static let surfaceRaised = adaptive(dark: 0x18181A, light: 0xE6E6E4)
-    static let surfaceHover = adaptive(dark: 0x121214, light: 0xEBEBE9)
-    static let stroke = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.11, lightAlpha: 0.11)
-    static let strokeStrong = adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.26, lightAlpha: 0.26)
+    static var tokens: ThemeTokens { ThemeManager.shared.tokens }
+    static var spec: ThemeSpec { tokens.spec }
 
-    /// New-tab shortcut cards, matched to the Umbra extension's surface fills.
-    /// Corners stay square; the extension's radius is not used.
-    static let card = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.035, lightAlpha: 0.72)
-    static let cardHover = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.06, lightAlpha: 0.92)
-    static let cardStroke = adaptive(dark: 0xFFFFFF, light: 0x14141E, darkAlpha: 0.075, lightAlpha: 0.08)
+    static var window: Color { tokens.color(.window) }
+    static var chrome: Color { tokens.color(.chrome) }
+    static var surface: Color { tokens.color(.surface) }
+    static var surfaceRaised: Color { tokens.color(.surfaceRaised) }
+    static var surfaceHover: Color { tokens.color(.surfaceHover) }
+    static var stroke: Color { tokens.color(.stroke) }
+    static var strokeStrong: Color { tokens.color(.strokeStrong) }
 
-    static let text = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
-    static let textSecondary = adaptive(dark: 0xA1A1A1, light: 0x4F4F4F)
-    /// About 4.5:1 or better on `surface` in both modes (5.1:1 dark, 5.7:1 light).
-    static let textTertiary = adaptive(dark: 0x858585, light: 0x666666)
+    /// New-tab shortcut cards and the assistant column's cards.
+    static var card: Color { tokens.color(.card) }
+    static var cardHover: Color { tokens.color(.cardHover) }
+    static var cardStroke: Color { tokens.color(.cardStroke) }
 
-    // Accent: ink fading to grey (white-on-void in dark, black-on-paper in light).
-    static let accentInk = adaptive(dark: 0xFEFEFF, light: 0x0A0A0A)
-    static let accentInkMuted = adaptive(dark: 0xCFD0D4, light: 0x404040)
-    static let danger = adaptive(dark: 0xFF6568, light: 0xD62C30)
-    static let success = adaptive(dark: 0x5EE6A8, light: 0x12915A)
-    /// Rim drawn around the page while an assistant acts on it. White on dark, ink on the light paper.
-    static let agentGlow = adaptive(dark: 0xFFFFFF, light: 0x0A0A0A)
-    static let warning = adaptive(dark: 0xF99C00, light: 0xB86E00)
+    static var text: Color { tokens.color(.text) }
+    static var textSecondary: Color { tokens.color(.textSecondary) }
+    /// Muted text. The built-in themes keep it about 4.5:1 or better on `surface`.
+    static var textTertiary: Color { tokens.color(.textTertiary) }
 
-    static let glow = LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .leading, endPoint: .trailing)
-    static let glowDiagonal = LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// Accent: ink fading to grey in the default theme; any color in a custom one.
+    static var accentInk: Color { tokens.color(.accent) }
+    static var accentInkMuted: Color { tokens.color(.accentMuted) }
+    static var danger: Color { tokens.color(.danger) }
+    static var success: Color { tokens.color(.success) }
+    /// Rim drawn around the page while an assistant acts on it.
+    static var agentGlow: Color { tokens.color(.agentGlow) }
+    static var warning: Color { tokens.color(.warning) }
+
+    static var glow: LinearGradient { LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .leading, endPoint: .trailing) }
+    static var glowDiagonal: LinearGradient { LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .topLeading, endPoint: .bottomTrailing) }
 
     /// Dims the page behind a modal surface (Settings, History, Tab Search).
     static let scrim = Color.black.opacity(0.45)
@@ -51,57 +53,55 @@ enum Theme {
         var y: CGFloat
     }
 
-    /// Corner radii. Everything is near-square: hardware edges, not soft bubbles.
+    /// Corner radii, from the theme's base radius. 0 (the default) is the square Parallax look.
     enum Radius {
-        /// Fields, chips, small pills.
-        static let control: CGFloat = 2
-        /// Cards and bubbles inside the column.
-        static let card: CGFloat = 2
-        /// The column itself and the composer.
-        static let panel: CGFloat = 3
+        static var base: CGFloat { CGFloat(Theme.spec.cornerRadius) }
+        /// Fields, chips, buttons, row highlights.
+        static var control: CGFloat { (base * 0.6).rounded() }
+        /// Cards, menus and bubbles.
+        static var card: CGFloat { base }
+        /// Large floating surfaces: popups, sheets, the assistant column.
+        static var panel: CGFloat { (base * 1.25).rounded() }
     }
 
-    /// Spacing scale.
+    static var controlShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.control, style: .continuous) }
+    static var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
+    static var panelShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
+
+    /// Spacing scale, multiplied by the theme's density.
     enum Space {
-        static let xxs: CGFloat = 2
-        static let xs: CGFloat = 4
-        static let s: CGFloat = 8
-        static let m: CGFloat = 12
-        static let l: CGFloat = 16
-        static let xl: CGFloat = 24
+        private static var k: CGFloat { Theme.spec.density.scale }
+        static var xxs: CGFloat { 2 * k }
+        static var xs: CGFloat { 4 * k }
+        static var s: CGFloat { 8 * k }
+        static var m: CGFloat { 12 * k }
+        static var l: CGFloat { 16 * k }
+        static var xl: CGFloat { 24 * k }
     }
 
-    /// AppKit version of `window`, for the NSWindow background behind the SwiftUI content.
-    static let windowNS = adaptiveNS(dark: 0x000000, light: 0xF4F4F2)
-    /// AppKit version of `text`, for the assistant field's insertion point and glyphs.
-    static let textNS = adaptiveNS(dark: 0xFEFEFF, light: 0x0A0A0A)
-    static let textSecondaryNS = adaptiveNS(dark: 0xA1A1A1, light: 0x4F4F4F)
-    static let textTertiaryNS = adaptiveNS(dark: 0x858585, light: 0x666666)
-    static let surfaceRaisedNS = adaptiveNS(dark: 0x18181A, light: 0xE6E6E4)
+    /// Toolbar row and address field heights for the theme's density.
+    static var toolbarHeight: CGFloat { spec.density.toolbarHeight }
+    static var fieldHeight: CGFloat { spec.density.fieldHeight }
 
-    private static func adaptive(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
-        Color(nsColor: adaptiveNS(dark: dark, light: light, darkAlpha: darkAlpha, lightAlpha: lightAlpha))
-    }
+    /// Uppercase for the "console" label voice, or nil when the theme turns it off.
+    static var labelCase: Text.Case? { spec.fonts.uppercaseLabels ? .uppercase : nil }
 
-    private static func adaptiveNS(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> NSColor {
-        func ns(_ hex: UInt32, _ a: CGFloat) -> NSColor {
-            NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                    blue: CGFloat(hex & 0xFF) / 255, alpha: a)
-        }
-        let d = ns(dark, darkAlpha), l = ns(light, lightAlpha)
-        return NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l
-        }
-    }
+    /// AppKit twins, for views that set colors on NSView/NSWindow. They adapt to appearance;
+    /// views holding them should re-read them on `ThemeManager.didChange`.
+    static var windowNS: NSColor { tokens.nsColor(.window) }
+    static var textNS: NSColor { tokens.nsColor(.text) }
+    static var textSecondaryNS: NSColor { tokens.nsColor(.textSecondary) }
+    static var textTertiaryNS: NSColor { tokens.nsColor(.textTertiary) }
+    static var surfaceRaisedNS: NSColor { tokens.nsColor(.surfaceRaised) }
 }
 
-/// Bundled typefaces (SIL OFL, see Resources/Fonts), mirroring darkweather.ai:
-/// Aldrich for the wordmark, headings and buttons,
-/// Open Sans for body/UI text, Geist Mono for URLs and data.
+/// Fonts. The default theme uses the bundled typefaces (SIL OFL, see Resources/Fonts), mirroring
+/// darkweather.ai: Aldrich for the wordmark, headings and buttons, Open Sans for body/UI text,
+/// Geist Mono for URLs and data. Themes may pick system or installed families instead.
 enum Typeface {
-    static let display = "Aldrich-Regular"
-    static let body = "OpenSans-Regular"
-    static let mono = "GeistMono-Regular"
+    static let aldrich = "Aldrich-Regular"
+    static let openSans = "OpenSans-Regular"
+    static let geistMono = "GeistMono-Regular"
 
     /// Registers the bundled fonts for this process. Call once, before any UI is built.
     static func registerBundledFonts() {
@@ -109,13 +109,33 @@ enum Typeface {
         CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
     }
 
-    /// Open Sans at a variable weight (`wght` 400 regular, 600 semibold). Falls back to the system font.
+    /// The body font at a variable weight (400 regular, 600 semibold), scaled by the theme.
     static func uiFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
-        variableFont(named: body, size: size, weight: weight) ?? .systemFont(ofSize: size)
+        nsFont(Theme.spec.fonts.body, size: size * CGFloat(Theme.spec.fonts.scale), weight: weight)
     }
 
     static func monoFont(size: CGFloat) -> NSFont {
-        variableFont(named: mono, size: size, weight: 400) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        nsFont(Theme.spec.fonts.mono, size: size * CGFloat(Theme.spec.fonts.scale), weight: 400, mono: true)
+    }
+
+    static func nsFont(_ choice: FontChoice, size: CGFloat, weight: CGFloat, mono: Bool = false) -> NSFont {
+        let nsWeight: NSFont.Weight = weight >= 650 ? .bold : weight >= 550 ? .semibold : weight >= 450 ? .medium : .regular
+        func system(_ design: NSFontDescriptor.SystemDesign) -> NSFont {
+            let base = NSFont.systemFont(ofSize: size, weight: nsWeight)
+            guard let d = base.fontDescriptor.withDesign(design) else { return base }
+            return NSFont(descriptor: d, size: size) ?? base
+        }
+        let fallback = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: nsWeight) : NSFont.systemFont(ofSize: size, weight: nsWeight)
+        switch choice {
+        case .bundled(let name):
+            return variableFont(named: name, size: size, weight: weight) ?? fallback
+        case .family(let family):
+            return NSFontManager.shared.font(withFamily: family, traits: weight >= 550 ? .boldFontMask : [], weight: 5, size: size) ?? fallback
+        case .system: return .systemFont(ofSize: size, weight: nsWeight)
+        case .systemRounded: return system(.rounded)
+        case .systemSerif: return system(.serif)
+        case .systemMono: return .monospacedSystemFont(ofSize: size, weight: nsWeight)
+        }
     }
 
     private static func variableFont(named name: String, size: CGFloat, weight: CGFloat) -> NSFont? {
@@ -128,6 +148,9 @@ enum Typeface {
         )
         return NSFont(descriptor: descriptor as NSFontDescriptor, size: size)
     }
+
+    /// Installed font families, for the editor's pickers.
+    static var installedFamilies: [String] { NSFontManager.shared.availableFontFamilies.filter { !$0.hasPrefix(".") } }
 }
 
 /// Type scale. Sizes are the defaults; each scales with its text style when the system text size changes.
@@ -155,23 +178,42 @@ enum TypeScale {
 }
 
 extension Font {
+    /// A SwiftUI font for a theme font choice, scaled by the theme's size scale.
+    static func themed(_ choice: FontChoice, _ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle? = nil) -> Font {
+        let s = size * CGFloat(Theme.spec.fonts.scale)
+        let rel = style ?? TypeScale.style(for: size)
+        switch choice {
+        case .bundled(let name), .family(let name): return .custom(name, size: s, relativeTo: rel).weight(weight)
+        case .system: return .system(size: s, weight: weight)
+        case .systemRounded: return .system(size: s, weight: weight, design: .rounded)
+        case .systemSerif: return .system(size: s, weight: weight, design: .serif)
+        case .systemMono: return .system(size: s, weight: weight, design: .monospaced)
+        }
+    }
+
     static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.body, size: size, relativeTo: TypeScale.style(for: size)).weight(weight)
+        themed(Theme.spec.fonts.body, size, weight)
     }
-    /// Aldrich. For the wordmark and headings at 13pt or more; small labels use `ui`.
+    /// The display face (Aldrich by default). For the wordmark and headings at 13pt or more; small labels use `ui`.
     static func display(_ size: CGFloat) -> Font {
-        .custom(Typeface.display, size: size, relativeTo: TypeScale.style(for: size))
+        themed(Theme.spec.fonts.display, size)
     }
-    static func wordmark(_ size: CGFloat) -> Font { .custom(Typeface.display, size: size, relativeTo: .largeTitle) }
+    static func wordmark(_ size: CGFloat) -> Font { themed(Theme.spec.fonts.display, size, relativeTo: .largeTitle) }
     static func dataMono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.mono, size: size, relativeTo: TypeScale.style(for: size)).weight(weight)
+        themed(Theme.spec.fonts.mono, size, weight)
     }
 }
 
 extension View {
     /// Uppercase, widely tracked label: the console-readout voice used across the chrome.
     func spaceLabel(_ size: CGFloat = TypeScale.caption, tracking: CGFloat = 1.6, weight: Font.Weight = .semibold) -> some View {
-        font(.ui(size, weight)).textCase(.uppercase).tracking(tracking)
+        font(.ui(size, weight)).textCase(Theme.labelCase).tracking(Theme.labelCase == nil ? 0 : tracking)
+    }
+
+    /// The theme's label case with tracking. Tracking only applies to uppercase labels;
+    /// mixed-case text in a theme with uppercase labels off is left untracked.
+    func labelCase(tracking: CGFloat) -> some View {
+        textCase(Theme.labelCase).tracking(Theme.labelCase == nil ? 0 : tracking)
     }
 
     func themeShadow(_ token: Theme.ShadowToken = Theme.shadow) -> some View {
@@ -191,7 +233,7 @@ extension Color {
 
 /// A small icon button. Square in the toolbar; `round` gives the circular version the assistant column uses.
 struct ChromeButton: View {
-    private let symbol: String
+    private let symbol: Lucide
     /// Draws the Grok mark instead of `symbol`.
     private let assistantMark: Bool
     var help: String = ""
@@ -201,7 +243,7 @@ struct ChromeButton: View {
     let action: () -> Void
     @State private var hovering = false
 
-    init(symbol: String = "", assistantMark: Bool = false, help: String = "", isEnabled: Bool = true, size: CGFloat = 28,
+    init(symbol: Lucide = .sparkles, assistantMark: Bool = false, help: String = "", isEnabled: Bool = true, size: CGFloat = 28,
          round: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
         self.assistantMark = assistantMark
@@ -212,7 +254,7 @@ struct ChromeButton: View {
         self.action = action
     }
 
-    private var shape: AnyShape { round ? AnyShape(Circle()) : AnyShape(Rectangle()) }
+    private var shape: AnyShape { round ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
 
     var body: some View {
         Button(action: action) {
@@ -224,8 +266,7 @@ struct ChromeButton: View {
                         .scaledToFit()
                         .frame(width: 15, height: 15)
                 } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: round ? 12 : 13, weight: .semibold))
+                    Icon(symbol, size: round ? 14 : 16)
                 }
             }
             .foregroundStyle(isEnabled ? (hovering ? Theme.text : Theme.textSecondary) : Theme.textTertiary.opacity(0.6))

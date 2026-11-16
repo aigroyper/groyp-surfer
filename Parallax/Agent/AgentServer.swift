@@ -50,7 +50,7 @@ final class AgentServer {
             listener.start(queue: .main)
             self.listener = listener
         } catch {
-            store.post(Notice(text: "Local assistant connection failed to start", symbol: "bolt.slash", kind: .error))
+            store.post(Notice(text: "Local assistant connection failed to start", symbol: .unplug, kind: .error))
         }
     }
 

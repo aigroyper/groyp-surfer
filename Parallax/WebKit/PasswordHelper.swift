@@ -72,13 +72,13 @@ enum PasswordHelper {
     /// Fills from the clipboard into `tab`, posting a notice with the result.
     static func fillFromClipboard(into tab: BrowserTab, post: @escaping (Notice) -> Void) {
         if let refusal = PasswordAssist.pageAllowsFill(tab.webView.url) {
-            post(Notice(text: refusal.message, symbol: "key.slash", kind: .error)); return
+            post(Notice(text: refusal.message, symbol: .key, kind: .error)); return
         }
         let pasteboard = NSPasteboard.general
         let value: String
         switch PasswordAssist.credential(fromClipboard: pasteboard.string(forType: .string)) {
         case .failure(let refusal):
-            post(Notice(text: refusal.message, symbol: "key.slash", kind: .error)); return
+            post(Notice(text: refusal.message, symbol: .key, kind: .error)); return
         case .success(let v):
             value = v
         }
@@ -96,16 +96,16 @@ enum PasswordHelper {
             case .password:
                 scheduleClipboardClear(ifStill: changeCount)
                 post(Notice(text: "Password filled. Clipboard clears in \(Int(PasswordAssist.clipboardClearDelay)) s.",
-                            symbol: "key.fill", kind: .success))
+                            symbol: .keyRound, kind: .success))
             case .text:
                 post(Notice(text: "Filled the selected field. Now copy the password and fill again (⌥⌘P).",
-                            symbol: "person.text.rectangle", kind: .info))
+                            symbol: .contact, kind: .info))
             case .textThenPassword:
                 post(Notice(text: "Username filled. The password field is ready: copy the password and press ⌥⌘P.",
-                            symbol: "person.text.rectangle", kind: .info))
+                            symbol: .contact, kind: .info))
             case .none:
                 post(Notice(text: "No login field found. Click the field you want to fill, then try again.",
-                            symbol: "key.slash", kind: .error))
+                            symbol: .key, kind: .error))
             }
         }
     }
@@ -131,7 +131,7 @@ enum PasswordHelper {
             config.activates = true
             workspace.openApplication(at: app, configuration: config) { _, error in
                 if error != nil {
-                    Task { @MainActor in post(Notice(text: "Couldn’t open the Passwords app.", symbol: "key.slash", kind: .error)) }
+                    Task { @MainActor in post(Notice(text: "Couldn’t open the Passwords app.", symbol: .key, kind: .error)) }
                 }
             }
         } else if let settings = URL(string: "x-apple.systempreferences:com.apple.Passwords-Settings.extension") {
@@ -139,7 +139,7 @@ enum PasswordHelper {
         }
         if let term {
             post(Notice(text: "Copied “\(term)”. Paste it into Passwords’ search (⌘F, ⌘V), copy what you need, then press ⌥⌘P here.",
-                        symbol: "key.fill", kind: .info))
+                        symbol: .keyRound, kind: .info))
         }
     }
 }

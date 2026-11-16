@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Building blocks (Parallax style: square corners, hairline strokes, small caps labels)
+// MARK: - Building blocks (Parallax style: theme corners, hairline strokes, small caps labels)
 
 struct SettingsCard<Content: View>: View {
     let title: String
@@ -11,14 +11,14 @@ struct SettingsCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.ui(TypeScale.footnote, .semibold))
-                .textCase(.uppercase)
-                .tracking(1.2)
+                .labelCase(tracking: 1.2)
                 .accessibilityAddTraits(.isHeader)
                 .foregroundStyle(Theme.textTertiary)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Rectangle().fill(Theme.surface))
-                .overlay(Rectangle().strokeBorder(Theme.stroke))
+                .background(Theme.cardShape.fill(Theme.surface))
+                .clipShape(Theme.cardShape)
+                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
             if let footer {
                 Text(footer)
                     .font(.ui(TypeScale.footnote))
@@ -83,7 +83,7 @@ struct EmptyRow: View {
     }
 }
 
-/// Square on/off switch: hollow when off, glowing ink when on.
+/// On/off switch (square in the default theme): hollow when off, glowing ink when on.
 struct SquareSwitch: View {
     @Binding var isOn: Bool
     /// What the switch controls. VoiceOver reads it; a switch inside a `ToggleRow` takes the row's title.
@@ -92,10 +92,11 @@ struct SquareSwitch: View {
     var body: some View {
         Button { isOn.toggle() } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                Rectangle()
+                RoundedRectangle(cornerRadius: min(Theme.Radius.control * 1.5, 10), style: .continuous)
                     .fill(isOn ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Theme.surfaceRaised))
-                    .overlay(Rectangle().strokeBorder(isOn ? Color.clear : Theme.strokeStrong))
-                Rectangle()
+                    .overlay(RoundedRectangle(cornerRadius: min(Theme.Radius.control * 1.5, 10), style: .continuous)
+                        .strokeBorder(isOn ? Color.clear : Theme.strokeStrong))
+                RoundedRectangle(cornerRadius: max(min(Theme.Radius.control * 1.5, 10) - 3, 0), style: .continuous)
                     .fill(isOn ? Theme.window : Theme.textSecondary)
                     .frame(width: 14, height: 14)
                     .padding(3)
@@ -123,19 +124,18 @@ struct SegmentedChoice<Option: Identifiable & Hashable>: View {
                 Button { selection = option } label: {
                     Text(option[keyPath: label])
                         .font(.ui(TypeScale.footnote, .semibold))
-                        .textCase(.uppercase)
-                        .tracking(0.6)
+                        .labelCase(tracking: 0.6)
                         .foregroundStyle(selected ? Theme.window : Theme.textSecondary)
                         .padding(.horizontal, 14)
                         .frame(height: 28)
-                        .background(Rectangle().fill(selected ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Color.clear)))
+                        .background(Theme.controlShape.fill(selected ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Color.clear)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
         .animation(.easeOut(duration: 0.12), value: selection)
     }
 }
@@ -145,14 +145,14 @@ struct SettingsField: View {
     @Binding var text: String
     var secure = false
     var mono = false
-    var icon: String? = nil
+    var icon: Lucide? = nil
     var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             if let icon {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+                Icon(icon, size: 13).foregroundStyle(Theme.textTertiary)
             }
             Group {
                 if secure {
@@ -170,8 +170,8 @@ struct SettingsField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(Rectangle().fill(Theme.window))
-        .overlay(Rectangle().strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.strokeStrong),
+        .background(Theme.controlShape.fill(Theme.window))
+        .overlay(Theme.controlShape.strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.strokeStrong),
                                           lineWidth: focused ? 1.3 : 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
@@ -186,7 +186,7 @@ struct FieldLabel<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.ui(TypeScale.caption, .semibold)).textCase(.uppercase).tracking(1.0).foregroundStyle(Theme.textTertiary)
+            Text(title).font(.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.0).foregroundStyle(Theme.textTertiary)
             content
         }
     }
@@ -198,14 +198,15 @@ struct ModalCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.display(17)).textCase(.uppercase).tracking(1).foregroundStyle(Theme.text)
+            Text(title).font(.display(17)).labelCase(tracking: 1).foregroundStyle(Theme.text)
             content
         }
         .padding(22)
         .frame(width: 440, alignment: .leading)
-        .background(Rectangle().fill(Theme.surface))
-        .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+        .background(Theme.surface)
         .overlay(alignment: .top) { Rectangle().fill(Theme.glow).frame(height: 1.5) }
+        .clipShape(Theme.panelShape)
+        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
         .themeShadow()
     }
 }
@@ -229,13 +230,12 @@ struct SettingsButtonStyle: ButtonStyle {
             configuration.label
                 .labelStyle(.titleAndIcon)
                 .font(.ui(TypeScale.footnote, .semibold))
-                .textCase(.uppercase)
-                .tracking(0.6)
+                .labelCase(tracking: 0.6)
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(Rectangle().fill(background))
-                .overlay(Rectangle().strokeBorder(kind == .secondary ? Theme.strokeStrong : .clear))
+                .background(Theme.controlShape.fill(background))
+                .overlay(Theme.controlShape.strokeBorder(kind == .secondary ? Theme.strokeStrong : .clear))
                 .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }

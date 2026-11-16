@@ -9,7 +9,6 @@ struct BrowserMenuButton: View {
 
     var body: some View {
         ChromeButton(symbol: .ellipsisVertical, help: "Customize and control Parallax") { showing.toggle() }
-            .rotationEffect(.degrees(90))
             .accessibilityLabel("Browser menu")
             .overlay(alignment: .bottom) {
                 if showing {

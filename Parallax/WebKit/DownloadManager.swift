@@ -225,7 +225,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             guard let self, response == .OK, let url = self.chosenURL(panel) else {
                 item?.state = .cancelled
                 completionHandler(nil) // cancels the download
-                self?.onNotice?(Notice(text: "Download cancelled", symbol: "xmark.circle", kind: .info))
+                self?.onNotice?(Notice(text: "Download cancelled", symbol: .circleX, kind: .info))
                 return
             }
             let name = url.lastPathComponent
@@ -241,7 +241,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
                     } else {
                         item?.state = .cancelled
                         completionHandler(nil)
-                        self?.onNotice?(Notice(text: "Download cancelled", symbol: "xmark.circle", kind: .info))
+                        self?.onNotice?(Notice(text: "Download cancelled", symbol: .circleX, kind: .info))
                     }
                 }
             } else {
@@ -302,7 +302,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         if let destination = item.destination {
             DownloadSafety.applyQuarantine(to: destination, host: item.sourceURL?.host ?? "")
         }
-        onNotice?(Notice(text: "Downloaded “\(item.filename)”", symbol: "checkmark.circle.fill", kind: .success,
+        onNotice?(Notice(text: "Downloaded “\(item.filename)”", symbol: .circleCheck, kind: .success,
                          actionTitle: "Show in Finder", action: { [weak self, weak item] in
                              if let item { self?.reveal(item) }
                          }))
@@ -319,6 +319,6 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         let message = (error as NSError).localizedDescription
         item.resumeData = resumeData
         item.state = .failed(message)
-        onNotice?(Notice(text: "Download failed: \(item.filename) — \(message)", symbol: "exclamationmark.triangle.fill", kind: .error))
+        onNotice?(Notice(text: "Download failed: \(item.filename) — \(message)", symbol: .triangleAlert, kind: .error))
     }
 }

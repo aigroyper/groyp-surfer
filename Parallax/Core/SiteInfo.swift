@@ -43,13 +43,13 @@ enum SiteConnection: Equatable {
         }
     }
 
-    var symbol: String {
+    var symbol: Lucide {
         switch self {
-        case .secure: "lock.fill"
-        case .mixed: "lock.open.fill"
-        case .insecure: "exclamationmark.triangle.fill"
-        case .blocked: "lock.slash.fill"
-        case .local: "doc"
+        case .secure: .lock
+        case .mixed: .lockOpen
+        case .insecure: .triangleAlert
+        case .blocked: .shieldOff
+        case .local: .file
         }
     }
 
@@ -82,13 +82,13 @@ enum SitePermissionRow: CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    var symbol: Lucide {
         switch self {
-        case .camera: "video"
-        case .microphone: "mic"
-        case .location: "location"
-        case .notifications: "bell"
-        case .popups: "macwindow.on.rectangle"
+        case .camera: .video
+        case .microphone: .mic
+        case .location: .mapPin
+        case .notifications: .bell
+        case .popups: .appWindow
         }
     }
 

@@ -5,7 +5,7 @@ import WebKit
 struct PageLoadError: Equatable {
     var title: String
     var message: String
-    var symbol: String
+    var symbol: Lucide
     var failingURL: URL?
     var code: Int
     var isSecurityError: Bool
@@ -21,7 +21,7 @@ struct PageLoadError: Equatable {
         return false
     }
 
-    init(title: String, message: String, symbol: String, failingURL: URL?, code: Int,
+    init(title: String, message: String, symbol: Lucide, failingURL: URL?, code: Int,
          isSecurityError: Bool = false, canRetry: Bool = true) {
         self.title = title; self.message = message; self.symbol = symbol
         self.failingURL = failingURL; self.code = code
@@ -40,7 +40,7 @@ struct PageLoadError: Equatable {
         if ns.domain == "WebKitErrorDomain" && ns.code == 103 {
             title = "This port is blocked"
             message = "WebKit refuses to connect to \(failing?.port.map { "port \($0)" } ?? "this port") because it's reserved for non-web services. This is a standard browser safety restriction."
-            symbol = "nosign"
+            symbol = .ban
             isSecurityError = true
             canRetry = false
             return
@@ -48,7 +48,7 @@ struct PageLoadError: Equatable {
         guard ns.domain == NSURLErrorDomain else {
             title = "This page couldn’t be loaded"
             message = ns.localizedDescription
-            symbol = "exclamationmark.triangle"
+            symbol = .triangleAlert
             return
         }
 
@@ -56,51 +56,51 @@ struct PageLoadError: Equatable {
         case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed:
             title = "You’re offline"
             message = "Check your Wi-Fi or network connection, then try again."
-            symbol = "wifi.slash"
+            symbol = .wifiOff
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
             title = "Can’t find \(host)"
             message = "The server’s address couldn’t be found. Check the spelling, or the site may be down."
-            symbol = "questionmark.circle"
+            symbol = .circleHelp
         case NSURLErrorCannotConnectToHost:
             title = "Can’t connect to \(host)"
             message = "The server refused the connection. If this is a local server, make sure it’s running."
-            symbol = "bolt.horizontal.circle"
+            symbol = .unplug
         case NSURLErrorTimedOut:
             title = "\(host) took too long to respond"
             message = "The server may be busy or unreachable."
-            symbol = "clock.badge.exclamationmark"
+            symbol = .clockAlert
         case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
              NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
              NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
              NSURLErrorSecureConnectionFailed:
             title = "This connection isn’t private"
             message = "\(host)’s identity couldn’t be verified, so Parallax stopped loading the page. Someone could be impersonating the site. Parallax doesn’t offer a way to bypass certificate errors."
-            symbol = "lock.trianglebadge.exclamationmark"
+            symbol = .shieldAlert
             isSecurityError = true
             canRetry = false
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
             title = "Insecure connection blocked"
             message = "This page requires a secure connection."
-            symbol = "lock.slash"
+            symbol = .shieldOff
             isSecurityError = true
         case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
             title = "That address isn’t valid"
             message = ns.localizedDescription
-            symbol = "link.badge.plus"
+            symbol = .linkPlus
             canRetry = false
         case NSURLErrorHTTPTooManyRedirects:
             title = "Too many redirects"
             message = "\(host) redirected too many times. Clearing the site’s cookies may help."
-            symbol = "arrow.triangle.2.circlepath"
+            symbol = .refreshCw
         default:
             title = "This page couldn’t be loaded"
             message = ns.localizedDescription
-            symbol = "exclamationmark.triangle"
+            symbol = .triangleAlert
         }
     }
 
     static func webContentCrashed(url: URL?) -> PageLoadError {
         PageLoadError(title: "This page stopped working", message: "The web content process ended unexpectedly. Reload to try again.",
-                      symbol: "exclamationmark.octagon", failingURL: url, code: -1)
+                      symbol: .octagonAlert, failingURL: url, code: -1)
     }
 }

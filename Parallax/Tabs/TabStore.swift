@@ -8,7 +8,7 @@ struct Notice: Identifiable {
     enum Kind { case info, success, error }
     let id = UUID()
     var text: String
-    var symbol: String
+    var symbol: Lucide
     var kind: Kind
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
@@ -175,7 +175,7 @@ final class TabStore: ObservableObject, TabHost {
         }
         self.pageScripts.notifications.prompter = prompter
         self.pageScripts.notifications.post = { [weak self] text in
-            self?.post(Notice(text: text, symbol: "bell", kind: .info))
+            self?.post(Notice(text: text, symbol: .bell, kind: .info))
         }
         settingsObserver = settings.objectWillChange
             .receive(on: RunLoop.main)
@@ -341,7 +341,7 @@ final class TabStore: ObservableObject, TabHost {
         guard let bookmarks, let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
         let url = tab.url ?? tab.displayURL
         guard let clean = SessionStore.sanitize(url) else {
-            post(Notice(text: "Only web pages can be bookmarked", symbol: "star", kind: .error))
+            post(Notice(text: "Only web pages can be bookmarked", symbol: .star, kind: .error))
             return
         }
         bookmarkEditorIsNew = !bookmarks.contains(clean)
@@ -362,7 +362,7 @@ final class TabStore: ObservableObject, TabHost {
         guard let bookmarks else { return }
         let pages = tabs.filter { !$0.isStartPage }.map { (url: $0.url ?? $0.displayURL, title: $0.title) }
         guard pages.contains(where: { SessionStore.sanitize($0.url) != nil }) else {
-            post(Notice(text: "No open web pages to bookmark", symbol: "star", kind: .error))
+            post(Notice(text: "No open web pages to bookmark", symbol: .star, kind: .error))
             return
         }
         let suggested = "Tabs from " + Date().formatted(date: .abbreviated, time: .omitted)
@@ -371,7 +371,7 @@ final class TabStore: ObservableObject, TabHost {
             guard let self, let bookmarks, let name else { return }
             let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             if bookmarks.bookmarkAll(pages, folderTitle: title.isEmpty ? suggested : title) != nil {
-                self.post(Notice(text: "Bookmarked \(pages.count) tabs", symbol: "star.fill", kind: .success,
+                self.post(Notice(text: "Bookmarked \(pages.count) tabs", symbol: .starFill, kind: .success,
                                  actionTitle: "Show", action: { [weak self] in self?.showBookmarks() }))
             }
         }
@@ -426,12 +426,12 @@ final class TabStore: ObservableObject, TabHost {
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak bookmarks] response in
             guard response == .OK, let url = panel.url, let bookmarks else { return }
             guard let html = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else {
-                self?.post(Notice(text: "Couldn’t read that file", symbol: "star", kind: .error))
+                self?.post(Notice(text: "Couldn’t read that file", symbol: .star, kind: .error))
                 return
             }
             let count = bookmarks.importHTML(html)
             self?.post(Notice(text: count == 0 ? "No new bookmarks in that file" : "Imported \(count) bookmark\(count == 1 ? "" : "s")",
-                              symbol: "star.fill", kind: count == 0 ? .info : .success))
+                              symbol: .starFill, kind: count == 0 ? .info : .success))
         }
         if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
@@ -448,9 +448,9 @@ final class TabStore: ObservableObject, TabHost {
             guard response == .OK, let url = panel.url else { return }
             do {
                 try html.write(to: url, atomically: true, encoding: .utf8)
-                self?.post(Notice(text: "Exported bookmarks", symbol: "star.fill", kind: .success))
+                self?.post(Notice(text: "Exported bookmarks", symbol: .starFill, kind: .success))
             } catch {
-                self?.post(Notice(text: "Couldn’t save the file", symbol: "star", kind: .error))
+                self?.post(Notice(text: "Couldn’t save the file", symbol: .star, kind: .error))
             }
         }
         if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
@@ -587,20 +587,20 @@ final class TabStore: ObservableObject, TabHost {
     func fillAddress(_ address: AutofillAddress? = nil) {
         guard let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
         guard let address = address ?? settings.autofillAddresses.first else {
-            post(Notice(text: "No saved addresses. Add one in Settings ▸ Autofill.", symbol: "person.text.rectangle", kind: .info,
+            post(Notice(text: "No saved addresses. Add one in Settings ▸ Autofill.", symbol: .contact, kind: .info,
                         actionTitle: "Open Settings", action: { [weak self] in self?.showSettings(.autofill) }))
             return
         }
         if PasswordAssist.pageAllowsFill(tab.url) == .insecurePage {
-            post(Notice(text: "Not filled: this page uses plain HTTP.", symbol: "lock.open", kind: .error))
+            post(Notice(text: "Not filled: this page uses plain HTTP.", symbol: .lockOpen, kind: .error))
             return
         }
         tab.webView.callAsyncJavaScript(AutofillScript.fill, arguments: ["values": address.fields], in: nil,
                                         in: .defaultClient) { [weak self] result in
             let count = ((try? result.get()) as? NSNumber)?.intValue ?? 0
             self?.post(count > 0
-                ? Notice(text: "Filled \(count) field\(count == 1 ? "" : "s")", symbol: "person.text.rectangle.fill", kind: .success)
-                : Notice(text: "No empty address fields found on this page", symbol: "person.text.rectangle", kind: .info))
+                ? Notice(text: "Filled \(count) field\(count == 1 ? "" : "s")", symbol: .contact, kind: .success)
+                : Notice(text: "No empty address fields found on this page", symbol: .contact, kind: .info))
         }
     }
 
@@ -613,7 +613,7 @@ final class TabStore: ObservableObject, TabHost {
         ReaderMode.extract(from: tab.webView) { [weak self, weak tab] article in
             guard let tab else { return }
             if let article { tab.readerArticle = article; return }
-            self?.post(Notice(text: "Reader isn’t available for this page", symbol: "doc.plaintext", kind: .info))
+            self?.post(Notice(text: "Reader isn’t available for this page", symbol: .bookOpenText, kind: .info))
         }
     }
 
@@ -701,12 +701,12 @@ final class TabStore: ObservableObject, TabHost {
                     case .success(let data):
                         do {
                             try data.write(to: url, options: .atomic)
-                            self?.post(Notice(text: "Saved \(url.lastPathComponent)", symbol: "doc.richtext", kind: .success))
+                            self?.post(Notice(text: "Saved \(url.lastPathComponent)", symbol: .fileText, kind: .success))
                         } catch {
-                            self?.post(Notice(text: "Couldn’t save the PDF", symbol: "doc.richtext", kind: .error))
+                            self?.post(Notice(text: "Couldn’t save the PDF", symbol: .fileText, kind: .error))
                         }
                     case .failure:
-                        self?.post(Notice(text: "Couldn’t create a PDF of this page", symbol: "doc.richtext", kind: .error))
+                        self?.post(Notice(text: "Couldn’t create a PDF of this page", symbol: .fileText, kind: .error))
                     }
                 }
             }
@@ -721,7 +721,7 @@ final class TabStore: ObservableObject, TabHost {
     func togglePictureInPicture() {
         guard let tab = selectedTab, !tab.isStartPage else { return }
         PictureInPicture.toggle(in: tab.webView) { [weak self] in
-            self?.post(Notice(text: "This page has no video that can float", symbol: "play.rectangle", kind: .info))
+            self?.post(Notice(text: "This page has no video that can float", symbol: .tvPlay, kind: .info))
         }
     }
 
@@ -1004,7 +1004,7 @@ final class TabStore: ObservableObject, TabHost {
             // Not an address: search the web with the chosen engine.
             if let url = WebSearch.url(for: text, engine: settings.searchEngine) { navigateSelected(to: url) }
         case .rejected(let reason):
-            post(Notice(text: reason, symbol: "hand.raised.fill", kind: .error))
+            post(Notice(text: reason, symbol: .hand, kind: .error))
         case .empty:
             break
         }
@@ -1176,7 +1176,7 @@ final class TabStore: ObservableObject, TabHost {
 
     func fillFromClipboard() {
         guard let tab = selectedTab, !tab.isStartPage else {
-            post(Notice(text: PasswordAssist.FillRefusal.notAWebPage.message, symbol: "key.slash", kind: .error)); return
+            post(Notice(text: PasswordAssist.FillRefusal.notAWebPage.message, symbol: .key, kind: .error)); return
         }
         PasswordHelper.fillFromClipboard(into: tab) { [weak self] in self?.post($0) }
     }

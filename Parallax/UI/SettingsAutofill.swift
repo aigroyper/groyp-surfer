@@ -111,7 +111,7 @@ struct SiteSearchSettings: View {
                             .font(.dataMono(TypeScale.footnote))
                             .foregroundStyle(Theme.text)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                            .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
                         Button("Remove") { settings.siteSearches.removeAll { $0.keyword == search.keyword } }
                             .buttonStyle(SettingsButtonStyle())
                     }

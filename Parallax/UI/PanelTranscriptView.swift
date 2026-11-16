@@ -56,8 +56,7 @@ struct PanelTranscriptView: View {
             }
             if !turn.messages.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 9, weight: .semibold))
+                    Icon(.sparkles, size: 11)
                     Text("Answer")
                         .spaceLabel(9.5, tracking: 2)
                 }
@@ -100,8 +99,7 @@ struct PanelTranscriptView: View {
     private func errorCallout(_ item: PanelTranscript.Item, turn: PanelTranscript.Turn) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                Icon(.triangleAlert, size: 14.5)
                     .foregroundStyle(Theme.danger)
                     .accessibilityHidden(true)
                 Text(item.text.isEmpty ? "Something went wrong." : item.text)
@@ -125,11 +123,11 @@ struct PanelTranscriptView: View {
         .padding(Theme.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Rectangle()
+            Theme.cardShape
                 .fill(Theme.danger.opacity(0.10))
         )
         .overlay(
-            Rectangle()
+            Theme.cardShape
                 .strokeBorder(Theme.danger.opacity(0.45))
         )
         .accessibilityElement(children: .contain)
@@ -199,8 +197,7 @@ struct PanelTranscriptView: View {
                 Text(PanelWorkLabel.phrase(started: turn.started, ended: turn.ended, now: Date(), working: working))
             }
             if showsChevron {
-                Image(systemName: open ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                Icon(open ? .chevronDown : .chevronRight, size: 11)
             }
         }
         .font(.ui(TypeScale.body, .medium))
@@ -218,11 +215,11 @@ struct PanelTranscriptView: View {
             }
         }
 
-        var symbol: String {
+        var symbol: Lucide {
             switch self {
-            case .running: "circle.dotted"
-            case .done: "checkmark.circle"
-            case .denied: "xmark.octagon"
+            case .running: .circleDashed
+            case .done: .circleCheck
+            case .denied: .octagonX
             }
         }
 
@@ -238,8 +235,7 @@ struct PanelTranscriptView: View {
     private func toolRow(_ item: PanelTranscript.Item) -> some View {
         let status = ToolStatus(item.toolState)
         return HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-            Image(systemName: status.symbol)
-                .font(.system(size: 11, weight: .semibold))
+            Icon(status.symbol, size: 13)
                 .foregroundStyle(status == .denied ? Theme.danger : (status == .done ? Theme.success : Theme.textTertiary))
                 .accessibilityHidden(true)
             Text(status == .denied ? "Denied · \(item.line)" : item.line)
@@ -278,8 +274,7 @@ struct PanelTranscriptView: View {
     private func sourcesRow(_ urls: [URL]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: 6) {
-                Image(systemName: "link")
-                    .font(.system(size: 9, weight: .semibold))
+                Icon(.link, size: 11)
                 Text("Sources")
                     .spaceLabel(9.5, tracking: 2)
                 Text(String(format: "%02d", urls.count))
@@ -320,8 +315,7 @@ struct PanelTranscriptView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 12, weight: .medium))
+                    Icon(.refreshCw, size: 14.5)
                         .foregroundStyle(Theme.textTertiary)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
@@ -350,8 +344,7 @@ struct PanelTranscriptView: View {
         return Button {
             copyResponse(turn)
         } label: {
-            Image(systemName: copied ? "checkmark" : "square.on.square")
-                .font(.system(size: 12, weight: .medium))
+            Icon(copied ? .check : .copy, size: 14.5)
                 .foregroundStyle(copied ? Theme.text : Theme.textTertiary)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
@@ -421,8 +414,8 @@ private struct PanelSourceChip: View {
             }
             .padding(.horizontal, Theme.Space.s)
             .frame(height: 24)
-            .background(Rectangle().fill(hovering ? Theme.cardHover : Theme.card))
-            .overlay(Rectangle().strokeBorder(hovering ? Theme.strokeStrong : Theme.cardStroke))
+            .background(Theme.controlShape.fill(hovering ? Theme.cardHover : Theme.card))
+            .overlay(Theme.controlShape.strokeBorder(hovering ? Theme.strokeStrong : Theme.cardStroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

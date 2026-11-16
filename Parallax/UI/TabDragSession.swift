@@ -317,8 +317,8 @@ private struct TabGhostView: View {
 
     var body: some View {
         if model.compact {
-            chip.background(Theme.surfaceRaised)
-                .overlay(Rectangle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            chip.background(Theme.surfaceRaised, in: Theme.controlShape)
+                .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
         } else {
             VStack(spacing: 0) {
                 chip

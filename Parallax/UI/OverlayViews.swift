@@ -146,7 +146,7 @@ struct NoticeView: View {
         Group {
             if let n = store.notice {
                 HStack(spacing: 10) {
-                    Icon(n.symbol)
+                    Icon(n.symbol, size: 15)
                         .foregroundStyle(color(n.kind))
                     Text(n.text)
                         .font(.ui(TypeScale.footnote, .medium))
@@ -257,7 +257,7 @@ private struct DownloadRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Icon(icon).foregroundStyle(tint).font(.system(size: 16)).frame(width: 22)
+            Icon(icon, size: 18).foregroundStyle(tint).frame(width: 22)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.filename).font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)

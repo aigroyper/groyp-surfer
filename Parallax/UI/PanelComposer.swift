@@ -54,8 +54,8 @@ struct PanelComposer: View {
                 .padding(.trailing, Theme.Space.s)
                 .padding(.bottom, Theme.Space.s)
         }
-        .background(Rectangle().fill(Theme.window.opacity(0.65)))
-        .overlay(Rectangle().strokeBorder(panel.draft.isEmpty ? Theme.strokeStrong : Theme.text.opacity(0.85)))
+        .background(Theme.cardShape.fill(Theme.window.opacity(0.65)))
+        .overlay(Theme.cardShape.strokeBorder(panel.draft.isEmpty ? Theme.strokeStrong : Theme.text.opacity(0.85)))
         .overlay { if !panel.draft.isEmpty { CornerTicks(length: 6, inset: -4).allowsHitTesting(false) } }
         .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
         .task(id: tab.id) { _ = await store.pageSelection() }
@@ -72,7 +72,7 @@ struct PanelComposer: View {
                 let backend = settings.assistantBackend
                 PanelLaunchMenu(
                     label: PanelLaunch.modelLabel(backend, panel.launchModel),
-                    symbol: "cpu",
+                    symbol: .cpu,
                     help: backend == "grok"
                         ? "Model. A different model starts a new chat."
                         : "Model for the next message.",
@@ -82,7 +82,7 @@ struct PanelComposer: View {
                 )
                 PanelLaunchMenu(
                     label: PanelLaunch.effortLabel(backend, panel.launchEffort),
-                    symbol: "gauge.with.dots.needle.33percent",
+                    symbol: .gauge,
                     help: "Reasoning effort for the next message.",
                     choices: PanelLaunch.efforts(backend),
                     selected: panel.launchEffort,
@@ -98,12 +98,11 @@ struct PanelComposer: View {
     private var sendButton: some View {
         let live = canSend || panel.busy
         return Button(action: panel.busy ? panel.stop : { store.sendPanelDraft() }) {
-            Image(systemName: panel.busy ? "stop.fill" : "arrow.up")
-                .font(.system(size: panel.busy ? 9 : 12, weight: .bold))
+            Icon(panel.busy ? .squareFill : .arrowUp, size: panel.busy ? 11 : 15)
                 .foregroundStyle(live ? Theme.window : Theme.textTertiary)
                 .frame(width: 28, height: 28)
-                .background(Rectangle().fill(live ? Theme.text : Color.clear))
-                .overlay(Rectangle().strokeBorder(live ? Color.clear : Theme.stroke))
+                .background(Theme.controlShape.fill(live ? Theme.text : Color.clear))
+                .overlay(Theme.controlShape.strokeBorder(live ? Color.clear : Theme.stroke))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -125,8 +124,7 @@ struct PanelComposer: View {
     private var shareButton: some View {
         Button { panel.shareTab(tab) } label: {
             HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.system(size: 9, weight: .bold))
+                Icon(.plus, size: 11)
                 Text("Add “\(tab.displayTitle)”")
                     .font(.ui(TypeScale.footnote))
                     .lineLimit(1)
@@ -136,7 +134,7 @@ struct PanelComposer: View {
             .padding(.horizontal, Theme.Space.s)
             .frame(height: 24)
             .background(
-                Rectangle()
+                Theme.controlShape
                     .strokeBorder(Theme.strokeStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             )
             .contentShape(Rectangle())
@@ -152,7 +150,7 @@ struct PanelComposer: View {
                 if let icon = tab.favicon {
                     Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
                 } else {
-                    Image(systemName: "globe").font(.system(size: 10, weight: .semibold))
+                    Icon(.globe, size: 12)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -164,22 +162,21 @@ struct PanelComposer: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !quotedSnippet.isEmpty {
-                PanelChipButton(symbol: "text.badge.xmark", help: "Remove selection", action: tab.clearQuotedSelection)
+                PanelChipButton(symbol: .listX, help: "Remove selection", action: tab.clearQuotedSelection)
             }
-            PanelChipButton(symbol: "xmark", help: "Stop sharing this tab", action: panel.stopSharing)
+            PanelChipButton(symbol: .x, help: "Stop sharing this tab", action: panel.stopSharing)
         }
         .padding(.leading, Theme.Space.s)
         .padding(.trailing, Theme.Space.xxs)
         .frame(height: 24)
-        .background(Rectangle().fill(Theme.surfaceRaised))
-        .overlay(Rectangle().strokeBorder(Theme.stroke))
+        .background(Theme.controlShape.fill(Theme.surfaceRaised))
+        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
     }
 
     @ViewBuilder
     private var destinationBadge: some View {
         if let destination = panel.destination {
-            Image(systemName: destination.onDevice ? "lock.laptopcomputer" : "cloud")
-                .font(.system(size: 11, weight: .semibold))
+            Icon(destination.onDevice ? .laptop : .cloud, size: 13)
                 .foregroundStyle(destination.onDevice ? Theme.success : Theme.textTertiary)
                 .frame(width: 24, height: 28)
                 .contentShape(Rectangle())
@@ -207,7 +204,7 @@ struct PanelComposer: View {
 /// A compact model or effort picker inside the composer.
 struct PanelLaunchMenu: View {
     let label: String
-    let symbol: String
+    let symbol: Lucide
     let help: String
     let choices: [GrokLaunch.Choice]
     let selected: String
@@ -221,7 +218,7 @@ struct PanelLaunchMenu: View {
                     choose(choice.id)
                 } label: {
                     if choice.id == selected {
-                        Label(choice.label, systemImage: "checkmark")
+                        Label(choice.label, icon: .check)
                     } else {
                         Text(choice.label)
                     }
@@ -229,18 +226,16 @@ struct PanelLaunchMenu: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .semibold))
+                Icon(symbol, size: 12)
                 Text(label)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .bold))
+                Icon(.chevronDown, size: 8.5)
             }
             .font(.ui(TypeScale.caption, .medium))
             .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
             .padding(.horizontal, 7)
             .frame(height: 24)
-            .background(Rectangle().fill(hovering ? Theme.surfaceRaised : .clear))
+            .background(Theme.controlShape.fill(hovering ? Theme.surfaceRaised : .clear))
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)

@@ -1,0 +1,613 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - Appearance (themes)
+
+/// Settings ▸ Appearance: light/dark mode, theme presets, and the live theme editor.
+/// Edits apply to every window as you make them; the window itself is the preview.
+struct AppearanceSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @Binding var modal: SettingsModal?
+    private var themes: ThemeManager { ThemeManager.shared }
+    /// The theme active when this page opened, for Revert.
+    @State private var original: ThemeSpec?
+    @State private var saveName = ""
+    @State private var editingDark = true
+    @State private var showAllColors = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        SettingsCard(title: "Mode",
+                     footer: "Changes Parallax’s tabs, toolbar and new-tab page. Websites choose their own colors.") {
+            SettingsRow(title: "Light or dark") {
+                SegmentedChoice(options: AppAppearance.allCases, label: \.label, selection: $settings.appearance)
+            }
+        }
+        presets
+        editorHeader
+        ThemePreviewCard()
+        shapeCard
+        colorsCard
+        fontsCard
+        backgroundCard
+        .onAppear {
+            if original == nil { original = themes.spec }
+            editingDark = colorScheme == .dark
+        }
+    }
+
+    // MARK: Presets and saved themes
+
+    private var presets: some View {
+        SettingsCard(title: "Themes",
+                     footer: "Themes apply to every window and profile. Right-click a saved theme to export, duplicate or delete it.") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
+                ForEach(themes.allThemes) { theme in
+                    ThemeTile(theme: theme, isActive: theme.id == themes.spec.id,
+                              isModified: theme.id == themes.spec.id && theme != themes.spec) {
+                        themes.apply(theme)
+                    }
+                    .contextMenu { tileMenu(theme) }
+                }
+            }
+            .padding(14)
+            RowDivider()
+            HStack(spacing: 8) {
+                Button { importTheme() } label: { Label("Import…", icon: .download) }
+                Button { export(themes.spec) } label: { Label("Export…", icon: .share) }
+                Spacer(minLength: 0)
+                Button("Reset to Parallax") { themes.apply(ThemePresets.parallax) }
+                    .disabled(themes.spec == ThemePresets.parallax)
+            }
+            .buttonStyle(SettingsButtonStyle())
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder private func tileMenu(_ theme: ThemeSpec) -> some View {
+        Button("Apply") { themes.apply(theme) }
+        Button("Export…") { export(theme) }
+        Button("Duplicate") {
+            let copy = theme.copy(named: ThemeManager.uniqueName("\(theme.name) Copy", in: themes.allThemes.map(\.name)))
+            themes.upsert(copy)
+            themes.apply(copy)
+        }
+        if themes.isCustom(theme.id) {
+            Divider()
+            Button("Delete", role: .destructive) {
+                modal = .confirm(id: "delete-theme", title: "Delete \(theme.name)?",
+                                 text: "The theme is removed from this Mac. Export it first to keep a copy.",
+                                 confirm: "Delete") { themes.delete(id: theme.id) }
+            }
+        }
+    }
+
+    /// Unsaved-changes bar: name the edit and save it, or put the old theme back.
+    private var editorHeader: some View {
+        let dirty = !themes.activeMatchesSaved
+        let preset = themes.isPreset(themes.spec.id)
+        return SettingsCard(title: "Edit theme",
+                            footer: preset ? "Editing a built-in theme saves your version as a new theme." : nil) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(themes.spec.name).font(.ui(TypeScale.callout, .semibold)).foregroundStyle(Theme.text)
+                    Text(dirty ? "Unsaved changes" : "Saved")
+                        .font(.ui(TypeScale.footnote))
+                        .foregroundStyle(dirty ? Theme.warning : Theme.textTertiary)
+                }
+                Spacer(minLength: 12)
+                if dirty {
+                    if preset || saveName != "" {
+                        SettingsField(placeholder: "Theme name", text: $saveName) { save() }
+                            .frame(width: 180)
+                    }
+                    Button("Save") { save() }.buttonStyle(SettingsButtonStyle(kind: .primary))
+                }
+                Button("Revert") { if let original { themes.apply(original) } }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(original == nil || original == themes.spec)
+                    .help("Restore the theme that was active when you opened this page")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func save() {
+        let name = saveName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if themes.isPreset(themes.spec.id) {
+            themes.saveActive(as: name.isEmpty
+                ? ThemeManager.uniqueName("\(themes.spec.name) Custom", in: themes.allThemes.map(\.name)) : name)
+        } else {
+            themes.saveActive(as: name.isEmpty ? nil : name)
+        }
+        saveName = ""
+    }
+
+    // MARK: Shape and density
+
+    private var shapeCard: some View {
+        SettingsCard(title: "Shape") {
+            SettingsRow(title: "Corner radius", detail: "0 is square, like the original Parallax look.") {
+                HStack(spacing: 10) {
+                    Slider(value: binding(\.cornerRadius), in: ThemeSpec.radiusRange, step: 1)
+                        .frame(width: 180)
+                        .accessibilityLabel("Corner radius")
+                    Text("\(Int(themes.spec.cornerRadius)) pt")
+                        .font(.dataMono(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
+            }
+            RowDivider()
+            SettingsRow(title: "Quick shape") {
+                HStack(spacing: 6) {
+                    ForEach([("Square", 0.0), ("Soft", 6.0), ("Round", 12.0)], id: \.0) { item in
+                        Button(item.0) { themes.update { $0.cornerRadius = item.1 } }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+            }
+            RowDivider()
+            SettingsRow(title: "Density", detail: "Spacing and the height of the toolbar and address field.") {
+                SegmentedChoice(options: ThemeDensity.allCases, label: \.label, selection: binding(\.density))
+            }
+        }
+    }
+
+    // MARK: Colors
+
+    private var colorsCard: some View {
+        let isDark = editingDark
+        let palette = themes.spec.palette(dark: isDark)
+        return SettingsCard(title: "Colors",
+                            footer: "Each theme has a dark and a light palette; Parallax uses the one that matches the mode above.") {
+            SettingsRow(title: "Palette") {
+                SegmentedChoice(options: PaletteSide.allCases, label: \.label,
+                                selection: Binding(get: { isDark ? .dark : .light }, set: { editingDark = $0 == .dark }))
+            }
+            ForEach(ColorRole.essentials) { role in
+                RowDivider()
+                colorRow(role, dark: isDark)
+            }
+            if let warning = contrastWarning(palette) {
+                RowDivider()
+                HStack(spacing: 8) {
+                    Icon(.triangleAlert, size: 14).foregroundStyle(Theme.warning)
+                    Text(warning).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            RowDivider()
+            Button { showAllColors.toggle() } label: {
+                HStack {
+                    Text(showAllColors ? "Fewer colors" : "All colors")
+                        .font(.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Icon(showAllColors ? .chevronUp : .chevronDown, size: 12)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showAllColors {
+                ForEach(ColorRole.allCases.filter { !ColorRole.essentials.contains($0) }) { role in
+                    RowDivider()
+                    colorRow(role, dark: isDark)
+                }
+            }
+        }
+    }
+
+    private func colorRow(_ role: ColorRole, dark: Bool) -> some View {
+        let value = themes.spec.palette(dark: dark)[role]
+        return SettingsRow(title: role.label) {
+            HStack(spacing: 10) {
+                Text(value.hex).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                ColorPicker("", selection: Binding(
+                    get: { Color(nsColor: value.ns) },
+                    set: { new in
+                        let rgba = RGBA(NSColor(new))
+                        themes.update { spec in
+                            if dark { spec.dark[role] = rgba } else { spec.light[role] = rgba }
+                        }
+                    }
+                ), supportsOpacity: true)
+                .labelsHidden()
+                .accessibilityLabel("\(role.label) color")
+            }
+        }
+    }
+
+    private func contrastWarning(_ p: ThemePalette) -> String? {
+        let text = p[.text].contrast(with: p[.surface])
+        let muted = p[.textTertiary].contrast(with: p[.surface])
+        if text < 4.5 { return String(format: "Text on surfaces is %.1f:1. Aim for 4.5:1 or more so labels stay readable.", text) }
+        if muted < 3 { return String(format: "Muted text on surfaces is %.1f:1. Aim for 3:1 or more.", muted) }
+        return nil
+    }
+
+    // MARK: Fonts
+
+    private var fontsCard: some View {
+        SettingsCard(title: "Fonts") {
+            fontRow("Headings", \.fonts.display)
+            RowDivider()
+            fontRow("Interface", \.fonts.body)
+            RowDivider()
+            fontRow("Addresses and data", \.fonts.mono)
+            RowDivider()
+            SettingsRow(title: "Text size") {
+                HStack(spacing: 10) {
+                    Slider(value: binding(\.fonts.scale), in: 0.85...1.3, step: 0.05)
+                        .frame(width: 180)
+                        .accessibilityLabel("Text size")
+                    Text("\(Int((themes.spec.fonts.scale * 100).rounded()))%")
+                        .font(.dataMono(TypeScale.footnote))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
+            }
+            RowDivider()
+            ToggleRow(title: "Uppercase labels", isOn: binding(\.fonts.uppercaseLabels))
+        }
+    }
+
+    private func fontRow(_ title: String, _ path: WritableKeyPath<ThemeSpec, FontChoice>) -> some View {
+        let current = themes.spec[keyPath: path]
+        return SettingsRow(title: title) {
+            Menu {
+                ForEach(FontChoice.builtIn) { choice in
+                    Button(choice.label) { themes.update { $0[keyPath: path] = choice } }
+                }
+                Divider()
+                Menu("Installed fonts") {
+                    ForEach(Typeface.installedFamilies, id: \.self) { family in
+                        Button(family) { themes.update { $0[keyPath: path] = .family(family) } }
+                    }
+                }
+            } label: {
+                Text(current.label).font(.themed(current, TypeScale.body))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("\(title) font")
+        }
+    }
+
+    // MARK: New-tab background
+
+    private var backgroundCard: some View {
+        let bg = themes.spec.background
+        return SettingsCard(title: "New tab background",
+                            footer: "Shown behind the prompt and shortcuts on new tabs.") {
+            SettingsRow(title: "Style") {
+                SegmentedChoice(options: ThemeBackground.Kind.allCases, label: \.label, selection: binding(\.background.kind))
+            }
+            if bg.kind == .color || bg.kind == .gradient {
+                RowDivider()
+                SettingsRow(title: bg.kind == .gradient ? "From" : "Color") {
+                    ColorPicker("", selection: rgbaBinding(\.background.color), supportsOpacity: false).labelsHidden()
+                }
+            }
+            if bg.kind == .gradient {
+                RowDivider()
+                SettingsRow(title: "To") {
+                    ColorPicker("", selection: rgbaBinding(\.background.gradientEnd), supportsOpacity: false).labelsHidden()
+                }
+            }
+            if bg.kind == .image {
+                RowDivider()
+                SettingsRow(title: "Image", detail: bg.imageFile == nil ? "No image chosen" : nil) {
+                    Button("Choose Image…") { chooseImage() }.buttonStyle(SettingsButtonStyle())
+                }
+            }
+            if bg.kind != .none {
+                RowDivider()
+                SettingsRow(title: "Dim") {
+                    Slider(value: binding(\.background.dim), in: 0...0.8)
+                        .frame(width: 180)
+                        .accessibilityLabel("Background dim")
+                }
+            }
+        }
+    }
+
+    // MARK: Bindings
+
+    private func binding<V>(_ path: WritableKeyPath<ThemeSpec, V>) -> Binding<V> {
+        Binding(get: { themes.spec[keyPath: path] }, set: { v in themes.update { $0[keyPath: path] = v } })
+    }
+
+    private func rgbaBinding(_ path: WritableKeyPath<ThemeSpec, RGBA>) -> Binding<Color> {
+        Binding(get: { Color(nsColor: themes.spec[keyPath: path].ns) },
+                set: { c in themes.update { $0[keyPath: path] = RGBA(NSColor(c)) } })
+    }
+
+    // MARK: Files
+
+    private static var themeType: UTType { UTType(filenameExtension: ThemeSpec.fileExtension, conformingTo: .json) ?? .json }
+
+    private func importTheme() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.themeType, .json]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import"
+        present(panel) { url in
+            do {
+                let data = try Data(contentsOf: url)
+                let theme = try themes.importTheme(data: data)
+                original = original ?? theme
+            } catch {
+                modal = .message(title: "Couldn’t import theme", text: error.localizedDescription)
+            }
+        }
+    }
+
+    private func export(_ theme: ThemeSpec) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [Self.themeType]
+        panel.nameFieldStringValue = "\(theme.name).\(ThemeSpec.fileExtension)"
+        panel.prompt = "Export"
+        present(panel) { url in
+            do {
+                try themes.exportData(for: theme).write(to: url, options: .atomic)
+            } catch {
+                modal = .message(title: "Couldn’t export theme", text: error.localizedDescription)
+            }
+        }
+    }
+
+    private func chooseImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        present(panel) { url in
+            do {
+                let data = try Data(contentsOf: url)
+                let file = try themes.storeImage(data)
+                themes.update { $0.background.imageFile = file; $0.background.kind = .image }
+            } catch {
+                modal = .message(title: "Couldn’t use that image", text: "Pick a PNG, JPEG or HEIC image.")
+            }
+        }
+    }
+
+    private func present(_ panel: NSSavePanel, then handle: @escaping (URL) -> Void) {
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            handle(url)
+        }
+        if let window = store.window { panel.beginSheetModal(for: window, completionHandler: done) } else { panel.begin(completionHandler: done) }
+    }
+}
+
+private enum PaletteSide: String, CaseIterable, Identifiable {
+    case dark, light
+    var id: String { rawValue }
+    var label: String { self == .dark ? "Dark" : "Light" }
+}
+
+// MARK: - Preview pieces
+
+/// A theme in the picker, drawn from its own palette (not the active theme's) so every tile shows its look.
+private struct ThemeTile: View {
+    let theme: ThemeSpec
+    let isActive: Bool
+    let isModified: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                ThemeMiniature(theme: theme, dark: colorScheme == .dark)
+                    .frame(height: 70)
+                HStack(spacing: 6) {
+                    Text(theme.name)
+                        .font(.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    if isModified {
+                        Text("Edited").font(.ui(TypeScale.caption)).foregroundStyle(Theme.warning)
+                    }
+                    Spacer(minLength: 0)
+                    if isActive {
+                        Icon(.check, size: 12).foregroundStyle(Theme.text)
+                    }
+                }
+            }
+            .padding(8)
+            .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : Color.clear))
+            .overlay(Theme.cardShape.strokeBorder(isActive ? Theme.text.opacity(0.85) : Theme.stroke, lineWidth: isActive ? 1.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// A tiny browser window in a theme's colors and corners.
+struct ThemeMiniature: View {
+    let theme: ThemeSpec
+    let dark: Bool
+
+    var body: some View {
+        let p = theme.palette(dark: dark)
+        let r = CGFloat(theme.cornerRadius) * 0.5
+        func c(_ role: ColorRole) -> Color { Color(nsColor: p[role].ns) }
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Circle().fill(c(.textTertiary)).frame(width: 5, height: 5)
+                RoundedRectangle(cornerRadius: r * 0.6, style: .continuous).fill(c(.surfaceRaised))
+                    .frame(width: 34, height: 9)
+                    .overlay(alignment: .bottom) { Rectangle().fill(c(.text)).frame(height: 1) }
+                RoundedRectangle(cornerRadius: r * 0.6, style: .continuous).fill(c(.surfaceHover)).frame(width: 28, height: 9)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6).frame(height: 16)
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(c(.surface))
+                    .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c(.stroke)))
+                    .frame(height: 11)
+                RoundedRectangle(cornerRadius: r * 0.6, style: .continuous)
+                    .fill(LinearGradient(colors: [c(.accent), c(.accentMuted)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 14, height: 11)
+            }
+            .padding(.horizontal, 6).frame(height: 16)
+            Rectangle().fill(c(.stroke)).frame(height: 1)
+            ZStack {
+                backdrop(p)
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: r, style: .continuous)
+                            .fill(c(.card))
+                            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c(.cardStroke)))
+                            .frame(height: 22)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+        }
+        .background(c(.window))
+        .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c(.strokeStrong)))
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func backdrop(_ p: ThemePalette) -> some View {
+        let bg = theme.background
+        switch bg.kind {
+        case .gradient:
+            LinearGradient(colors: [Color(nsColor: bg.color.ns), Color(nsColor: bg.gradientEnd.ns)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .color: Color(nsColor: bg.color.ns)
+        default: Color(nsColor: p[.window].ns)
+        }
+    }
+}
+
+/// Live preview of the active theme: real tokens, so it changes as you edit.
+private struct ThemePreviewCard: View {
+    @State private var on = true
+
+    var body: some View {
+        SettingsCard(title: "Preview") {
+            VStack(spacing: 0) {
+                HStack(spacing: TabMetrics.spacing) {
+                    previewTab("Parallax", selected: true)
+                    previewTab("Docs", selected: false)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 38)
+                .background(Theme.chrome)
+                HStack(spacing: 8) {
+                    Icon(.chevronLeft, size: 14).foregroundStyle(Theme.textSecondary)
+                    Icon(.rotateCw, size: 14).foregroundStyle(Theme.textTertiary)
+                    HStack {
+                        Icon(.lock, size: 12).foregroundStyle(Theme.textTertiary)
+                        Text("parallax://settings/appearance").font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.text)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: Theme.fieldHeight)
+                    .background(Theme.cardShape.fill(Theme.surface.opacity(0.6)))
+                    .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+                    Icon(.ellipsisVertical, size: 14).foregroundStyle(Theme.textSecondary)
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 10)
+                .frame(height: Theme.toolbarHeight)
+                .background(Theme.chrome)
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+                HStack(alignment: .top, spacing: Theme.Space.m) {
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        Text("Heading").font(.display(17)).labelCase(tracking: 1).foregroundStyle(Theme.text)
+                        Text("Body text in the interface font.").font(.ui(TypeScale.body)).foregroundStyle(Theme.textSecondary)
+                        Text("Muted detail · 12:00 UTC").font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.textTertiary)
+                        HStack(spacing: 8) {
+                            Button("Primary") {}.buttonStyle(SettingsButtonStyle(kind: .primary))
+                            Button("Secondary") {}.buttonStyle(SettingsButtonStyle())
+                            SquareSwitch(isOn: $on, label: "Preview switch")
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Menu").spaceLabel(10).foregroundStyle(Theme.textTertiary)
+                        ForEach(["New Tab", "History", "Downloads"], id: \.self) { item in
+                            Text(item).font(.ui(TypeScale.body)).foregroundStyle(Theme.text)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .frame(width: 140, alignment: .leading)
+                                .background(Theme.controlShape.fill(item == "History" ? Theme.surfaceRaised : .clear))
+                        }
+                    }
+                    .padding(8)
+                    .background(Theme.surface)
+                    .clipShape(Theme.panelShape)
+                    .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
+                    .themeShadow(Theme.shadowSmall)
+                }
+                .padding(Theme.Space.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.window)
+            }
+            .allowsHitTesting(true)
+        }
+    }
+
+    private func previewTab(_ title: String, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Theme.textTertiary).frame(width: 8, height: 8)
+            Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(selected ? Theme.text : Theme.textSecondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 140, height: 28)
+        .background(Theme.text.opacity(selected ? 0.07 : 0), in: Theme.controlShape)
+        .overlay(alignment: .bottom) {
+            if selected { Rectangle().fill(Theme.text).frame(height: 2) }
+        }
+    }
+}
+
+// MARK: - New-tab backdrop
+
+/// The new-tab page background from the active theme (plain window color by default).
+struct ThemeBackdrop: View {
+    var body: some View {
+        let bg = Theme.spec.background
+        ZStack {
+            Theme.window
+            switch bg.kind {
+            case .none: EmptyView()
+            case .color: Color(nsColor: bg.color.ns)
+            case .gradient:
+                LinearGradient(colors: [Color(nsColor: bg.color.ns), Color(nsColor: bg.gradientEnd.ns)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            case .image:
+                if let image = ThemeManager.shared.wallpaper {
+                    GeometryReader { geo in
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
+                }
+            }
+            if bg.kind != .none { Color.black.opacity(bg.dim) }
+        }
+        .accessibilityHidden(true)
+    }
+}

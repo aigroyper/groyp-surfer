@@ -15,7 +15,7 @@ struct HistoryPage: View {
             if let history = store.history {
                 HistoryList(store: store, history: history, query: query)
             } else {
-                BrowserPageEmpty(symbol: "eye.slash", text: "Private windows don’t keep history.")
+                BrowserPageEmpty(symbol: .eyeOff, text: "Private windows don’t keep history.")
             }
         }
     }
@@ -29,7 +29,7 @@ private struct HistoryList: View {
     var body: some View {
         let entries = history.browse(matching: query)
         if entries.isEmpty {
-            BrowserPageEmpty(symbol: "clock.arrow.circlepath",
+            BrowserPageEmpty(symbol: .history,
                              text: query.isEmpty ? "Pages you visit will appear here." : "No pages match “\(query)”.")
         } else {
             // A search is ranked by match, so it is one list. Browsing is newest first, by day.
@@ -96,8 +96,7 @@ private struct HistoryPageRow: View {
                         .font(.dataMono(TypeScale.footnote))
                         .foregroundStyle(Theme.textTertiary)
                         .frame(width: showsDate ? 120 : 64, alignment: .leading)
-                    Image(systemName: "globe")
-                        .font(.system(size: 12))
+                    Icon(.globe, size: 14.5)
                         .foregroundStyle(Theme.textTertiary)
                     Text(entry.title.isEmpty ? (entry.url.host() ?? entry.url.absoluteString) : entry.title)
                         .font(.ui(TypeScale.body, .medium))
@@ -117,12 +116,12 @@ private struct HistoryPageRow: View {
             }
             .buttonStyle(.plain)
             .help(entry.url.absoluteString)
-            ChromeButton(symbol: "xmark", help: "Remove from history", size: 24, action: onDelete)
+            ChromeButton(symbol: .x, help: "Remove from history", size: 24, action: onDelete)
                 .opacity(hovering ? 1 : 0)
                 .padding(.trailing, 10)
                 .accessibilityLabel("Remove \(entry.title) from history")
         }
-        .background(Rectangle().fill(hovering ? Theme.surfaceHover : .clear))
+        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
         .overlay(alignment: .leading) {
             if hovering { Rectangle().fill(Theme.glow).frame(width: 2) }
         }

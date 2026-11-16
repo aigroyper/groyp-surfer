@@ -11,15 +11,14 @@ struct PasswordsButton: View {
             Button("Open Passwords for This Site  ⌥⇧⌘P") { store.openPasswords() }
             Button("Fill Field from Clipboard  ⌥⌘P") { store.fillFromClipboard() }
         } label: {
-            Image(systemName: tab.hasLoginForm ? "key.fill" : "key")
-                .font(.system(size: 13, weight: .semibold))
+            Icon(.keyRound, size: tab.hasLoginForm ? 16 : 15)
                 .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(width: 28, height: 28)
-        .background(Rectangle().fill(hovering ? Theme.surfaceRaised : .clear))
+        .background(Theme.controlShape.fill(hovering ? Theme.surfaceRaised : .clear))
         .overlay(alignment: .topTrailing) {
             if tab.hasLoginForm {
                 Rectangle().fill(Theme.accentInkMuted).frame(width: 5, height: 5)

@@ -21,10 +21,10 @@ struct PanelPillStyle: ButtonStyle {
                 .padding(.horizontal, Theme.Space.m)
                 .frame(height: 28)
                 .background(
-                    Rectangle()
+                    Theme.controlShape
                         .fill(filled && isEnabled ? Theme.text : Color.clear)
                 )
-                .overlay(Rectangle().strokeBorder(filled && isEnabled ? Color.clear : Theme.strokeStrong))
+                .overlay(Theme.controlShape.strokeBorder(filled && isEnabled ? Color.clear : Theme.strokeStrong))
                 .opacity(configuration.isPressed ? 0.75 : 1)
         }
     }
@@ -32,14 +32,13 @@ struct PanelPillStyle: ButtonStyle {
 
 /// The tiny × buttons inside the share chip.
 struct PanelChipButton: View {
-    let symbol: String
+    let symbol: Lucide
     let help: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
+            Icon(symbol, size: 11)
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())

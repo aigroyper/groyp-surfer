@@ -64,14 +64,14 @@ enum InternalPage: Equatable {
         }
     }
 
-    var symbol: String {
+    var symbol: Lucide {
         switch self {
-        case .settings: "gearshape.fill"
-        case .history: "clock.arrow.circlepath"
-        case .downloads: "arrow.down.circle.fill"
-        case .bookmarks: "star.fill"
-        case .profiles: "person.2.fill"
-        case .taskManager: "gauge.with.dots.needle.67percent"
+        case .settings: .settings
+        case .history: .history
+        case .downloads: .circleArrowDownFill
+        case .bookmarks: .starFill
+        case .profiles: .users
+        case .taskManager: .gauge
         }
     }
 
@@ -89,6 +89,7 @@ extension SettingsTab {
     var slug: String {
         switch self {
         case .general: "general"
+        case .appearance: "appearance"
         case .newTab: "new-tab"
         case .privacy: "privacy"
         case .autofill: "autofill"

@@ -131,11 +131,11 @@ struct AssistantPanel: View {
             .padding(.leading, Theme.Space.xs)
             Spacer(minLength: Theme.Space.s)
             if connected {
-                ChromeButton(symbol: "plus", help: "New thread", size: 26) {
+                ChromeButton(symbol: .plus, help: "New thread", size: 26) {
                     showingHistory = false
                     panel.newChat()
                 }
-                ChromeButton(symbol: "clock.arrow.circlepath",
+                ChromeButton(symbol: .history,
                              help: showingHistory ? "Back to thread" : "History",
                              size: 26) {
                     showingHistory.toggle()
@@ -147,7 +147,7 @@ struct AssistantPanel: View {
                 }
                 moreMenu
             }
-            ChromeButton(symbol: "xmark", help: "Close assistant (⌥⌘G)", size: 26) { store.setAssistantPanelOpen(false) }
+            ChromeButton(symbol: .x, help: "Close assistant (⌥⌘G)", size: 26) { store.setAssistantPanelOpen(false) }
         }
         .padding(.leading, Theme.Space.m)
         .padding(.trailing, Theme.Space.s)
@@ -167,7 +167,7 @@ struct AssistantPanel: View {
                         panel.connect(backend.id)
                     } label: {
                         if backend.id == store.settings.assistantBackend {
-                            Label(backend.name, systemImage: "checkmark")
+                            Label(backend.name, icon: .check)
                         } else {
                             Text(backend.name)
                         }
@@ -176,8 +176,7 @@ struct AssistantPanel: View {
             }
             Button("Assistant Settings…") { store.showSettings(.general) }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
+            Lucide.ellipsis.image(size: 16)
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
@@ -273,8 +272,7 @@ private struct PanelEmptyState: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             Text(onPage ? "How can I help?" : "Ask anything")
                 .font(.display(20))
-                .textCase(.uppercase)
-                .tracking(3)
+                .labelCase(tracking: 3)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -291,7 +289,7 @@ private struct PanelEmptyState: View {
                 if let icon = tab.favicon {
                     Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
                 } else {
-                    Image(systemName: "globe").font(.system(size: 12, weight: .medium))
+                    Icon(.globe, size: 14.5)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -312,29 +310,29 @@ private struct PanelEmptyState: View {
                     .spaceLabel(9, tracking: 1.4)
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 6).padding(.vertical, 3)
-                    .overlay(Rectangle().strokeBorder(Theme.strokeStrong))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
             }
         }
         .padding(.horizontal, Theme.Space.m)
         .padding(.vertical, 10)
-        .background(Rectangle().fill(Theme.card))
-        .overlay(Rectangle().strokeBorder(Theme.cardStroke))
+        .background(Theme.cardShape.fill(Theme.card))
+        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
         .accessibilityElement(children: .combine)
     }
 
-    private var suggestions: [(symbol: String, title: String)] {
+    private var suggestions: [(symbol: Lucide, title: String)] {
         if onPage {
             return [
-                ("text.alignleft", "Summarize this page"),
-                ("list.bullet", "List the key takeaways"),
-                ("lightbulb", "Explain this page simply"),
-                ("questionmark.bubble", "What should I ask about this?"),
+                (.textAlignStart, "Summarize this page"),
+                (.list, "List the key takeaways"),
+                (.lightbulb, "Explain this page simply"),
+                (.messageCircleQuestion, "What should I ask about this?"),
             ]
         }
         return [
-            ("sparkle", "What can you do?"),
-            ("magnifyingglass", "Find something on the web for me"),
-            ("lightbulb", "Help me think through an idea"),
+            (.sparkles, "What can you do?"),
+            (.search, "Find something on the web for me"),
+            (.lightbulb, "Help me think through an idea"),
         ]
     }
 
@@ -408,7 +406,7 @@ struct PanelSectionRule: View {
 
 /// A prompt row: icon, text, and an arrow that slides in on hover.
 private struct PanelSuggestionRow: View {
-    let symbol: String
+    let symbol: Lucide
     let title: String
     let action: () -> Void
     @State private var hovering = false
@@ -416,8 +414,7 @@ private struct PanelSuggestionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                Icon(symbol, size: 13)
                     .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
                     .frame(width: 16)
                 Text(title)
@@ -425,15 +422,14 @@ private struct PanelSuggestionRow: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .medium))
+                Icon(.arrowUpRight, size: 12)
                     .foregroundStyle(Theme.text)
                     .opacity(hovering ? 1 : 0)
                     .offset(x: hovering ? 0 : -4, y: hovering ? 0 : 4)
             }
             .padding(.horizontal, 10)
             .frame(height: 34)
-            .background(Rectangle().fill(hovering ? Theme.cardHover : .clear))
+            .background(Theme.controlShape.fill(hovering ? Theme.cardHover : .clear))
             .overlay(alignment: .leading) {
                 Rectangle().fill(Theme.text).frame(width: 2).opacity(hovering ? 1 : 0)
             }
@@ -466,8 +462,7 @@ private struct PanelChatRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "text.bubble")
-                    .font(.system(size: 11, weight: .medium))
+                Icon(.messageSquareText, size: 13)
                     .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
@@ -488,7 +483,7 @@ private struct PanelChatRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, detailed ? 8 : 0)
             .frame(minHeight: 34)
-            .background(Rectangle().fill(hovering ? Theme.cardHover : .clear))
+            .background(Theme.controlShape.fill(hovering ? Theme.cardHover : .clear))
             .overlay(alignment: .leading) {
                 Rectangle().fill(Theme.text).frame(width: 2).opacity(hovering ? 1 : 0)
             }
