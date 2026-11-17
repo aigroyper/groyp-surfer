@@ -418,23 +418,50 @@ enum ClaudeLaunch {
 }
 
 /// Model and effort menus for whichever CLI the column is connected to.
+/// Thinking for a local model, sent to Ollama as `reasoning_effort`. "none" turns thinking off.
+/// Most models (Qwen, DeepSeek) only know on or off; gpt-oss also takes low, medium and high.
+enum LocalLaunch {
+    static let defaultEffort = "none"
+
+    static func efforts(model: String) -> [GrokLaunch.Choice] {
+        if model.lowercased().hasPrefix("gpt-oss") {
+            return [.init(id: "low", label: "Low"), .init(id: "medium", label: "Medium"), .init(id: "high", label: "High")]
+        }
+        return [.init(id: "none", label: "Off"), .init(id: "medium", label: "On")]
+    }
+
+    /// The saved choice if this model offers it, otherwise its first (lightest) choice.
+    static func effort(_ id: String, model: String) -> String {
+        let choices = efforts(model: model)
+        return choices.contains { $0.id == id } ? id : (choices.first?.id ?? defaultEffort)
+    }
+
+    static func effortLabel(_ id: String, model: String) -> String {
+        efforts(model: model).first { $0.id == id }?.label ?? "Off"
+    }
+}
+
 enum PanelLaunch {
     static func hasMenus(_ backend: String) -> Bool { backend == "grok" || backend == "claude" }
+    /// The picker's Reasoning row. Local models get one too, without the model menus.
+    static func hasEffort(_ backend: String) -> Bool { hasMenus(backend) || backend == "local" }
 
     static func models(_ backend: String) -> [GrokLaunch.Choice] {
         backend == "claude" ? ClaudeLaunch.models : GrokLaunch.models
     }
 
-    static func efforts(_ backend: String) -> [GrokLaunch.Choice] {
-        backend == "claude" ? ClaudeLaunch.efforts : GrokLaunch.efforts
+    static func efforts(_ backend: String, localModel: String = "") -> [GrokLaunch.Choice] {
+        if backend == "local" { return LocalLaunch.efforts(model: localModel) }
+        return backend == "claude" ? ClaudeLaunch.efforts : GrokLaunch.efforts
     }
 
     static func modelLabel(_ backend: String, _ id: String) -> String {
         backend == "claude" ? ClaudeLaunch.modelLabel(id) : GrokLaunch.modelLabel(id)
     }
 
-    static func effortLabel(_ backend: String, _ id: String) -> String {
-        backend == "claude" ? ClaudeLaunch.effortLabel(id) : GrokLaunch.effortLabel(id)
+    static func effortLabel(_ backend: String, _ id: String, localModel: String = "") -> String {
+        if backend == "local" { return LocalLaunch.effortLabel(id, model: localModel) }
+        return backend == "claude" ? ClaudeLaunch.effortLabel(id) : GrokLaunch.effortLabel(id)
     }
 
     /// Grok ids all start with `grok-`, so a recorded model says which CLI ran it.
@@ -771,7 +798,16 @@ final class AssistantSession: ObservableObject {
 
     /// Effort chosen for the connected CLI. Grok's value for any other backend.
     var launchEffort: String {
-        settings.assistantBackend == "claude" ? settings.assistantClaudeEffort : settings.assistantGrokEffort
+        switch settings.assistantBackend {
+        case "claude": settings.assistantClaudeEffort
+        case "local": localEffort
+        default: settings.assistantGrokEffort
+        }
+    }
+
+    /// Thinking for the selected local model, held to what that model offers.
+    var localEffort: String {
+        LocalLaunch.effort(settings.assistantLocalEffort, model: settings.assistantLocalModel)
     }
 
     func setModel(_ id: String) {
@@ -779,6 +815,10 @@ final class AssistantSession: ObservableObject {
     }
 
     func setEffort(_ id: String) {
+        if settings.assistantBackend == "local" {
+            settings.assistantLocalEffort = id
+            return
+        }
         if settings.assistantBackend == "claude" { setClaudeEffort(id) } else { setGrokEffort(id) }
     }
 
@@ -788,6 +828,7 @@ final class AssistantSession: ObservableObject {
     func prepareRerun(turnID: String, model: String, effort: String) -> (text: String, verbatim: Bool)? {
         guard !busy else { return nil }
         guard let user = transcript.turns().first(where: { $0.id == turnID })?.user else { return nil }
+        if settings.assistantBackend == "local" { return (user.text, user.verbatim) }
         if settings.assistantBackend == "claude" {
             settings.assistantClaudeModel = ClaudeLaunch.model(model) ?? settings.assistantClaudeModel
             settings.assistantClaudeEffort = ClaudeLaunch.effort(effort) ?? settings.assistantClaudeEffort
@@ -915,6 +956,7 @@ final class AssistantSession: ObservableObject {
             message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
             message["key"] = settings.assistantLocalKey
             message["unload"] = settings.assistantLocalUnload
+            message["effort"] = localEffort
         }
         if !images.isEmpty {
             message["images"] = images

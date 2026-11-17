@@ -256,7 +256,7 @@ struct PanelModelList: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 44).padding(.trailing, 12).padding(.bottom, 4)
             }
-            if PanelLaunch.hasMenus(settings.assistantBackend) {
+            if PanelLaunch.hasEffort(settings.assistantBackend) {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                 effortRow
@@ -308,7 +308,7 @@ struct PanelModelList: View {
                 .foregroundStyle(Theme.text)
             Spacer(minLength: Theme.Space.s)
             Menu {
-                ForEach(PanelLaunch.efforts(backend)) { choice in
+                ForEach(PanelLaunch.efforts(backend, localModel: settings.assistantLocalModel)) { choice in
                     Button {
                         panel.setEffort(choice.id)
                     } label: {
@@ -321,7 +321,7 @@ struct PanelModelList: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort))
+                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort, localModel: settings.assistantLocalModel))
                     Icon(.chevronDown, size: 10)
                 }
                 .font(.ui(TypeScale.footnote, .medium))
@@ -330,7 +330,7 @@ struct PanelModelList: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Reasoning effort for the next message")
+            .help(backend == "local" ? "Thinking for the local model. Off answers much faster." : "Reasoning effort for the next message")
         }
         .padding(.horizontal, 12)
         .frame(height: 36)

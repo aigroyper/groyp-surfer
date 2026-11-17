@@ -327,6 +327,7 @@ def grok_command(binary, prompt, session, home, cwd, model="", effort="", images
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LOCAL_TOOL_ROUNDS = 8
+LOCAL_EFFORTS = {"none", "low", "medium", "high"}
 LOCAL_RESULT_LIMIT = 8000
 _OPENAI_TOOLS = None
 
@@ -1207,8 +1208,10 @@ class Bridge:
             return
         reply(True, model_ids(body), "")
 
-    def complete_local(self, base, model, key, messages, allow_tools, holder, emit):
+    def complete_local(self, base, model, key, messages, allow_tools, holder, emit, effort=""):
         payload = {"model": model, "messages": messages, "stream": True}
+        if effort in LOCAL_EFFORTS:
+            payload["reasoning_effort"] = effort
         if allow_tools:
             payload["tools"] = openai_tools()
         conn, resp = local_open("POST", base + "/chat/completions", payload, key, 120)
@@ -1295,6 +1298,7 @@ class Bridge:
         notice = ""
         allow = True
         rounds = 0
+        effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
         try:
             while True:
                 if holder.stopped:
@@ -1303,6 +1307,7 @@ class Bridge:
                 try:
                     kind, calls, content = self.complete_local(
                         base, model, key, messages, allow and rounds < LOCAL_TOOL_ROUNDS, holder, emit,
+                        effort=effort,
                     )
                 except LocalFailure as exc:
                     emit({"type": "error", "text": str(exc)})
@@ -1318,6 +1323,10 @@ class Bridge:
                     if not notice:
                         notice = "Page actions are off for this model.\n"
                         emit({"type": "text", "delta": notice})
+                    continue
+                if kind == "error" and effort and "think" in (content or "").lower():
+                    # A model without thinking refuses the setting; ask again without it.
+                    effort = ""
                     continue
                 if kind == "error":
                     emit({"type": "error", "text": content or "The local server rejected the request."})

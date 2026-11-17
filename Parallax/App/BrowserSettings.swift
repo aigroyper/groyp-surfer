@@ -193,6 +193,8 @@ final class BrowserSettings: ObservableObject {
     @Published var assistantLocalURL: String { didSet { shared.set(assistantLocalURL, forKey: Keys.assistantLocalURL); sync(\.assistantLocalURL) } }
     /// Unload the local model from memory as soon as a reply finishes, instead of Ollama's 5 minutes.
     @Published var assistantLocalUnload: Bool { didSet { shared.set(assistantLocalUnload, forKey: Keys.assistantLocalUnload); sync(\.assistantLocalUnload) } }
+    /// Thinking for the local model: "none" (off) or a `reasoning_effort` level. See `LocalLaunch`.
+    @Published var assistantLocalEffort: String { didSet { shared.set(assistantLocalEffort, forKey: Keys.assistantLocalEffort); sync(\.assistantLocalEffort) } }
     /// Model id sent to the local server.
     @Published var assistantLocalModel: String { didSet { shared.set(assistantLocalModel, forKey: Keys.assistantLocalModel); sync(\.assistantLocalModel) } }
     /// Optional bearer token for the local server. Sent only to that loopback address.
@@ -232,6 +234,7 @@ final class BrowserSettings: ObservableObject {
         static let assistantLocalURL = "settings.assistant.localURL"
         static let assistantLocalModel = "settings.assistant.localModel"
         static let assistantLocalUnload = "settings.assistant.localUnload"
+        static let assistantLocalEffort = "settings.assistant.localEffort"
         /// Old plaintext location of the local key. Read once, moved to the keychain, deleted.
         static let assistantLocalKey = "settings.assistant.localKey"
         static let assistantLocalKeySaved = "settings.assistant.localKeySaved"
@@ -297,6 +300,7 @@ final class BrowserSettings: ObservableObject {
         assistantLocalURL = shared.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
         assistantLocalModel = shared.string(forKey: Keys.assistantLocalModel) ?? ""
         assistantLocalUnload = shared.object(forKey: Keys.assistantLocalUnload) as? Bool ?? true
+        assistantLocalEffort = shared.string(forKey: Keys.assistantLocalEffort) ?? LocalLaunch.defaultEffort
         if let legacy = shared.string(forKey: Keys.assistantLocalKey) {
             // Plaintext from older builds: move it into the keychain.
             assistantLocalKey = legacy
