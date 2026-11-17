@@ -9,6 +9,13 @@ import WebKit
 /// resumed, so a video the person paused stays paused. Fewer decoding videos also keeps the
 /// page's memory down, which is what gets long feeds' Web Content process killed.
 ///
+/// Live video is never touched. A video fed by a MediaStream (`srcObject`: a Meet, Zoom or
+/// Teams tile, a webcam preview, a screen share) is a call, not a feed. Those tiles are muted
+/// and sit side by side, so the feed rule paused all but one, and Meet restarted them at once:
+/// dozens of pause/play cycles a second and frozen tiles. A page that restarts a video this
+/// script paused, without a click, gets that video back for good, so no site can end up in
+/// that tug of war.
+///
 /// Main frame only: an iframe's viewport middle is not the window's middle.
 enum FocusedVideo {
     static let pageSource = """
@@ -17,6 +24,9 @@ enum FocusedVideo {
       window.__parallaxFocusedVideo = true;
       const held = new WeakSet();     // paused by this script, may be resumed
       const ours = new WeakSet();     // a pause event this script caused
+      const resuming = new WeakSet(); // a play event this script caused
+      const pausedAt = new WeakMap(); // when this script last paused a video
+      const spared = new WeakSet();   // the page restarted it after a pause: never hold again
       let chosen = null;              // started by the person, wins while on screen
       let timer = 0, last = 0;
       const playing = v => !v.paused && !v.ended;
@@ -31,11 +41,12 @@ enum FocusedVideo {
         if (h <= 0 || w <= 0) return 0;
         return (h * w) / (r.width * r.height);
       };
-      const hold = v => { ours.add(v); held.add(v); v.pause(); };
+      const live = v => !!v.srcObject || spared.has(v);
+      const hold = v => { ours.add(v); held.add(v); pausedAt.set(v, Date.now()); v.pause(); };
       const update = () => {
         last = Date.now(); timer = 0;
         const vh = window.innerHeight, vw = window.innerWidth, mid = vh / 2;
-        const videos = Array.from(document.getElementsByTagName("video"));
+        const videos = Array.from(document.getElementsByTagName("video")).filter(v => !live(v));
         if (chosen && (!chosen.isConnected || !playing(chosen) || visible(chosen, vh, vw) === 0)) chosen = null;
         let leader = chosen;
         if (!leader) {
@@ -54,7 +65,7 @@ enum FocusedVideo {
         for (const v of videos) {
           if (special(v) || !quiet(v) || v === chosen) continue;
           if (v === leader) {
-            if (held.has(v) && v.paused) { held.delete(v); v.play().catch(() => {}); }
+            if (held.has(v) && v.paused) { held.delete(v); resuming.add(v); v.play().catch(() => {}); }
           } else if (playing(v)) {
             hold(v);
           }
@@ -68,8 +79,14 @@ enum FocusedVideo {
       document.addEventListener("play", e => {
         const v = e.target;
         if (!(v instanceof HTMLVideoElement)) return;
+        const clicked = !!(navigator.userActivation && navigator.userActivation.isActive);
+        if (resuming.has(v)) {
+          resuming.delete(v);
+        } else if (held.has(v) && !clicked && Date.now() - (pausedAt.get(v) || 0) < 2000) {
+          spared.add(v);             // the page wants this one playing
+        }
         held.delete(v);
-        if (navigator.userActivation && navigator.userActivation.isActive) chosen = v;
+        if (clicked) chosen = v;
         schedule();
       }, true);
       document.addEventListener("pause", e => {
