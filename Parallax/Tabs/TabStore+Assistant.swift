@@ -156,7 +156,8 @@ extension TabStore {
         let title = "\(agentName(for: caller)) wants to \(verb(tool))"
         var options = ["Deny", "Allow once"]
         if !host.isEmpty {
-            options.append(AgentPermission.grantKind(for: tool) == .read ? "Always allow reading \(host)" : "Always allow \(host)")
+            let name = AgentPermission.displayName(host)
+            options.append(AgentPermission.grantKind(for: tool) == .read ? "Always allow reading \(name)" : "Always allow on \(name)")
         }
         let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
             var finished = false

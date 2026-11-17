@@ -16,6 +16,18 @@ struct AssistantSettings: View {
         _preamble = State(initialValue: store.settings.assistantPreamble)
     }
 
+    /// The sites list, without the every-site read grant (that one is the switch above it).
+    private var sitesWithGrants: [String] {
+        store.settings.agentAllowedHosts.filter { $0 != AgentGrants.everySite }
+    }
+
+    private var readEverySite: Binding<Bool> {
+        Binding(
+            get: { store.settings.agentGrants(for: store.profile).readsEverySite },
+            set: { store.settings.setReadEverySite($0, profile: store.profile) }
+        )
+    }
+
     var body: some View {
         SettingsCard(title: "Assistant",
                      footer: "The column chats with Grok Build (cloud: xAI), Claude Code (cloud: Anthropic), or an OpenAI-compatible model server on this Mac (on-device). The two CLIs run here but send your messages, and any tab you share, to their company's servers. Connect is available when that program is installed, or after Check reaches the local server. Run scripts/install.sh once if the column asks for it.") {
@@ -33,11 +45,16 @@ struct AssistantSettings: View {
             }
         }
         SettingsCard(title: "Assistant access",
-                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Scripts in the page stay off. In Computer mode, each command asks first unless you always-allowed its program and subcommand (listed with a terminal icon); commands that chain, redirect, delete, or run scripts always ask.") {
-            if !store.settings.agentAllowedHosts.isEmpty {
-                ForEach(store.settings.agentAllowedHosts, id: \.self) { host in
+                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site; New Tab pages and local files each count as one site. Scripts in the page stay off. In Computer mode, each command asks first unless you always-allowed its program and subcommand (listed with a terminal icon); commands that chain, redirect, delete, or run scripts always ask.") {
+            if store.profile.persistsSession {
+                ToggleRow(title: "Read any page without asking", isOn: readEverySite,
+                          detail: "The assistant can read and screenshot whatever tab it is working in, in this profile. Clicking, typing, and opening pages still ask. Off by default: pages can hold mail, bank details, and other private things.")
+                RowDivider()
+            }
+            if !sitesWithGrants.isEmpty {
+                ForEach(sitesWithGrants, id: \.self) { host in
                     HStack {
-                        Text(host).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Text(AgentPermission.displayName(host)).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
                         Spacer()
                         Button("Remove") { store.settings.revokeAgent(host: host) }
                             .buttonStyle(SettingsButtonStyle())

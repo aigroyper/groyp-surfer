@@ -76,11 +76,17 @@ struct AgentGrants: Codable, Equatable {
     var isEmpty: Bool { reads.isEmpty && acts.isEmpty }
     var hosts: Set<String> { reads.union(acts) }
 
+    /// Stands for every site in `reads`: Settings → Assistant → "Read any page without asking".
+    static let everySite = "*"
+
+    /// True when reads of every page are allowed without asking.
+    var readsEverySite: Bool { reads.contains(Self.everySite) }
+
     func allows(_ kind: AgentGrantKind, host: String) -> Bool {
         let key = host.lowercased()
         guard !key.isEmpty else { return false }
         switch kind {
-        case .read: return reads.contains(key) || acts.contains(key)
+        case .read: return reads.contains(key) || acts.contains(key) || reads.contains(Self.everySite)
         case .act: return acts.contains(key)
         }
     }
@@ -113,6 +119,29 @@ enum AgentPermission {
         guard var host = url?.host()?.lowercased(), !host.isEmpty else { return "" }
         if host.hasPrefix("www.") { host = String(host.dropFirst(4)) }
         return host
+    }
+
+    /// Grant key for a tab with no website: New Tab and Parallax's own pages share one, local files
+    /// another, so "Always allow" can be offered there too. Never equal to a real host (no dots).
+    static let newTabKey = "new-tab"
+    static let localFilesKey = "local-files"
+
+    /// What a tab's grant is stored under: its site, or one of the keys above when it has none.
+    static func grantHost(of url: URL?) -> String {
+        let site = host(of: url)
+        if !site.isEmpty { return site }
+        if url?.isFileURL == true { return localFilesKey }
+        return newTabKey
+    }
+
+    /// How a grant key reads in a sheet or in Settings.
+    static func displayName(_ key: String) -> String {
+        switch key {
+        case newTabKey: "New Tab pages"
+        case localFilesKey: "local files"
+        case AgentGrants.everySite: "every site"
+        default: key
+        }
     }
 
     /// The grant "Always allow" records for this tool, or nil when it has none to offer.

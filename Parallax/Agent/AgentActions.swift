@@ -223,13 +223,15 @@ enum AgentActions {
             if let raw = args["url"] as? String, let url = httpURL(raw) { return AgentPermission.host(of: url) }
         }
         if (args["target"] as? String)?.lowercased() == "grok" { return "grok.com" }
-        let tab = resolve(args, store: store, fallbackSelected: true) ?? store.selectedTab
-        return AgentPermission.host(of: tab?.displayURL)
+        guard let tab = resolve(args, store: store, fallbackSelected: true) ?? store.selectedTab else { return "" }
+        return AgentPermission.grantHost(of: tab.displayURL)
     }
 
     private static func actionDetail(_ name: String, _ args: [String: Any], host: String) -> String {
-        let site = host.isEmpty ? "this tab" : host
+        let site = host.isEmpty ? "this tab" : AgentPermission.displayName(host)
         switch name {
+        case "read_page": return "Read \(site)"
+        case "screenshot": return "Take a screenshot of \(site)"
         case "navigate": return "Go to \(args["url"] as? String ?? site)"
         case "new_tab": return args["url"] == nil ? "Open a new tab" : "Open a tab to \(args["url"] as? String ?? "")"
         case "close_tab": return "Close the tab on \(site)"

@@ -430,6 +430,14 @@ final class BrowserSettings: ObservableObject {
         agentGrants[profile.rawValue] = grants
     }
 
+    /// Settings → Assistant → "Read any page without asking", for one profile. Private windows keep nothing.
+    func setReadEverySite(_ on: Bool, profile: BrowserProfile) {
+        guard profile.persistsSession else { return }
+        var grants = agentGrants(for: profile)
+        if on { grants.grant(.read, host: AgentGrants.everySite) } else { grants.revoke(host: AgentGrants.everySite) }
+        agentGrants[profile.rawValue] = grants.isEmpty ? nil : grants
+    }
+
     /// Records "Always allow" for a command. Private windows keep nothing.
     func allowCommand(_ key: String, profile: BrowserProfile) {
         guard profile.persistsSession, !key.isEmpty, !allowedCommands.contains(key) else { return }
