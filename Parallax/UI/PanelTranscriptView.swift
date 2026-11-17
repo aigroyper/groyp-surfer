@@ -7,6 +7,8 @@ struct PanelTranscriptView: View {
     @ObservedObject var panel: AssistantSession
     /// An explicit open or closed choice for a turn's action list. Absent means open.
     @State private var actionsOpen: [String: Bool] = [:]
+    /// Turns whose reasoning the user opened past the few-line preview.
+    @State private var thoughtsOpen: [String: Bool] = [:]
     @State private var copiedTurnID: String?
     @State private var copyGeneration = 0
 
@@ -194,9 +196,16 @@ struct PanelTranscriptView: View {
             }
             if open && expandable {
                 if turn.hasThoughts {
-                    PanelMessage(source: turn.thoughtText, size: TypeScale.body, color: Theme.textTertiaryNS, onOpenLink: openPanelLink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, Theme.Space.s)
+                    PanelThoughts(
+                        source: turn.thoughtText,
+                        working: working,
+                        expanded: Binding(
+                            get: { thoughtsOpen[turn.id] ?? false },
+                            set: { thoughtsOpen[turn.id] = $0 }
+                        ),
+                        onOpenLink: openPanelLink
+                    )
+                    .padding(.trailing, Theme.Space.s)
                 }
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     ForEach(turn.tools) { tool in
@@ -449,5 +458,80 @@ private struct PanelSourceChip: View {
         .onHover { hovering = $0 }
         .help(url.absoluteString)
         .accessibilityLabel("Source \(index): \(url.absoluteString)")
+    }
+}
+
+/// The model's reasoning, held to a few lines like Comet. A click on the preview opens all of it;
+/// Show less folds it back. While the turn runs the preview follows the newest lines.
+private struct PanelThoughts: View {
+    var source: String
+    var working: Bool
+    @Binding var expanded: Bool
+    var onOpenLink: ((URL, Bool) -> Void)?
+
+    static let previewLines: CGFloat = 4
+    @State private var fullHeight: CGFloat = 0
+
+    private var previewHeight: CGFloat {
+        ceil(TypeScale.body * 1.4 * Self.previewLines)
+    }
+
+    private var overflows: Bool { fullHeight > previewHeight + 2 }
+
+    var body: some View {
+        let collapsed = !expanded && overflows
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            PanelMessage(source: source, size: TypeScale.body, color: Theme.textTertiaryNS, onOpenLink: onOpenLink)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { fullHeight = proxy.size.height }
+                            .onChange(of: proxy.size.height) { _, height in fullHeight = height }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: collapsed ? previewHeight : nil,
+                       alignment: working ? .bottomLeading : .topLeading)
+                .clipped()
+                .mask {
+                    if collapsed {
+                        LinearGradient(
+                            stops: working
+                                ? [.init(color: .clear, location: 0), .init(color: .black, location: 0.35)]
+                                : [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    } else {
+                        Rectangle()
+                    }
+                }
+                .overlay {
+                    if collapsed {
+                        // Covers the preview so a click anywhere on it opens the reasoning.
+                        Rectangle()
+                            .fill(Color.clear)
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggle() }
+                            .help("Show all reasoning")
+                    }
+                }
+            if overflows {
+                Button(action: toggle) {
+                    HStack(spacing: 4) {
+                        Text(expanded ? "Show less" : "Show more")
+                        Icon(expanded ? .chevronUp : .chevronDown, size: 11)
+                    }
+                    .font(.ui(TypeScale.caption, .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Collapse reasoning" : "Expand reasoning")
+            }
+        }
+    }
+
+    private func toggle() {
+        withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
     }
 }
