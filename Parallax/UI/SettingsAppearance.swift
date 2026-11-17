@@ -598,17 +598,21 @@ struct ThemeBackdrop: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             case .image:
                 if let image = ThemeManager.current.wallpaper {
-                    GeometryReader { geo in
-                        Image(nsImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    }
+                    // The filled image is larger than the page. `clipped()` trims only the drawing,
+                    // not the hit area, so laid out at its own size it covered the bookmarks bar.
+                    Color.clear
+                        .overlay {
+                            Image(nsImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        }
+                        .clipped()
                 }
             }
             if bg.kind != .none { Color.black.opacity(bg.dim) }
         }
+        // Decoration only: clicks go to whatever is under or over it, never to the backdrop.
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

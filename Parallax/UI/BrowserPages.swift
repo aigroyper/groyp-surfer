@@ -153,8 +153,9 @@ enum DayLabel {
 /// ⌘-click opens a link in a new background tab, as in Chrome.
 @MainActor
 func openFromBrowserPage(_ url: URL, store: TabStore) {
-    if NSEvent.modifierFlags.contains(.command) {
-        store.newTab(url: url, select: NSEvent.modifierFlags.contains(.shift), after: store.selectedTab, focusAddressBar: false)
+    let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+    if flags.contains(.command) {
+        store.newTab(url: url, select: flags.contains(.shift), after: store.selectedTab, focusAddressBar: false)
     } else {
         store.navigateSelected(to: url)
     }

@@ -176,7 +176,8 @@ struct StartPageView: View {
                       spacing: 12) {
                 ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
                     ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil) {
-                        store.navigateSelected(to: s.url)
+                        // ⌘-click opens a background tab, ⇧⌘-click a foreground one, as on bookmarks and links.
+                        openFromBrowserPage(s.url, store: store)
                     }
                     .contextMenu {
                         Button("Open in New Tab") { store.newTab(url: s.url, after: store.selectedTab, focusAddressBar: false) }

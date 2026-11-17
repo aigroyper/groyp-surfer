@@ -491,7 +491,8 @@ struct BookmarksBar: View {
                 switch node {
                 case .bookmark(let b):
                     Button {
-                        let flags = NSEvent.modifierFlags
+                        // The click's own modifiers, so ⌘ is read from the click, not the keyboard now.
+                        let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
                         store.openBookmark(b.url, newTab: flags.contains(.command), inBackground: !flags.contains(.shift))
                     } label: { label }
                     .buttonStyle(.plain)

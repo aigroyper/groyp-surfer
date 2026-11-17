@@ -22,6 +22,9 @@ import WebKit
 ///   attach:<path>      – attach a file to the assistant composer
 ///   blockdownloads:<on|off> – Advanced security measures ▸ Block all downloads (saved; turn it off again)
 ///   hidetab:<n> | unhidetab:<n> | hiddentabs – hide or show tab n / open the hidden-tabs list
+///   addbookmark:<title>,<url> – add a bookmark to the bookmarks bar
+///   wallpaper:<file>   – New Tab backdrop from an image already in the themes folder
+///   click:<x>,<y>[,cmd|shift] – real click at a window point (top-left origin, like snap's PNG at 1x)
 ///   clickhidden | hoverhidden | clickhiddenrow:<n> – real click / hover on the hidden-tabs button, click a list row
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png (the current window)
@@ -247,6 +250,21 @@ enum DebugAutomation {
                     }
                 case "hidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.hideTab(store.tabs[Int(arg)!]) }
                 case "unhidetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.unhideTab(store.tabs[Int(arg)!]) }
+                case "click": await click(arg, store: store)
+                case "back": store.selectedTab?.goBack()
+                case "wallpaper":
+                    // `wallpaper:<file>` shows an image already in the themes folder behind the New Tab page.
+                    store.settings.theme.update { $0.background.kind = .image; $0.background.imageFile = arg }
+                case "activate":
+                    NSApp.activate(ignoringOtherApps: true)
+                    store.window?.makeKeyAndOrderFront(nil)
+                    try? await Task.sleep(for: .seconds(0.5))
+                    log("  key=\(store.window?.isKeyWindow ?? false) responder=\(store.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") addressFocused=\(store.addressFocused)")
+                case "frame": log("  frame=\(store.window?.frame ?? .zero) screen=\(store.window?.screen?.frame ?? .zero)")
+                case "addbookmark":
+                    // `addbookmark:<title>,<url>` puts a bookmark on the bar (in-memory profiles only matter here).
+                    let parts = arg.split(separator: ",", maxSplits: 1).map(String.init)
+                    if parts.count == 2 { _ = store.bookmarks?.add(url: URL(string: parts[1]), title: parts[0]) }
                 case "clickhidden": await clickHiddenTabsButton(store: store)
                 case "hoverhidden": await clickHiddenTabsButton(store: store, hover: true)
                 case "clickhiddenrow": await clickHiddenRow(Int(arg) ?? 0, store: store)
@@ -336,6 +354,32 @@ enum DebugAutomation {
         editor.insertText(text, replacementRange: editor.selectedRange())
         try? await Task.sleep(for: .seconds(0.5))
         log("  suggestions=\(store.historySuggestions().map(\.url.absoluteString))")
+    }
+
+    /// `click:<x>,<y>[,cmd|shift|cmdshift]`: a real mouse down/up at a point in the window, measured
+    /// from its top-left corner like a screenshot, sent through the window as a click would arrive.
+    private static func click(_ arg: String, store: TabStore) async {
+        let parts = arg.split(separator: ",").map(String.init)
+        guard parts.count >= 2, let x = Double(parts[0]), let y = Double(parts[1]),
+              let window = store.window, let frameView = window.contentView?.superview else { log("  bad click"); return }
+        var flags: NSEvent.ModifierFlags = []
+        if parts.count > 2, parts[2].contains("cmd") { flags.insert(.command) }
+        if parts.count > 2, parts[2].contains("shift") { flags.insert(.shift) }
+        let point = CGPoint(x: x, y: frameView.bounds.height - y)
+        let hit = frameView.hitTest(frameView.convert(point, from: nil))
+        log("  hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") tabs=\(store.tabs.count) key=\(window.isKeyWindow) responder=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Through the application's event queue, so local event monitors see it like a real click.
+        for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                NSApp.postEvent(event, atStart: false)
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        try? await Task.sleep(for: .seconds(0.8))
+        log("  after: tabs=\(store.tabs.count) selected=\(store.selectedTab?.displayURL?.absoluteString ?? "start page") urls=\(store.tabs.map { $0.displayURL?.host() ?? "new" })")
     }
 
     /// A real mouse down/up on the hidden-tabs button, through the window as a click would arrive.
