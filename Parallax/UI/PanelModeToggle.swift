@@ -46,11 +46,16 @@ struct PanelModeToggle: View {
 
 /// One line above the composer while Computer is on, so it is never on by surprise.
 struct PanelComputerBanner: View {
+    /// Local models don't get the Computer tools, so the banner says so instead of promising them.
+    var local = false
+
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             Icon(.laptop, size: 13)
                 .foregroundStyle(Theme.text)
-            Text("Computer mode: the assistant can create files and run commands. You approve each one.")
+            Text(local
+                 ? "Computer mode needs Grok or Claude. Local models can't create files or run commands."
+                 : "Computer mode: the assistant can create files and run commands. You approve each one.")
                 .font(.ui(TypeScale.footnote))
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(2)

@@ -185,6 +185,8 @@ struct PanelModelList: View {
         var badge: String?
         var available: Bool
         var selected: Bool
+        /// Why a locked row is locked, shown as its tooltip.
+        var hint = "Not set up on this Mac. Set it up in Settings › General."
     }
 
     static func entries(panel: AssistantSession, settings: BrowserSettings) -> [Entry] {
@@ -201,11 +203,32 @@ struct PanelModelList: View {
                   badge: choice.id == ClaudeLaunch.defaultModel ? "Default" : nil, available: claudeFound,
                   selected: backend == "claude" && settings.assistantClaudeModel == choice.id)
         }
-        let localName = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        list.append(Entry(backend: "local", model: localName, title: localName.isEmpty ? "Local model" : localName,
-                          badge: "On-device", available: panel.localReady || backend == "local",
-                          selected: backend == "local"))
+        list += localEntries(panel: panel, settings: settings)
         return list
+    }
+
+    /// One row for each model the local server (Ollama) lists, or one locked row that says what's missing.
+    static func localEntries(panel: AssistantSession, settings: BrowserSettings) -> [Entry] {
+        let backend = settings.assistantBackend
+        let localName = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let listed = panel.localFound ? panel.status.localModels : []
+        if !listed.isEmpty {
+            var rows = listed.map { name in
+                Entry(backend: "local", model: name, title: name, badge: "On-device", available: true,
+                      selected: backend == "local" && localName == name)
+            }
+            // A model typed in Settings that the server doesn't list stays pickable while it's in use.
+            if backend == "local", !localName.isEmpty, !listed.contains(localName) {
+                rows.append(Entry(backend: "local", model: localName, title: localName, badge: "On-device",
+                                  available: true, selected: true))
+            }
+            return rows
+        }
+        let state = panel.localMenuState
+        let available = panel.localReady || backend == "local"
+        return [Entry(backend: "local", model: localName, title: localName.isEmpty ? "Local model" : localName,
+                      badge: available ? "On-device" : state.badge, available: available,
+                      selected: backend == "local", hint: state.hint)]
     }
 
     var body: some View {
@@ -224,7 +247,14 @@ struct PanelModelList: View {
                         Icon(.check, size: 16).foregroundStyle(Theme.accentInk)
                     }
                 }
-                .help(entry.available ? "" : "Not set up on this Mac. Set it up in Settings › General.")
+                .help(entry.available ? "" : entry.hint)
+            }
+            if let hint = localHint {
+                Text(hint)
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 44).padding(.trailing, 12).padding(.bottom, 4)
             }
             if PanelLaunch.hasMenus(settings.assistantBackend) {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
@@ -234,6 +264,14 @@ struct PanelModelList: View {
         }
         .padding(8)
         .frame(width: 320)
+        .onAppear { panel.refreshLocal() }
+    }
+
+    /// Under a locked local row: what to do so a local model shows up.
+    private var localHint: String? {
+        let rows = Self.localEntries(panel: panel, settings: settings)
+        guard rows.count == 1, let row = rows.first, !row.available, !row.hint.isEmpty else { return nil }
+        return row.hint
     }
 
     /// Comet puts a banner on top of this list; here it leads to the assistant settings.

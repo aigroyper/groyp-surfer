@@ -70,6 +70,9 @@ enum DebugAutomation {
                 case "type": store.submitAddress(arg)
                 case "grok": store.askAssistant(arg)
                 case "connect": store.assistant.connect(arg)
+                case "choose":
+                    let parts = arg.split(separator: "/", maxSplits: 1).map(String.init)
+                    store.assistant.choose(backend: parts.first ?? "", model: parts.count > 1 ? parts[1] : "")
                 case "send": store.sendPanelDraft()
                 case "shortcut":
                     if let s = store.settings.startShortcuts.first(where: { $0.id == arg }) { store.navigateSelected(to: s.url) }

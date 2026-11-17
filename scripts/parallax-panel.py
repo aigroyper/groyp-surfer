@@ -487,6 +487,15 @@ def local_open(method, url, payload, key, timeout):
         raise LocalFailure("The local server isn't running.") from exc
 
 
+def unload_local(base, model, key):
+    """Ask Ollama to drop the model from memory now. Other servers answer 404, which is fine."""
+    root = base[:-len("/v1")] if base.endswith("/v1") else base
+    try:
+        local_json("POST", root + "/api/generate", {"model": model, "keep_alive": 0}, key, 10)
+    except (LocalFailure, OSError, http.client.HTTPException, ValueError):
+        pass
+
+
 def local_json(method, url, payload, key, timeout):
     conn, resp = local_open(method, url, payload, key, timeout)
     try:
@@ -1355,6 +1364,8 @@ class Bridge:
         finally:
             with self.lock:
                 self.locals.pop(turn_id, None)
+            if msg.get("unload") is True:
+                threading.Thread(target=unload_local, args=(base, model, key), daemon=True).start()
 
     def run_turn(self, msg, send):
         turn_id = str(msg.get("id") or "")

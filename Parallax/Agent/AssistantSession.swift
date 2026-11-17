@@ -457,6 +457,9 @@ struct PanelLinkStatus: Equatable {
     var localError = ""
     var localCheckedURL = ""
     var localCheckedKey = ""
+    /// A probe is out. The model picker shows "Checking…" until it answers.
+    var localProbing = false
+    var localCheckedAt: Date?
 }
 
 /// The column's floating menus. Held here so only one is open and automation can open them.
@@ -503,6 +506,7 @@ final class AssistantSession: ObservableObject {
     private let settings: BrowserSettings
     private var activeTurn: String?
     private var probeID = ""
+    private var probeStartedAt = Date.distantPast
     private var linkPort: Int?
     private var linkToken = ""
     private var panelWantsBridge = false
@@ -681,11 +685,56 @@ final class AssistantSession: ObservableObject {
 
     /// The model picker lists every backend's models. Picking one on another backend switches to it.
     func choose(backend: String, model: String) {
+        if backend == "local" {
+            chooseLocal(model)
+            return
+        }
         if settings.assistantBackend != backend {
             connect(backend)
             guard settings.assistantBackend == backend else { return }
         }
         if backend == "claude" { setClaudeModel(model) } else if backend == "grok" { setGrokModel(model) }
+    }
+
+    /// Picks one of the models the local server lists. A different model ends the current chat; the draft stays.
+    private func chooseLocal(_ model: String) {
+        let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != settings.assistantLocalModel else {
+            connect("local")
+            return
+        }
+        let wasLocal = settings.assistantBackend == "local"
+        settings.assistantLocalModel = name
+        if wasLocal {
+            if !sessionID.isEmpty || !transcript.items.isEmpty || activeTurn != nil {
+                endConversation(keepDraft: true)
+            }
+        } else {
+            connect("local")
+        }
+    }
+
+    /// What the model picker says about the local server when it can't offer a model.
+    var localMenuState: (badge: String, hint: String) {
+        if status.localProbing && !localChecked { return ("Checking…", "Looking for Ollama on this Mac…") }
+        if !localChecked { return ("On-device", "Looking for Ollama on this Mac…") }
+        if !status.localOK {
+            let usesDefault = settings.assistantLocalURL == BrowserSettings.defaultLocalEndpoint
+            return ("Not running", usesDefault
+                    ? "Ollama isn't running. Open Ollama, then reopen this menu."
+                    : (status.localError.isEmpty ? "The local server isn't answering." : status.localError))
+        }
+        if status.localModels.isEmpty {
+            return ("No models", "No models installed. Run ollama pull qwen3.5:2b, then reopen this menu.")
+        }
+        return ("On-device", "")
+    }
+
+    /// Checks the local server again when the picker opens, at most every few seconds.
+    func refreshLocal() {
+        if status.localProbing, Date().timeIntervalSince(probeStartedAt) < 8 { return }
+        if localChecked, let at = status.localCheckedAt, Date().timeIntervalSince(at) < 4 { return }
+        checkLocal()
     }
 
     /// Picks a Grok Build model. A different model ends the current chat. The composer draft stays.
@@ -865,6 +914,7 @@ final class AssistantSession: ObservableObject {
             message["endpoint"] = settings.assistantLocalURL
             message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
             message["key"] = settings.assistantLocalKey
+            message["unload"] = settings.assistantLocalUnload
         }
         if !images.isEmpty {
             message["images"] = images
@@ -900,6 +950,8 @@ final class AssistantSession: ObservableObject {
             status.localModels = []
             status.localCheckedURL = endpoint
             status.localCheckedKey = key
+            status.localCheckedAt = Date()
+            status.localProbing = false
             status.localError = status.hookMissing
                 ? "Run scripts/install.sh once, then update from source"
                 : "The assistant bridge isn't running."
@@ -907,12 +959,28 @@ final class AssistantSession: ObservableObject {
         }
         let id = UUID().uuidString
         probeID = id
+        probeStartedAt = Date()
+        status.localProbing = true
         status.localError = ""
         socket.ensure(port: UInt16(port))
         socket.send([
             "type": "probe", "id": id, "token": linkToken,
             "endpoint": endpoint, "key": key,
         ])
+        // A stale panel.json (the bridge is restarting) means nobody answers. Don't say "Checking…" forever.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.probeID == id else { return }
+            self.probeID = ""
+            self.status.localProbing = false
+            self.status.localDidCheck = true
+            self.status.localOK = false
+            self.status.localModels = []
+            self.status.localCheckedURL = endpoint
+            self.status.localCheckedKey = key
+            self.status.localCheckedAt = Date()
+            self.status.localError = "The assistant bridge didn't answer. Try again in a moment."
+        }
     }
 
     private func updateBridgeWatch() {
@@ -964,8 +1032,15 @@ final class AssistantSession: ObservableObject {
         status.grokPath = json["grok"] as? String ?? ""
         status.claudePath = json["claude"] as? String ?? ""
         status.detail = ""
-        linkPort = json["port"] as? Int
-        linkToken = json["token"] as? String ?? ""
+        let newPort = json["port"] as? Int
+        let newToken = json["token"] as? String ?? ""
+        let relinked = newPort != linkPort || newToken != linkToken
+        linkPort = newPort
+        linkToken = newToken
+        // The bridge just (re)started: a local check that went to the old one gets sent again.
+        if relinked, status.localProbing || (status.localDidCheck && !status.localOK) {
+            DispatchQueue.main.async { [weak self] in self?.checkLocal() }
+        }
         let listed = GrokLaunch.choices(fromIDs: json["grok_models"] as? [String] ?? [])
         if !listed.isEmpty, listed != GrokLaunch.discovered {
             GrokLaunch.discovered = listed
@@ -986,9 +1061,17 @@ final class AssistantSession: ObservableObject {
             status.localDidCheck = true
             status.localOK = object["ok"] as? Bool ?? false
             status.localModels = object["models"] as? [String] ?? []
+            // Nothing typed yet: take the first installed model, so Connect works right away.
+            if status.localOK, let first = status.localModels.first,
+               settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.assistantLocalModel = first
+            }
             status.localError = object["error"] as? String ?? ""
             status.localCheckedURL = settings.assistantLocalURL
             status.localCheckedKey = settings.assistantLocalKey
+            status.localCheckedAt = Date()
+            status.localProbing = false
+            probeID = ""
             return
         }
         if let call = PanelBridge.toolCall(in: object) {

@@ -39,6 +39,8 @@ struct PanelBackendPicker: View {
             }
             .padding(Theme.Space.l)
         }
+        // Ollama may have started since the last look; a quick check makes Connect ready without a click.
+        .onAppear { panel.refreshLocal() }
     }
 
     private func backendCard(name: String, where destination: String, backend: String, path: String) -> some View {
