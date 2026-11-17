@@ -95,7 +95,9 @@ extension TabStore {
         if first {
             assistant.briefedTabKey = ""
             assistant.briefedSelection = ""
+            assistant.briefedMode = nil
         }
+        let mode = assistant.mode
         Task {
             var body = PanelAttachments.outbound(question: question, attachments: attachments)
             var images = PanelAttachments.images(attachments)
@@ -113,6 +115,10 @@ extension TabStore {
                 body += "\n\n(The person stopped sharing the tab. Do not read it unless they share it again.)"
                 assistant.briefedTabKey = ""
                 assistant.briefedSelection = ""
+            }
+            if !verbatim {
+                if let note = AssistantMode.note(mode, previous: assistant.briefedMode) { body += "\n\n" + note }
+                assistant.briefedMode = mode
             }
             var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
             if images.count > PanelAttachments.images(attachments).count {

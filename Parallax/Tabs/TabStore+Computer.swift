@@ -1,0 +1,141 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// What the assistant may do on the Mac in Computer mode. Each action is approved by the person in
+/// a native panel that shows what will happen; the panel is also what grants the sandbox access.
+extension TabStore {
+    /// How long the save panel waits before Parallax gives up and denies. Under the bridge's
+    /// 120 s call timeout, so the model hears a denial rather than a dropped call.
+    static let assistantFileWait: UInt64 = 100_000_000_000
+
+    /// Shows a save panel for a file the assistant wrote. Cancel, or no answer in 100 s, denies.
+    /// The person chooses the folder and name; macOS asks before replacing an existing file.
+    func saveAssistantFile(_ draft: AssistantFileDraft) async -> [String: Any] {
+        let panel = NSSavePanel()
+        panel.title = "Save File from Assistant"
+        panel.message = "\(agentName(for: .panel)) wants to create this file (\(draft.sizeLabel)). Choose where to save it, or Cancel."
+        panel.prompt = "Save"
+        panel.nameFieldStringValue = draft.name
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.accessoryView = Self.filePreview(draft.content)
+
+        let host = window ?? NSApp.keyWindow
+        let response: NSApplication.ModalResponse = await withCheckedContinuation { cont in
+            var finished = false
+            let finish: (NSApplication.ModalResponse) -> Void = { response in
+                guard !finished else { return }
+                finished = true
+                cont.resume(returning: response)
+            }
+            if let host {
+                panel.beginSheetModal(for: host) { finish($0) }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: Self.assistantFileWait)
+                    guard !finished else { return }
+                    host.endSheet(panel, returnCode: .abort)
+                    finish(.abort)
+                }
+            } else {
+                finish(panel.runModal())
+            }
+        }
+        switch response {
+        case .OK:
+            guard let url = panel.url else { return ["ok": false, "error": "You denied this action"] }
+            do {
+                try draft.content.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                return ["ok": false, "error": "Couldn’t save the file: \(error.localizedDescription)"]
+            }
+            post(Notice(text: "Saved \(url.lastPathComponent)", symbol: .fileText, kind: .success,
+                        actionTitle: "Show in Finder", action: { NSWorkspace.shared.activateFileViewerSelecting([url]) }))
+            return ["ok": true, "path": url.path, "name": url.lastPathComponent, "bytes": draft.content.utf8.count]
+        case .abort:
+            // "denied this action" is what the bridge looks for to mark the tool line denied.
+            return ["ok": false, "error": "Nobody answered in time, so Parallax denied this action"]
+        default:
+            return ["ok": false, "error": "You denied this action"]
+        }
+    }
+
+    /// Asks before the bridge runs a shell command: Deny (the default button), Allow once, or Always
+    /// allow its program and subcommand. No answer in 100 s denies. A command an always-allow covers
+    /// runs without asking. Approval only says yes; the bridge runs the text it sent, the text shown here.
+    func approveAssistantCommand(_ command: AssistantCommand) async -> [String: Any] {
+        let approved: [String: Any] = ["ok": true, "approved": true, "command": command.command, "cwd": command.cwd]
+        if command.isAllowed(by: settings.allowedCommands) {
+            AgentAudit.record(tool: "run_command", host: "", caller: .panel,
+                              decision: "always (\(command.allowKey ?? "")): \(command.command.prefix(200))")
+            return approved
+        }
+        let title = "\(agentName(for: .panel)) wants to run a command"
+        let key = profile.persistsSession ? command.allowKey : nil
+        var options = ["Deny", "Allow once"]
+        if let key { options.append("Always allow “\(key)”") }
+        var message = command.command + "\n\nIn: \(command.cwd)"
+        let warnings = command.warnings
+        if !warnings.isEmpty {
+            message += "\n\n" + warnings.map { "⚠︎ \($0)" }.joined(separator: "\n")
+        }
+        message += "\n\nIt runs as you, with no input, for up to 10 minutes. Stop in the column ends it."
+        if let key { message += " Always allow runs later “\(key)” commands without asking; remove it in Settings → Assistant." }
+        let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
+            var finished = false
+            let finish: (Int) -> Void = { choice in
+                guard !finished else { return }
+                finished = true
+                cont.resume(returning: choice)
+            }
+            prompter.choose(title: title, message: message, options: options) { choice in
+                Task { @MainActor in finish(choice) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: Self.assistantFileWait)
+                if !finished { prompter.withdrawChoice(title: title) }
+                finish(-1)
+            }
+        }
+        switch index {
+        case 1:
+            AgentAudit.record(tool: "run_command", host: "", caller: .panel, decision: "allow once: \(command.command.prefix(200))")
+            return approved
+        case 2 where key != nil:
+            if let key { settings.allowCommand(key, profile: profile) }
+            AgentAudit.record(tool: "run_command", host: "", caller: .panel,
+                              decision: "always (\(key ?? "")): \(command.command.prefix(200))")
+            return approved
+        case -1:
+            return ["ok": false, "error": "Nobody answered in time, so Parallax denied this action"]
+        default:
+            return ["ok": false, "error": "You denied this action"]
+        }
+    }
+
+    /// The first lines of the file, read-only, so the person sees what they are saving.
+    private static func filePreview(_ content: String) -> NSView {
+        let width: CGFloat = 480
+        let height: CGFloat = 180
+        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
+        var shown = lines.prefix(200).joined(separator: "\n")
+        if shown.count > 20_000 { shown = String(shown.prefix(20_000)) }
+        if lines.count > 200 || content.count > shown.count { shown += "\n…" }
+
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        scroll.borderType = .lineBorder
+        scroll.hasVerticalScroller = true
+        if let text = scroll.documentView as? NSTextView {
+            text.isEditable = false
+            text.isSelectable = true
+            text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            text.textContainerInset = NSSize(width: 6, height: 6)
+            text.string = shown
+        }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width + 32, height: height + 24))
+        scroll.frame.origin = NSPoint(x: 16, y: 12)
+        container.addSubview(scroll)
+        return container
+    }
+}

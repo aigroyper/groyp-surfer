@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// Comet's Search / Computer switch, at the left of the composer row next to +. The active mode
+/// shows its name; the other is just its icon. Square in square themes, like the other controls.
+struct PanelModeToggle: View {
+    @ObservedObject var panel: AssistantSession
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(AssistantMode.allCases, id: \.self) { mode in
+                segment(mode)
+            }
+        }
+        .padding(2)
+        .background(Theme.controlShape.fill(Theme.surface))
+        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+        .animation(.easeOut(duration: 0.15), value: panel.mode)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Assistant mode")
+    }
+
+    private func segment(_ mode: AssistantMode) -> some View {
+        let active = panel.mode == mode
+        return Button { panel.mode = mode } label: {
+            HStack(spacing: 6) {
+                Icon(mode.symbol, size: 15)
+                if active {
+                    Text(mode.title)
+                        .font(.ui(TypeScale.footnote, .medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(active ? Theme.window : Theme.textSecondary)
+            .padding(.horizontal, active ? 10 : 8)
+            .frame(height: 30)
+            .background(Theme.controlShape.fill(active ? Theme.text : .clear))
+            .contentShape(Theme.controlShape)
+        }
+        .buttonStyle(.plain)
+        .help(mode.help)
+        .accessibilityLabel(mode.title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// One line above the composer while Computer is on, so it is never on by surprise.
+struct PanelComputerBanner: View {
+    var body: some View {
+        HStack(spacing: Theme.Space.s) {
+            Icon(.laptop, size: 13)
+                .foregroundStyle(Theme.text)
+            Text("Computer mode: the assistant can create files and run commands. You approve each one.")
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

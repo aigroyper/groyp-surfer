@@ -12,6 +12,9 @@ enum AgentAccess: Equatable {
     case read
     /// Changes a page or the tab list.
     case act
+    /// Acts on the Mac outside the browser (files, commands). Column only, Computer mode only, and
+    /// the person approves each call in a native panel that shows exactly what will happen. Never always-allowed.
+    case computer
     /// Never runs (`eval`).
     case refused
 }
@@ -48,6 +51,8 @@ struct AgentTool: Equatable {
         AgentTool(name: "grok_panel", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "ask_grok", access: .column, pageTool: false, watchesWindow: false),
         AgentTool(name: "read_grok", access: .column, pageTool: false, watchesWindow: false),
+        AgentTool(name: "create_file", access: .computer, pageTool: false, watchesWindow: false),
+        AgentTool(name: "run_command", access: .computer, pageTool: false, watchesWindow: false),
     ]
 
     private static let byName: [String: AgentTool] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
@@ -120,7 +125,9 @@ enum AgentPermission {
     }
 
     /// Pure: same inputs, same answer. Unknown tools pass the gate and fail in `perform`.
-    static func decide(tool: String, host: String, caller: AgentCaller, grants: AgentGrants) -> AgentChoice {
+    /// `mode` is the column's Search / Computer switch; only Computer tools read it.
+    static func decide(tool: String, host: String, caller: AgentCaller, grants: AgentGrants,
+                       mode: AssistantMode = .search) -> AgentChoice {
         guard let entry = AgentTool.named(tool) else { return tool == "eval" ? .deny : .allow }
         switch entry.access {
         case .refused: return .deny
@@ -128,6 +135,7 @@ enum AgentPermission {
         case .listing, .column: return caller == .panel ? .allow : .ask
         case .read: return grants.allows(.read, host: host) ? .allow : .ask
         case .act: return grants.allows(.act, host: host) ? .allow : .ask
+        case .computer: return caller == .panel && mode == .computer ? .ask : .deny
         }
     }
 }

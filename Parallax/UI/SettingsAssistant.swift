@@ -33,13 +33,27 @@ struct AssistantSettings: View {
             }
         }
         SettingsCard(title: "Assistant access",
-                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Scripts in the page stay off.") {
+                     footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site. Scripts in the page stay off. In Computer mode, each command asks first unless you always-allowed its program and subcommand (listed with a terminal icon); commands that chain, redirect, delete, or run scripts always ask.") {
             if !store.settings.agentAllowedHosts.isEmpty {
                 ForEach(store.settings.agentAllowedHosts, id: \.self) { host in
                     HStack {
                         Text(host).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
                         Spacer()
                         Button("Remove") { store.settings.revokeAgent(host: host) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                RowDivider()
+            }
+            if !store.settings.allowedCommands.isEmpty {
+                ForEach(store.settings.allowedCommands, id: \.self) { key in
+                    HStack {
+                        Icon(.terminal, size: 13).foregroundStyle(Theme.textTertiary)
+                        Text(key).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        Button("Remove") { store.settings.revokeCommand(key) }
                             .buttonStyle(SettingsButtonStyle())
                     }
                     .padding(.horizontal, 16)

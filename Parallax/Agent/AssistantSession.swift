@@ -490,6 +490,11 @@ final class AssistantSession: ObservableObject {
     /// Bound to one tab on one site, so switching tabs or sites never shares the new page silently.
     @Published private(set) var sharedTabKey = ""
 
+    /// Search or Computer, for this window. Starts in Search; Computer lets the assistant create files and run commands.
+    @Published var mode: AssistantMode = .search
+    /// The mode the current CLI session was last told about. Nil until the first turn of a session.
+    var briefedMode: AssistantMode?
+
     /// The tab and URL whose full brief the current CLI session already has. Cleared with the session.
     var briefedTabKey = ""
     /// The last selection sent, so an unchanged highlight is not resent each turn.
@@ -645,6 +650,7 @@ final class AssistantSession: ObservableObject {
     private func resetSharing() {
         sharedTabKey = ""
         briefedTabKey = ""
+        briefedMode = nil
         briefedSelection = ""
     }
 
@@ -809,6 +815,7 @@ final class AssistantSession: ObservableObject {
         transcript = PanelTranscript()
         sessionID = ""
         briefedTabKey = ""
+        briefedMode = nil
         briefedSelection = ""
         if !keepDraft {
             draft = ""

@@ -640,6 +640,71 @@ def test_mcp_tools_do_not_offer_eval():
     assert "eval" not in names and "read_page" in names
 
 
+def test_run_command_runs_only_what_the_app_approved():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    asked = []
+
+    def deny(name, arguments, timeout=120, stop_flag=None):
+        asked.append((name, dict(arguments)))
+        return {"ok": False, "error": "You denied this action"}
+
+    bridge.ask_app = deny
+    ran = []
+    result = bridge.run_command({"command": "touch /tmp/should-not-exist"}, popen=lambda *a, **k: ran.append(a))
+    assert asked == [("run_command", {"command": "touch /tmp/should-not-exist"})]
+    assert result["error"] == "You denied this action" and ran == []
+
+    # The approved text runs, not whatever the model's arguments said.
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "printf approved", "cwd": "~"}
+    result = bridge.run_command({"command": "printf model"})
+    assert result["ok"] and result["exit_code"] == 0 and result["output"] == "approved", result
+    assert result["cwd"] == panel.account_home()
+
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "exit 3", "cwd": "/"}
+    result = bridge.run_command({"command": "exit 3"})
+    assert not result["ok"] and result["exit_code"] == 3
+
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "true", "cwd": "/no/such/folder"}
+    assert bridge.run_command({"command": "true"})["error"] == "That folder doesn't exist"
+    assert bridge.commands == {}
+
+
+def test_run_command_gets_no_input_and_clips_output():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "cat; echo done", "cwd": "~"}
+    assert bridge.run_command({})["output"].strip() == "done"
+    text, clipped = panel.clip_output("x" * 50, limit=10)
+    assert clipped and text.endswith("x" * 10) and len(text) < 20
+
+
+def test_stop_ends_running_commands():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "sleep 30", "cwd": "~"}
+    box = {}
+    worker = threading.Thread(target=lambda: box.update(bridge.run_command({})))
+    worker.start()
+    for _ in range(50):
+        if bridge.commands:
+            break
+        time.sleep(0.05)
+    bridge.stop("no-such-turn")
+    worker.join(10)
+    assert not worker.is_alive() and box["error"] == "Stopped" and not box["ok"]
+
+
+def test_column_tools_include_computer_tools_but_terminal_tools_do_not():
+    spec = importlib.util.spec_from_file_location("panel_mcp", WRAPPER)
+    wrapper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wrapper)
+    names = [t[0] for t in wrapper.PANEL_TOOLS]
+    assert names == ["create_file", "run_command"]
+    terminal = [t[0] for t in wrapper.load_mcp().TOOLS]
+    assert "run_command" not in terminal and "create_file" not in terminal
+
+
 def load_tests(loader, tests, pattern):
     """Lets `python3 -m unittest discover -s scripts` run these plain test functions."""
     import unittest

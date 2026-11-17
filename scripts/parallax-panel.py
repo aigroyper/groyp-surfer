@@ -676,11 +676,13 @@ def tool_parts(tool_name, raw):
         "grok_panel": "Column",
         "status": "Status",
         "stop": "Stop",
+        "create_file": "Create file",
+        "run_command": "Run",
     }
     label = labels.get(name, name.replace("_", " ").strip().capitalize() or "Tool")
     detail = ""
     if isinstance(raw, dict):
-        for key in ("ref", "url", "key", "text", "selector"):
+        for key in ("ref", "url", "key", "text", "selector", "name", "command"):
             value = raw.get(key)
             if isinstance(value, str) and value.strip():
                 detail = value.strip()[:80]
@@ -874,6 +876,46 @@ def stream_event_piece(event):
     return "text", ""
 
 
+# run_command: the app shows the person the exact command and returns approved. The bridge, which
+# is outside the app sandbox, then runs that same text in the person's login shell.
+COMMAND_TIMEOUT = 600
+COMMAND_OUTPUT_LIMIT = 30_000
+
+
+def account_home():
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def command_cwd(raw):
+    home = account_home()
+    folder = (raw or "~").strip() or "~"
+    if folder == "~":
+        folder = home
+    elif folder.startswith("~/"):
+        folder = os.path.join(home, folder[2:])
+    if not folder.startswith("/") or not os.path.isdir(folder):
+        return None
+    return folder
+
+
+def clip_output(text, limit=COMMAND_OUTPUT_LIMIT):
+    """The end of the output, where errors and results usually are."""
+    if len(text) <= limit:
+        return text, False
+    return "…\n" + text[-limit:], True
+
+
+def command_env():
+    env = dict(os.environ)
+    env["HOME"] = account_home()
+    env.pop("GROK_HOME", None)
+    env["TERM"] = "dumb"
+    env["NO_COLOR"] = "1"
+    env["CI"] = "1"
+    return env
+
+
 class Bridge:
     def __init__(self):
         self.procs = {}
@@ -885,6 +927,8 @@ class Bridge:
         self.app_send = None
         self.pending = {}
         self.app_lock = threading.Lock()
+        # Commands run for the column, by id, so Stop and shutdown can end them.
+        self.commands = {}
 
     def write_status(self, directory, port):
         body = {
@@ -914,6 +958,10 @@ class Bridge:
             procs = list(self.procs.values())
         except RuntimeError:
             procs = []
+        try:
+            procs += list(self.commands.values())
+        except RuntimeError:
+            pass
         for proc in procs:
             kill_proc(proc)
             lifecycle.terminate_tree(proc.pid)
@@ -1033,8 +1081,67 @@ class Bridge:
         call_id = str(msg.get("id") or "")
         name = msg.get("name") or ""
         arguments = msg.get("arguments") if isinstance(msg.get("arguments"), dict) else {}
-        result = self.ask_app(name, arguments)
+        if name == "run_command":
+            result = self.run_command(arguments)
+        else:
+            result = self.ask_app(name, arguments)
         reply({"type": "tool_result", "id": call_id, "result": result})
+
+    def run_command(self, arguments, popen=subprocess.Popen):
+        """Asks Parallax first. Runs only what Parallax approved, echoed back in its answer."""
+        approval = self.ask_app("run_command", arguments, timeout=130)
+        if not isinstance(approval, dict) or approval.get("approved") is not True:
+            return approval if isinstance(approval, dict) else {"ok": False, "error": "No result"}
+        command = approval.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return {"ok": False, "error": "Need a command"}
+        cwd = command_cwd(approval.get("cwd"))
+        if cwd is None:
+            return {"ok": False, "error": "That folder doesn't exist"}
+        shell = "/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/sh"
+        started = time.time()
+        try:
+            proc = popen(
+                [shell, "-lc", command], cwd=cwd, env=command_env(),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return {"ok": False, "error": f"Couldn't start the command: {exc}"}
+        run_id = uuid.uuid4().hex
+        with self.lock:
+            self.commands[run_id] = proc
+        timed_out = False
+        try:
+            out, _ = proc.communicate(timeout=COMMAND_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            kill_proc(proc)
+            try:
+                out, _ = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, _ = proc.communicate()
+        finally:
+            with self.lock:
+                self.commands.pop(run_id, None)
+        text = (out or b"").decode("utf-8", errors="replace") if isinstance(out, bytes) else (out or "")
+        text, clipped = clip_output(text)
+        stopped = getattr(proc, "stopped", False)
+        result = {
+            "ok": proc.returncode == 0 and not timed_out and not stopped,
+            "exit_code": proc.returncode,
+            "output": text,
+            "seconds": round(time.time() - started, 1),
+            "cwd": cwd,
+        }
+        if clipped:
+            result["clipped"] = True
+        if timed_out:
+            result["error"] = f"Stopped after {COMMAND_TIMEOUT // 60} minutes"
+        elif stopped:
+            result["error"] = "Stopped"
+        return result
 
     def stop(self, turn_id):
         with self.lock:
@@ -1045,6 +1152,12 @@ class Bridge:
             kill_proc(proc)
         if local:
             local.close()
+        # Stop also ends any command the column started. Commands aren't tied to a turn id.
+        with self.lock:
+            commands = list(self.commands.values())
+        for command in commands:
+            command.stopped = True
+            kill_proc(command)
 
     def load_chat(self, session):
         with self.lock:

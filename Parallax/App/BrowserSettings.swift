@@ -114,6 +114,15 @@ final class BrowserSettings: ObservableObject {
         }
     }
 
+    /// Commands the assistant may run in Computer mode without asking, by `AssistantCommand.allowKey`
+    /// ("ollama pull", "git status"). App-wide: commands act on the Mac, not on a profile's sites.
+    @Published private(set) var allowedCommands: [String] {
+        didSet {
+            shared.set(allowedCommands, forKey: Keys.allowedCommands)
+            sync(\.allowedCommands)
+        }
+    }
+
     /// Every site with a grant in any profile, for the Settings list.
     var agentAllowedHosts: [String] {
         agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
@@ -244,6 +253,7 @@ final class BrowserSettings: ObservableObject {
         /// Old single list shared by every profile. Migrated into `agentGrants`.
         static let allowedHosts = "settings.agent.allowedHosts"
         static let agentGrants = "settings.agent.grants"
+        static let allowedCommands = "settings.agent.allowedCommands"
     }
 
     /// `defaults` holds this profile's settings, `shared` the app-wide ones. They are the same
@@ -318,6 +328,7 @@ final class BrowserSettings: ObservableObject {
             ]
         }
         shared.removeObject(forKey: Keys.allowedHosts)
+        allowedCommands = shared.stringArray(forKey: Keys.allowedCommands) ?? []
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
@@ -409,6 +420,16 @@ final class BrowserSettings: ObservableObject {
         var grants = agentGrants(for: profile)
         grants.grant(kind, host: host)
         agentGrants[profile.rawValue] = grants
+    }
+
+    /// Records "Always allow" for a command. Private windows keep nothing.
+    func allowCommand(_ key: String, profile: BrowserProfile) {
+        guard profile.persistsSession, !key.isEmpty, !allowedCommands.contains(key) else { return }
+        allowedCommands = (allowedCommands + [key]).sorted()
+    }
+
+    func revokeCommand(_ key: String) {
+        allowedCommands.removeAll { $0 == key }
     }
 
     /// Drops a deleted profile's grants.

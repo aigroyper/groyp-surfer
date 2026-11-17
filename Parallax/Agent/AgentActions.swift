@@ -94,6 +94,22 @@ enum AgentActions {
         case "read_grok":
             store.openAssistantPanel()
             return ["ok": true, "text": store.assistant.transcript.text]
+        case "create_file":
+            switch AssistantFileDraft.make(name: args["name"] as? String, content: args["content"] as? String) {
+            case .failure(let problem):
+                return error(problem.message)
+            case .success(let draft):
+                return await store.saveAssistantFile(draft)
+            }
+        case "run_command":
+            // Parallax only approves. The panel bridge, outside the sandbox, runs the command it sent here
+            // once this returns approved, so the text the person saw is the text that runs.
+            switch AssistantCommand.make(command: args["command"] as? String, cwd: args["cwd"] as? String) {
+            case .failure(let problem):
+                return error(problem.message)
+            case .success(let command):
+                return await store.approveAssistantCommand(command)
+            }
         default:
             return error("Unknown tool \(name)")
         }
@@ -157,13 +173,23 @@ enum AgentActions {
     private static func gate(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any]? {
         let host = actionHost(name, args, store: store)
         let grants = store.settings.agentGrants(for: store.profile)
-        switch AgentPermission.decide(tool: name, host: host, caller: caller, grants: grants) {
+        let access = AgentTool.named(name)?.access
+        switch AgentPermission.decide(tool: name, host: host, caller: caller, grants: grants, mode: store.assistant.mode) {
         case .allow:
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow")
             return nil
         case .deny:
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny")
+            if access == .computer {
+                return error(caller == .panel
+                    ? "Computer mode is off. Ask the person to switch the assistant column to Computer."
+                    : "Only the assistant column can do this, in Computer mode.")
+            }
             return error("Scripts are off")
+        case .ask where access == .computer:
+            // The panel in `perform` is the ask: a save panel for a file, a Run / Deny sheet for a command.
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "ask (\(name))")
+            return nil
         case .ask:
             // "Always allow" is only offered when there is a site to remember and a kind to grant.
             let kind = host.isEmpty ? nil : AgentPermission.grantKind(for: name)
@@ -192,7 +218,7 @@ enum AgentActions {
 
     private static func actionHost(_ name: String, _ args: [String: Any], store: TabStore) -> String {
         // Listing tabs and the chat are not about one site, so there is nothing to always-allow.
-        if let access = AgentTool.named(name)?.access, access == .listing || access == .column { return "" }
+        if let access = AgentTool.named(name)?.access, access == .listing || access == .column || access == .computer { return "" }
         if name == "navigate" || name == "new_tab" {
             if let raw = args["url"] as? String, let url = httpURL(raw) { return AgentPermission.host(of: url) }
         }

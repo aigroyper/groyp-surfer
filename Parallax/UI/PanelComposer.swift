@@ -24,7 +24,8 @@ struct PanelComposer: View {
     private var plusOpen: Bool { panel.openMenu == .plus }
 
     private var placeholder: String {
-        shared ? "Ask about this page…" : "Ask anything…"
+        if panel.mode == .computer { return "Ask, or tell it what to make…" }
+        return shared ? "Ask about this page…" : "Ask anything…"
     }
 
     /// Comet's box is much rounder than the rest of the chrome. Square themes stay square.
@@ -42,8 +43,14 @@ struct PanelComposer: View {
             if !panel.attachmentNotice.isEmpty {
                 notice
             }
+            if panel.mode == .computer && !plusOpen {
+                PanelComputerBanner()
+                    .padding(.horizontal, Theme.Space.l)
+                    .transition(.opacity)
+            }
             menuAndBox
         }
+        .animation(.easeOut(duration: 0.15), value: panel.mode)
         .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
         .animation(.easeOut(duration: 0.15), value: shared)
         .animation(.easeOut(duration: 0.16), value: plusOpen)
@@ -119,7 +126,7 @@ struct PanelComposer: View {
                 .padding(.bottom, Theme.Space.m)
         }
         .background(Self.boxShape.fill(Theme.surfaceRaised))
-        .overlay(Self.boxShape.strokeBorder(dropTargeted ? Theme.accentInk : (panel.draft.isEmpty ? Theme.stroke : Theme.strokeStrong)))
+        .overlay(Self.boxShape.strokeBorder(boxStroke, lineWidth: panel.mode == .computer && !dropTargeted ? 1.5 : 1))
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: drop)
     }
 
@@ -130,10 +137,18 @@ struct PanelComposer: View {
                              filled: plusOpen) {
                 panel.openMenu = plusOpen ? nil : .plus
             }
+            PanelModeToggle(panel: panel)
             Spacer(minLength: Theme.Space.xs)
             PanelModelButton(store: store, settings: settings, panel: panel)
             sendButton
         }
+    }
+
+    /// Computer mode draws the box in the text color, so the stronger mode is visible at a glance.
+    private var boxStroke: Color {
+        if dropTargeted { return Theme.accentInk }
+        if panel.mode == .computer { return Theme.text }
+        return panel.draft.isEmpty ? Theme.stroke : Theme.strokeStrong
     }
 
     private var sendButton: some View {
