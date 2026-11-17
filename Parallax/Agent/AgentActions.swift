@@ -12,7 +12,13 @@ enum AgentActions {
         if let id = args["tab"] as? String, matchingTabs(id, store: store).count > 1 {
             return error("That tab id matches more than one tab. Use more of the id, or the index.")
         }
+        // The column turn this call belongs to. If Stop ends it while a sheet is up, nothing runs.
+        let turn = caller == .panel ? store.assistant.activeTurn : nil
         if let denied = await gate(name, args, store: store, caller: caller) { return denied }
+        if let turn, store.assistant.activeTurn != turn,
+           let access = AgentTool.named(name)?.access, access == .act || access == .read {
+            return error("Stopped: the person pressed Stop")
+        }
         let watching = AgentTool.named(name)?.watchesWindow ?? false
         if watching { store.beginAgentAttention() }
         defer { if watching { store.endAgentAttention() } }
@@ -66,7 +72,13 @@ enum AgentActions {
             tab.stop()
             return ["ok": true]
         case "read_page":
-            return await read(surface(args, store: store))
+            return await read(args, on: surface(args, store: store))
+        case "get_page_text":
+            return await pageText(args, on: surface(args, store: store))
+        case "select_option":
+            return await selectOption(args, on: surface(args, store: store))
+        case "batch":
+            return await batch(args, on: surface(args, store: store), store: store, turn: turn)
         case "scroll":
             return await scroll(args, on: surface(args, store: store))
         case "click":
@@ -78,7 +90,7 @@ enum AgentActions {
         case "wait":
             return await wait(args, on: surface(args, store: store))
         case "screenshot":
-            return await shot(surface(args, store: store))
+            return await shot(args, on: surface(args, store: store))
         case "grok_panel":
             switch (args["state"] as? String)?.lowercased() {
             case "open": store.openAssistantPanel()
@@ -115,17 +127,13 @@ enum AgentActions {
         }
     }
 
-    /// Title, URL, page text, and control ids for the tab the user is looking at.
+    /// Title, URL, and the page's accessibility tree (with refs) for the tab the user is looking at.
     static func brief(_ tab: BrowserTab) async -> (title: String, url: String, pageText: String, controls: [AssistantBrief.Control]) {
-        let snapshot = await read(.tab(tab))
+        let snapshot = await read(["max_chars": AssistantBrief.pageTextLimit], on: .tab(tab))
         let title = (snapshot["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
         let url = (snapshot["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayURL?.absoluteString ?? ""
-        let pageText = snapshot["text"] as? String ?? ""
-        let controls = (snapshot["elements"] as? [[String: Any]] ?? []).compactMap { item -> AssistantBrief.Control? in
-            guard let id = item["id"] as? String else { return nil }
-            return AssistantBrief.Control(id: id, kind: item["kind"] as? String ?? "control", label: item["label"] as? String ?? "")
-        }
-        return (title, url, pageText, controls)
+        // The tree already carries the refs, so no separate control list.
+        return (title, url, snapshot["view"] as? String ?? "", [])
     }
 
     /// Highlighted text in the page, capped for the assistant brief.
@@ -174,6 +182,17 @@ enum AgentActions {
         let host = actionHost(name, args, store: store)
         let grants = store.settings.agentGrants(for: store.profile)
         let access = AgentTool.named(name)?.access
+        let onPage = access == .read || access == .act
+        // A hard line: blocked sites are off limits whatever was allowed, and nothing offers to lift it.
+        if onPage, AgentPermission.isBlocked(host, by: store.settings.assistantBlockedSites) {
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "deny (blocked site)")
+            return error("Parallax keeps the assistant off \(host). The person blocked it in Settings → Assistant; tell them, and don't try another way in.")
+        }
+        // The person let the assistant take control for this task: no more asking until the turn ends.
+        if onPage, caller == .panel, store.assistant.hasTaskControl {
+            AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow (task)")
+            return nil
+        }
         switch AgentPermission.decide(tool: name, host: host, caller: caller, grants: grants, mode: store.assistant.mode) {
         case .allow:
             AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow")
@@ -193,9 +212,14 @@ enum AgentActions {
         case .ask:
             // "Always allow" is only offered when there is a site to remember and a kind to grant.
             let kind = host.isEmpty ? nil : AgentPermission.grantKind(for: name)
+            let offerTask = onPage && caller == .panel && store.assistant.activeTurn != nil
             let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host),
-                                              host: kind == nil ? "" : host, caller: caller)
+                                              host: kind == nil ? "" : host, caller: caller, offerTask: offerTask)
             switch choice {
+            case .task:
+                store.assistant.grantTaskControl()
+                AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow (this task)")
+                return nil
             case .once:
                 AgentAudit.record(tool: name, host: host, caller: caller, decision: "allow once")
                 return nil
@@ -230,7 +254,8 @@ enum AgentActions {
     private static func actionDetail(_ name: String, _ args: [String: Any], host: String) -> String {
         let site = host.isEmpty ? "this tab" : AgentPermission.displayName(host)
         switch name {
-        case "read_page": return "Read \(site)"
+        case "read_page", "get_page_text": return "Read \(site)"
+        case "select_option": return "Choose \(args["value"] as? String ?? "an option") on \(site)"
         case "screenshot": return "Take a screenshot of \(site)"
         case "navigate": return "Go to \(args["url"] as? String ?? site)"
         case "new_tab": return args["url"] == nil ? "Open a new tab" : "Open a tab to \(args["url"] as? String ?? "")"
@@ -245,6 +270,9 @@ enum AgentActions {
             if mode == "focus" { return "Focus \(which) on \(site)" }
             return "Click \(which) on \(site)"
         case "type_text": return "Type into \(site)"
+        case "batch":
+            let steps = AgentBatch.steps(args).prefix(AgentBatch.limit).map(AgentBatch.summary)
+            return steps.isEmpty ? "Do several things on \(site)" : "On \(site): " + steps.joined(separator: ", then ")
         case "press_key": return "Press \(args["key"] as? String ?? "a key") on \(site)"
         case "scroll": return "Scroll \(site)"
         case "wait": return "Wait on \(site)"
@@ -292,16 +320,22 @@ enum AgentActions {
     }
 
     /// A tab id (or a prefix that names exactly one tab), a 1-based index, or the selected tab.
+    /// Small models fill optional fields with "this tab" or index 0; those mean the selected tab.
     static func resolve(_ args: [String: Any], store: TabStore, fallbackSelected: Bool) -> BrowserTab? {
-        if let id = args["tab"] as? String, !id.isEmpty {
+        if let id = args["tab"] as? String, looksLikeTabID(id) {
             let found = matchingTabs(id, store: store)
             return found.count == 1 ? found[0] : nil
         }
-        if let index = int(args["index"]) {
+        if let index = int(args["index"]), index >= 1 || !fallbackSelected {
             let i = index - 1
             return store.tabs.indices.contains(i) ? store.tabs[i] : nil
         }
         return fallbackSelected ? store.selectedTab : nil
+    }
+
+    /// A tab id or a prefix of one: hex digits and dashes.
+    nonisolated static func looksLikeTabID(_ id: String) -> Bool {
+        !id.isEmpty && id.allSatisfy { $0.isHexDigit || $0 == "-" }
     }
 
     static func httpURL(_ raw: String) -> URL? {
@@ -326,6 +360,13 @@ enum AgentActions {
         if let n = value as? Int { return n }
         if let n = value as? NSNumber { return n.intValue }
         if let s = value as? String { return Int(s) }
+        return nil
+    }
+
+    private static func bool(_ value: Any?) -> Bool? {
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.boolValue }
+        if let s = value as? String { return ["true", "yes", "1"].contains(s.lowercased()) ? true : (["false", "no", "0"].contains(s.lowercased()) ? false : nil) }
         return nil
     }
 
@@ -361,17 +402,39 @@ enum AgentActions {
 
     // MARK: Page scripting
 
-    static var pageSnapshotSource: String { AgentPageScript.snapshot }
+    /// Characters a page view may use. The bridge passes less for small local models.
+    static let viewLimit = 12_000
 
-    private static func read(_ surface: Surface?) async -> [String: Any] {
+    private static func limit(_ args: [String: Any], default value: Int) -> Int {
+        min(max(int(args["max_chars"]) ?? value, 1_000), 40_000)
+    }
+
+    private static func read(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
-        guard let raw = await evalRaw(AgentPageScript.snapshot, webView: surface.webView, isolated: true),
-              let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return error("Page had no document yet")
-        }
-        var result = obj
-        result["ok"] = true
+        let filter = ((args["filter"] as? String) ?? "all").lowercased()
+        guard filter == "all" || filter == "interactive" else { return error("filter must be all or interactive") }
+        let js = AgentPageScript.tree(filter: filter, maxChars: limit(args, default: viewLimit), ref: args["ref"] as? String ?? "")
+        let result = await jsonResult(js, webView: surface.webView, isolated: true)
+        if result["ok"] == nil { return error("Page had no document yet") }
+        return result
+    }
+
+    private static func pageText(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
+        guard let surface else { return error("No tab") }
+        let all = bool(args["all"]) ?? false
+        let links = bool(args["links"]) ?? false
+        let js = AgentPageScript.markdown(maxChars: limit(args, default: viewLimit), ref: args["ref"] as? String ?? "", all: all, links: links)
+        let result = await jsonResult(js, webView: surface.webView, isolated: true)
+        if result["ok"] == nil { return error("Page had no document yet") }
+        return result
+    }
+
+    private static func selectOption(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
+        guard let surface else { return error("No tab") }
+        guard let ref = args["ref"] as? String, !ref.isEmpty else { return error("Need ref, the dropdown's ref from read_page") }
+        guard let value = args["value"] as? String, !value.isEmpty else { return error("Need value, the option's text") }
+        var result = await jsonResult(AgentPageScript.select(ref: ref, value: value), webView: surface.webView, isolated: true)
+        if result["ok"] as? Bool == true { result["ready"] = await settle(surface.tab) }
         return result
     }
 
@@ -408,49 +471,78 @@ enum AgentActions {
         return result
     }
 
+    /// Several page actions in one call, then a fresh tree, so the model sees the result at once.
+    /// Stops at the first failure, and between steps when the person presses Stop in the column.
+    private static func batch(_ args: [String: Any], on surface: Surface?, store: TabStore, turn: String?) async -> [String: Any] {
+        guard let surface else { return error("No tab") }
+        let steps = AgentBatch.steps(args)
+        guard !steps.isEmpty else { return error("Need actions: a list like [{\"action\": \"click\", \"ref\": \"ref_12\"}]") }
+        guard steps.count <= AgentBatch.limit else { return error("At most \(AgentBatch.limit) actions in one batch") }
+        var lines: [String] = []
+        var failed = false
+        var stopped = false
+        for (i, step) in steps.enumerated() {
+            // Stop in the column ends the turn; the rest of the list doesn't run.
+            if let turn, store.assistant.activeTurn != turn {
+                stopped = true
+                lines.append("\(i + 1). \(AgentBatch.summary(step)): not run, the person pressed Stop")
+                break
+            }
+            var stepArgs = step
+            stepArgs["tab"] = args["tab"]
+            stepArgs["index"] = args["index"]
+            let result: [String: Any]
+            switch AgentBatch.kind(step) {
+            case "click": result = await click(stepArgs, on: surface)
+            case "type": result = await type(stepArgs, on: surface)
+            case "select": result = await selectOption(stepArgs, on: surface)
+            case "press":
+                if stepArgs["key"] == nil { stepArgs["key"] = step["text"] }
+                result = await press(stepArgs, on: surface)
+            case "scroll": result = await scroll(stepArgs, on: surface)
+            case "wait":
+                stepArgs["timeoutMs"] = min(int(step["timeoutMs"]) ?? 3_000, 5_000)
+                if stepArgs["for"] == nil { stepArgs["for"] = step["text"] == nil ? "ready" : "text" }
+                result = await wait(stepArgs, on: surface)
+            default: result = error("Unknown action. Use click, type, select, press, scroll, or wait.")
+            }
+            let ok = result["ok"] as? Bool ?? false
+            var line = "\(i + 1). \(AgentBatch.summary(step))"
+            if let target = result["target"] as? String, !target.isEmpty { line += " (\(target))" }
+            if let selected = result["selected"] as? String { line += " chose \"\(selected)\"" }
+            line += ok ? ": done" : ": failed, \(result["error"] as? String ?? "no result")"
+            lines.append(line)
+            if !ok {
+                failed = true
+                if i + 1 < steps.count { lines.append("Stopped here; \(steps.count - i - 1) later actions did not run.") }
+                break
+            }
+        }
+        var body: [String: Any] = ["ok": !failed && !stopped, "steps": lines]
+        if stopped { body["error"] = "Stopped" }
+        if !stopped, bool(args["read"]) ?? true {
+            _ = await settle(surface.tab)
+            var readArgs: [String: Any] = [:]
+            if let cap = args["max_chars"] { readArgs["max_chars"] = cap }
+            let read = await self.read(readArgs, on: surface)
+            let tree = read["view"] as? String ?? (read["error"] as? String ?? "")
+            body["view"] = "Actions:\n" + lines.joined(separator: "\n") + "\n\nThe page now:\n" + tree
+        } else {
+            body["view"] = "Actions:\n" + lines.joined(separator: "\n")
+        }
+        return body
+    }
+
     private static func type(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
         guard let text = args["text"] as? String else { return error("Need text") }
-        let ref = args["ref"] as? String ?? ""
-        let selector = args["selector"] as? String ?? ""
-        let submit = (args["submit"] as? Bool) ?? ((args["submit"] as? NSNumber)?.boolValue ?? false)
-        let js = """
-        (() => {
-          const ref = \(json(ref));
-          const selector = \(json(selector));
-          const text = \(json(text));
-          const submit = \(submit ? "true" : "false");
-          let el = ref && globalThis.__pxRefs ? globalThis.__pxRefs.get(ref) : null;
-          if (ref && !el) return JSON.stringify({ok:false, error:"ref expired, read the page again"});
-          if (!el) el = selector ? document.querySelector(selector) : document.activeElement;
-          if (!el) return JSON.stringify({ok:false, error:"no field"});
-          // Passwords, card details and one-time codes are typed by the person, never the assistant.
-          const kind = String(el.type || "").toLowerCase();
-          const ac = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
-          if (kind === "password" || /password|one-time-code|cc-/.test(ac)) {
-            return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
-          }
-          el.focus();
-          if (el.isContentEditable) {
-            el.textContent = text;
-            el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text}));
-          } else {
-            const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-            if (setter && ("value" in el)) setter.call(el, text);
-            else if ("value" in el) el.value = text;
-            else el.textContent = text;
-            el.dispatchEvent(new Event("input", {bubbles:true}));
-            el.dispatchEvent(new Event("change", {bubbles:true}));
-          }
-          if (submit) {
-            if (el.form && el.form.requestSubmit) el.form.requestSubmit();
-            else el.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", code:"Enter", bubbles:true}));
-          }
-          return JSON.stringify({ok:true, ref});
-        })()
-        """
-        return await jsonResult(js, webView: surface.webView, isolated: true)
+        let submit = bool(args["submit"]) ?? false
+        let clear = bool(args["clear"]) ?? true
+        let js = AgentPageScript.type(ref: args["ref"] as? String ?? "", selector: args["selector"] as? String ?? "",
+                                      text: text, submit: submit, clear: clear)
+        var result = await jsonResult(js, webView: surface.webView, isolated: true)
+        if submit, result["ok"] as? Bool == true { result["ready"] = await settle(surface.tab) }
+        return result
     }
 
     private static func press(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
@@ -490,19 +582,67 @@ enum AgentActions {
         }
     }
 
-    private static func shot(_ surface: Surface?) async -> [String: Any] {
+    /// A PNG of the tab. `marks` draws each on-screen ref's box and id on it, so a model with
+    /// vision can name an unlabeled icon by its ref.
+    private static func shot(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
+        let marks = bool(args["marks"]) ?? false
+        var boxes: [[String: Any]] = []
+        if marks {
+            let found = await jsonResult(AgentPageScript.boxes, webView: surface.webView, isolated: true)
+            boxes = found["boxes"] as? [[String: Any]] ?? []
+        }
         let config = WKSnapshotConfiguration()
         config.afterScreenUpdates = true
         let image: NSImage? = await withCheckedContinuation { cont in
             surface.webView.takeSnapshot(with: config) { image, _ in cont.resume(returning: image) }
         }
-        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else {
+        guard let image, let tiff = image.tiffRepresentation, var rep = NSBitmapImageRep(data: tiff) else {
             return error("Snapshot failed")
+        }
+        if marks, !boxes.isEmpty {
+            rep = marked(rep, boxes: boxes, points: surface.webView.bounds.size)
         }
         let sized = resized(rep, maxWidth: 1280)
         guard let png = sized.representation(using: .png, properties: [:]) else { return error("Encode failed") }
-        return ["ok": true, "image_png_base64": png.base64EncodedString(), "bytes": png.count]
+        var body: [String: Any] = ["ok": true, "image_png_base64": png.base64EncodedString(), "bytes": png.count]
+        if marks { body["marked"] = boxes.count }
+        return body
+    }
+
+    /// Outlines and ref labels drawn onto a copy of the snapshot. Page coordinates are CSS pixels
+    /// from the top left; the bitmap may be 2x and is drawn from the bottom left.
+    private static func marked(_ rep: NSBitmapImageRep, boxes: [[String: Any]], points: CGSize) -> NSBitmapImageRep {
+        let width = rep.pixelsWide, height = rep.pixelsHigh
+        guard points.width > 0, points.height > 0,
+              let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let ctx = NSGraphicsContext(bitmapImageRep: out) else { return rep }
+        let sx = CGFloat(width) / points.width, sy = CGFloat(height) / points.height
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        rep.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        let ink = NSColor(calibratedRed: 0.86, green: 0.1, blue: 0.35, alpha: 1)
+        let font = NSFont.monospacedSystemFont(ofSize: 10 * sy, weight: .semibold)
+        for box in boxes.prefix(200) {
+            guard let ref = box["ref"] as? String, let x = double(box["x"]), let y = double(box["y"]),
+                  let w = double(box["w"]), let h = double(box["h"]) else { continue }
+            let rect = NSRect(x: x * sx, y: CGFloat(height) - (y + h) * sy, width: w * sx, height: h * sy)
+            ink.withAlphaComponent(0.9).setStroke()
+            let path = NSBezierPath(rect: rect)
+            path.lineWidth = max(1, sx)
+            path.stroke()
+            let label = ref.replacingOccurrences(of: "ref_", with: "") as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+            let size = label.size(withAttributes: attrs)
+            let tag = NSRect(x: rect.minX, y: min(rect.maxY, CGFloat(height) - size.height - 2) , width: size.width + 4 * sx, height: size.height + 1)
+            ink.setFill()
+            tag.fill()
+            label.draw(at: NSPoint(x: tag.minX + 2 * sx, y: tag.minY), withAttributes: attrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return out
     }
 
     private static func resized(_ rep: NSBitmapImageRep, maxWidth: CGFloat) -> NSBitmapImageRep {
@@ -548,9 +688,5 @@ enum AgentActions {
                 webView.evaluateJavaScript(js) { value, _ in finish(value) }
             }
         }
-    }
-
-    private static func json(_ string: String) -> String {
-        (try? String(data: JSONSerialization.data(withJSONObject: [string]), encoding: .utf8)).map { "\($0.dropFirst().dropLast())" } ?? "\"\""
     }
 }

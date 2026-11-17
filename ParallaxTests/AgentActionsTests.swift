@@ -238,6 +238,92 @@ final class AgentActionsTests: XCTestCase {
         XCTAssertEqual(AgentActions.matchingIDs("", in: ids), [])
     }
 
+    /// "Allow for this task" covers every read and action until the turn ends, then asking resumes.
+    func testAllowForThisTaskLastsUntilTheTurnEnds() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.tabs[0].load(URL(string: "https://www.example.com/item")!)
+        store.assistant.setActiveTurnForTesting("turn-1")
+        prompter.choice = 3 // Deny, Allow once, Always allow on example.com, Allow for this task
+        _ = await AgentActions.perform("click", ["ref": "ref_1"], store: store, caller: .panel)
+        XCTAssertTrue(store.assistant.hasTaskControl)
+        _ = await AgentActions.perform("type_text", ["ref": "ref_1", "text": "x"], store: store, caller: .panel)
+        _ = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
+        XCTAssertEqual(prompter.asked.count, 1, "the task grant covers the rest of the turn")
+        XCTAssertTrue(store.settings.agentGrants(for: .personal).isEmpty, "nothing is remembered")
+
+        // A terminal client never gets the task grant.
+        prompter.choice = 0
+        _ = await AgentActions.perform("click", ["ref": "ref_1"], store: store, caller: .local)
+        XCTAssertEqual(prompter.asked.count, 2)
+
+        store.assistant.revokeTaskControl()
+        _ = await AgentActions.perform("click", ["ref": "ref_1"], store: store, caller: .panel)
+        XCTAssertEqual(prompter.asked.count, 3, "Take back control makes it ask again")
+
+        store.assistant.setActiveTurnForTesting("turn-2")
+        prompter.choice = 3
+        _ = await AgentActions.perform("click", ["ref": "ref_1"], store: store, caller: .panel)
+        store.assistant.setActiveTurnForTesting(nil)
+        store.assistant.setActiveTurnForTesting("turn-3")
+        prompter.choice = 0
+        _ = await AgentActions.perform("click", ["ref": "ref_1"], store: store, caller: .panel)
+        XCTAssertEqual(prompter.asked.count, 5, "a new turn asks again")
+    }
+
+    /// Stop while the sheet is up: the approved action doesn't run, and neither does any batch step.
+    func testStopWhileAskingRunsNothing() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        store.tabs[0].load(URL(string: "https://www.example.com/item")!)
+        store.assistant.setActiveTurnForTesting("turn-1")
+        prompter.choice = 1
+        prompter.whileAsking = { store.assistant.setActiveTurnForTesting(nil) }
+        let batch = await AgentActions.perform("batch", ["actions": [["action": "click", "ref": "ref_1"]]], store: store, caller: .panel)
+        XCTAssertEqual(batch["error"] as? String, "Stopped: the person pressed Stop")
+        XCTAssertTrue(prompter.lastOptions.contains("Allow for this task"))
+        prompter.whileAsking = nil
+        let terminal = await AgentActions.perform("wait", ["for": "ready", "timeoutMs": 100], store: store, caller: .local)
+        XCTAssertNotEqual(terminal["error"] as? String, "Stopped: the person pressed Stop")
+        XCTAssertFalse(prompter.lastOptions.contains("Allow for this task"), "only the column gets the task option")
+    }
+
+    func testBlockedSitesAreOffLimitsWhateverWasAllowed() async {
+        let prompter = ScriptedPrompter()
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        XCTAssertEqual(store.settings.blockAssistant(site: "https://www.Bank.com/login"), "bank.com")
+        defer { store.settings.unblockAssistant(site: "bank.com") }
+        store.settings.allowAgent(host: "bank.com", kind: .act, profile: .personal)
+        store.tabs[0].load(URL(string: "https://secure.bank.com/accounts")!)
+        let read = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
+        XCTAssertTrue((read["error"] as? String ?? "").contains("keeps the assistant off secure.bank.com"), "\(read)")
+        let open = await AgentActions.perform("navigate", ["url": "https://bank.com/"], store: store, caller: .panel)
+        XCTAssertEqual(open["ok"] as? Bool, false)
+        XCTAssertTrue(prompter.asked.isEmpty, "a blocked site never offers a sheet")
+        XCTAssertFalse(AgentPermission.isBlocked("notbank.com", by: ["bank.com"]))
+        XCTAssertNil(AgentPermission.siteKey("not a site"))
+    }
+
+    func testBatchStepsParseFromAListOrAJSONString() {
+        let list: [[String: Any]] = [["action": "type_text", "ref": "ref_4", "text": "blue shoes", "submit": true], ["do": "click", "ref": "ref_9"]]
+        XCTAssertEqual(AgentBatch.steps(["actions": list]).count, 2)
+        XCTAssertEqual(AgentBatch.steps(["actions": "[{\"action\":\"click\",\"ref\":\"ref_1\"}]"]).count, 1)
+        XCTAssertEqual(AgentBatch.kind(list[0]), "type")
+        XCTAssertEqual(AgentBatch.summary(list[0]), "type \"blue shoes\" into ref_4 and submit")
+        XCTAssertEqual(AgentBatch.summary(list[1]), "click ref_9")
+    }
+
+    func testThisTabAndIndexZeroMeanTheSelectedTab() {
+        let store = store()
+        _ = store.newTab(url: nil, focusAddressBar: false)
+        let selected = store.selectedTab
+        XCTAssertTrue(AgentActions.resolve(["tab": "this tab", "index": 0], store: store, fallbackSelected: true) === selected)
+        XCTAssertNil(AgentActions.resolve(["index": 0], store: store, fallbackSelected: false))
+        XCTAssertNil(AgentActions.resolve(["tab": "current"], store: store, fallbackSelected: false))
+        XCTAssertFalse(AgentActions.looksLikeTabID("this tab"))
+        XCTAssertTrue(AgentActions.looksLikeTabID("ab12-"))
+    }
+
     func testAmbiguousTabPrefixIsRefusedByPerform() async {
         let store = store()
         _ = store.newTab(url: nil, focusAddressBar: false)
@@ -249,9 +335,8 @@ final class AgentActionsTests: XCTestCase {
     }
 
     func testReadPageScriptSkipsPasswordValues() {
-        let source = AgentActions.pageSnapshotSource
-        XCTAssertTrue(source.contains("isSecret"))
-        XCTAssertTrue(source.contains("type === \"password\""))
-        XCTAssertTrue(source.contains("if (!isSecret(el)) bits.push(el.value)"))
+        let source = AgentPageScript.pageViews
+        XCTAssertTrue(source.contains("function isSecret"))
+        XCTAssertTrue(source.contains("if (isSecret(el)) {\n        if (el.value) props.push(\"value=(hidden)\");"))
     }
 }

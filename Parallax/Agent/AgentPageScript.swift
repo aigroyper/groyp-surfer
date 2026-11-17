@@ -8,7 +8,38 @@ enum AgentPageScript {
             .map { String($0.dropFirst().dropLast()) } ?? "\"\""
     }
 
-    static var snapshot: String { "(() => {\n\(prelude)\n\(snapshotBody)\n})()" }
+    /// PageSnapshot.js: the accessibility-tree view, Markdown text, and ref boxes. It installs
+    /// `globalThis.__pxAgent` once per document in the isolated world.
+    static let pageViews: String = {
+        guard let url = Bundle.main.url(forResource: "PageSnapshot", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return source
+    }()
+
+    private static func viewCall(_ call: String) -> String {
+        """
+        (() => {
+        \(pageViews)
+        if (!globalThis.__pxAgent) return JSON.stringify({ok:false, error:"The page view script is missing from this build."});
+        return JSON.stringify(\(call));
+        })()
+        """
+    }
+
+    /// The accessibility tree. `filter` "interactive" keeps controls and headings only. `ref` reads one part.
+    static func tree(filter: String, maxChars: Int, ref: String) -> String {
+        viewCall("__pxAgent.tree({filter: \(jsString(filter)), maxChars: \(maxChars), ref: \(jsString(ref))})")
+    }
+
+    /// The page's text as Markdown: the main content, or everything with `all`.
+    static func markdown(maxChars: Int, ref: String, all: Bool, links: Bool) -> String {
+        viewCall("__pxAgent.markdown({maxChars: \(maxChars), ref: \(jsString(ref)), all: \(all), links: \(links)})")
+    }
+
+    /// On-screen boxes of every ref, after a tree read has handed refs out.
+    static var boxes: String {
+        viewCall("(__pxAgent.tree({maxChars: 1000}), __pxAgent.boxes())")
+    }
 
     static func scroll(direction: String, amount: String, pixels: Double, ref: String, to: String) -> String {
         let px = pixels.isFinite ? pixels : 800
@@ -63,12 +94,128 @@ enum AgentPageScript {
         }
         if (mode === "focus") {
           el.focus();
-          return JSON.stringify({ok:true, mode, ref, tag: el.tagName, focused: el.ownerDocument.activeElement === el});
+          flash(el);
+          return JSON.stringify({ok:true, mode, ref, target: describe(el), focused: el.ownerDocument.activeElement === el});
         }
         try { el.scrollIntoView({block:"center", inline:"center", behavior:"instant"}); }
         catch (e) { el.scrollIntoView({block:"center", inline:"center"}); }
+        const target = describe(el);
+        flash(el);
         el.click();
-        return JSON.stringify({ok:true, mode:"activate", ref, tag: el.tagName, text: (el.innerText || el.value || "").slice(0, 120)});
+        return JSON.stringify({ok:true, mode:"activate", ref: ref ? normalizeRef(ref) : "", target});
+        })()
+        """
+    }
+
+    /// Picks an option in a <select> (or a listbox of role=option items) by its text or value.
+    static func select(ref: String, value: String) -> String {
+        """
+        (() => {
+        \(prelude)
+        const found = refElement(\(jsString(ref)));
+        if (found.error) return JSON.stringify({ok:false, error: found.error});
+        const el = found.el;
+        const want = \(jsString(value)).trim().toLowerCase();
+        const score = (text, val) => {
+          const t = clean(text).toLowerCase(), v = String(val || "").toLowerCase();
+          if (t === want || v === want) return 3;
+          if (t.startsWith(want)) return 2;
+          if (t.includes(want)) return 1;
+          return 0;
+        };
+        flash(el);
+        if (el.tagName === "SELECT") {
+          let best = null, bestScore = 0;
+          for (const o of el.options) {
+            const s = score(o.text, o.value);
+            if (s > bestScore) { best = o; bestScore = s; }
+          }
+          if (!best) return JSON.stringify({ok:false, error:"No option matches. Options: " + Array.from(el.options).map((o) => clean(o.text)).slice(0, 30).join(" | ")});
+          if (best.disabled) return JSON.stringify({ok:false, error:"That option is disabled"});
+          el.focus();
+          el.value = best.value;
+          best.selected = true;
+          el.dispatchEvent(new Event("input", {bubbles:true}));
+          el.dispatchEvent(new Event("change", {bubbles:true}));
+          return JSON.stringify({ok:true, ref: normalizeRef(\(jsString(ref))), target: describe(el), selected: clean(best.text)});
+        }
+        // A custom listbox: click the matching option inside it, or in the popup it controls.
+        const owner = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+        const scope = (owner && el.ownerDocument.getElementById(owner)) || el;
+        const options = Array.from(scope.querySelectorAll("[role=option], option, li"));
+        let best = null, bestScore = 0;
+        for (const o of options) {
+          const s = score(o.innerText || o.textContent, o.getAttribute("data-value") || o.getAttribute("value"));
+          if (s > bestScore && visible(o)) { best = o; bestScore = s; }
+        }
+        if (!best) return JSON.stringify({ok:false, error:"No visible option matches. Click the control to open it, read_page, then click the option's ref."});
+        best.scrollIntoView({block:"nearest"});
+        best.click();
+        return JSON.stringify({ok:true, ref: normalizeRef(\(jsString(ref))), selected: clean(best.innerText || best.textContent).slice(0, 80)});
+        })()
+        """
+    }
+
+    static func type(ref: String, selector: String, text: String, submit: Bool, clear: Bool) -> String {
+        """
+        (() => {
+        \(prelude)
+        const ref = \(jsString(ref));
+        const selector = \(jsString(selector));
+        const text = \(jsString(text));
+        const submit = \(submit ? "true" : "false");
+        const clear = \(clear ? "true" : "false");
+        let el = null;
+        if (ref) {
+          const found = refElement(ref);
+          if (found.error) return JSON.stringify({ok:false, error: found.error});
+          el = found.el;
+        }
+        if (!el) el = selector ? document.querySelector(selector) : document.activeElement;
+        if (!el || el === document.body) return JSON.stringify({ok:false, error:"No field. Pass the ref of a textbox from read_page."});
+        // Passwords, card details and one-time codes are typed by the person, never the assistant.
+        const kind = String(el.type || "").toLowerCase();
+        const ac = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
+        if (kind === "password" || /password|one-time-code|cc-/.test(ac)) {
+          return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
+        }
+        if (el.tagName === "SELECT") return JSON.stringify({ok:false, error:"That is a dropdown. Use select_option with its ref."});
+        // A wrapper (role=combobox div) holds the real input.
+        if (!("value" in el) && !el.isContentEditable) {
+          const inner = el.querySelector && el.querySelector("input, textarea, [contenteditable=true]");
+          if (inner) el = inner;
+        }
+        el.focus();
+        flash(el);
+        const target = describe(el);
+        if (el.isContentEditable) {
+          if (clear) el.textContent = "";
+          const sel = window.getSelection();
+          if (sel) { sel.selectAllChildren(el); sel.collapseToEnd(); }
+          if (!document.execCommand || !document.execCommand("insertText", false, text)) {
+            el.textContent = (clear ? "" : el.textContent) + text;
+          }
+          el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text}));
+        } else {
+          const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+          const next = clear ? text : String(el.value || "") + text;
+          if (setter && ("value" in el)) setter.call(el, next);
+          else if ("value" in el) el.value = next;
+          else el.textContent = next;
+          el.dispatchEvent(new Event("input", {bubbles:true}));
+          el.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+        if (submit) {
+          const init = {key:"Enter", code:"Enter", keyCode:13, which:13, bubbles:true, cancelable:true};
+          const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
+          el.dispatchEvent(new KeyboardEvent("keypress", init));
+          el.dispatchEvent(new KeyboardEvent("keyup", init));
+          if (go && el.form) {
+            if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit();
+          }
+        }
+        return JSON.stringify({ok:true, ref: ref ? normalizeRef(ref) : "", target, value: el.isContentEditable ? "" : String(el.value || "").slice(0, 80)});
         })()
         """
     }
@@ -316,11 +463,40 @@ enum AgentPageScript {
         : now.left + now.clientW >= (el.scrollWidth || 0) - 1;
       return {ok:true, before, after, atTop, atBottom, scroller: now.name};
     }
+    function normalizeRef(raw) {
+      const text = String(raw || "").trim().replace(/^\\[|\\]$/g, "");
+      const m = /^(?:ref_?|e)?(\\d+)$/i.exec(text);
+      return m ? "ref_" + m[1] : text;
+    }
     function refElement(ref) {
-      const el = globalThis.__pxRefs && globalThis.__pxRefs.get(ref);
-      if (!el) return {error: "ref expired, read the page again"};
+      const id = normalizeRef(ref);
+      const el = globalThis.__pxRefs && globalThis.__pxRefs.get(id);
+      if (!el) return {error: "No " + id + " on this page now. Call read_page again for fresh refs."};
       if (!el.isConnected) return {error: "not found"};
       return {el};
+    }
+    // "button \"Add to cart\"": what the column's step line names.
+    function describe(el) {
+      const role = roleOf(el);
+      const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+      const labels = el.labels && el.labels.length ? Array.from(el.labels).map((l) => l.innerText).join(" ") : "";
+      const name = clean(el.getAttribute("aria-label") || labels || (field ? (el.getAttribute("placeholder") || el.getAttribute("title") || (el.type === "submit" || el.type === "button" ? el.value : "")) : (el.innerText || el.getAttribute("title") || ""))).slice(0, 60);
+      return name ? role + ' "' + name.replace(/"/g, "'") + '"' : role;
+    }
+    // A brief outline on the control being used, so the person can see what the assistant does.
+    function flash(el) {
+      try {
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return;
+        const box = document.createElement("div");
+        box.setAttribute("aria-hidden", "true");
+        box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;" +
+          "border:2px solid #e8336d;background:rgba(232,51,109,0.10);transition:opacity .5s ease;" +
+          "left:" + (r.left - 3) + "px;top:" + (r.top - 3) + "px;width:" + (r.width + 6) + "px;height:" + (r.height + 6) + "px";
+        (document.body || document.documentElement).appendChild(box);
+        setTimeout(() => { box.style.opacity = "0"; }, 700);
+        setTimeout(() => { box.remove(); }, 1300);
+      } catch (e) { /* drawing is optional */ }
     }
     function blurEditing() {
       const active = document.activeElement;
@@ -426,110 +602,5 @@ enum AgentPageScript {
       spec.refEl = refNode || null;
       return doScroll(spec);
     }
-    """
-
-    private static let snapshotBody = """
-    const frames = [];
-    const docs = [];
-    const pushFrame = (id, url, sameOrigin, doc) => {
-      frames.push({id, url: url || "", sameOrigin});
-      if (sameOrigin && doc) docs.push({id, doc});
-    };
-    pushFrame("f0", location.href, true, document);
-    for (const frame of document.querySelectorAll("iframe, frame")) {
-      let same = false;
-      let url = frame.src || "";
-      let doc = null;
-      try {
-        doc = frame.contentDocument;
-        same = !!doc;
-        if (same && frame.contentWindow) url = frame.contentWindow.location.href;
-      } catch (e) { same = false; doc = null; }
-      pushFrame("f" + frames.length, url, same, doc);
-    }
-    const all = [];
-    const walk = (root, frameId) => {
-      const list = root.querySelectorAll ? root.querySelectorAll("*") : [];
-      for (const el of list) {
-        if (el.shadowRoot) walk(el.shadowRoot, frameId);
-        if (interesting(el) && visible(el)) all.push({el, frameId});
-      }
-    };
-    for (const item of docs) walk(item.doc, item.id);
-    const ranked = all.map((item) => ({
-      item,
-      inView: inView(item.el),
-      chrome: isChrome(item.el),
-      y: item.el.getBoundingClientRect().top
-    }));
-    const mainIn = ranked.filter((row) => row.inView && !row.chrome);
-    const below = ranked.filter((row) => !row.inView && !row.chrome && row.y >= 0);
-    const above = ranked.filter((row) => !row.inView && !row.chrome && row.y < 0);
-    const chrome = ranked.filter((row) => row.chrome);
-    const chromeCapped = chrome.slice(0, 24);
-    const room = Math.max(0, 160 - chromeCapped.length);
-    const mainCapped = mainIn.slice(0, Math.min(room, 120));
-    const rest = room - mainCapped.length;
-    const belowCapped = below.slice(0, Math.min(40, rest));
-    const aboveCapped = above.slice(0, Math.max(0, rest - belowCapped.length));
-    const chosen = mainCapped.concat(belowCapped, aboveCapped, chromeCapped);
-    if (!globalThis.__pxRefs) globalThis.__pxRefs = new Map();
-    globalThis.__pxRefs.clear();
-    const elements = [];
-    const cardMap = new Map();
-    const cards = [];
-    for (const row of chosen) {
-      const el = row.item.el;
-      const id = "e" + (elements.length + 1);
-      globalThis.__pxRefs.set(id, el);
-      const entry = {
-        id,
-        frame: row.item.frameId,
-        role: roleOf(el),
-        kind: roleOf(el),
-        label: labelOf(el),
-        inView: row.inView,
-        box: boxOf(el),
-        disabled: !!(el.disabled || el.getAttribute("aria-disabled") === "true"),
-        focused: el === el.ownerDocument.activeElement,
-        chrome: row.chrome
-      };
-      const card = cardInfo(el);
-      if (card) {
-        let group = cardMap.get(card.node);
-        if (!group) {
-          group = {id: "c" + (cards.length + 1), label: card.label, refs: []};
-          cards.push(group);
-          cardMap.set(card.node, group);
-        }
-        group.refs.push(id);
-        entry.card = card.label;
-      }
-      elements.push(entry);
-    }
-    const text = docs.map((item) => (item.doc.body && item.doc.body.innerText) || "").join("\\n").slice(0, 12000);
-    const scroller = findCandidates(pointStart(), "y")[0] || document.scrollingElement || document.documentElement;
-    const vm = measure(scroller);
-    const viewport = {
-      scrollY: vm.top,
-      scrollX: vm.left,
-      width: window.innerWidth || 0,
-      height: window.innerHeight || 0,
-      maxScrollY: vm.maxY,
-      maxScrollX: vm.maxX,
-      scroller: vm.name
-    };
-    return JSON.stringify({
-      title: document.title || "",
-      url: location.href,
-      currentURL: location.href,
-      ready: document.readyState !== "loading",
-      viewport,
-      text,
-      frames,
-      elements,
-      cards,
-      truncated: chosen.length < ranked.length
-    });
     """
 }

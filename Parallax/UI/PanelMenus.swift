@@ -90,6 +90,11 @@ struct PanelPlusMenu: View {
 
     private var onPage: Bool { !tab.isStartPage && tab.displayURL?.host() != nil }
 
+    /// Other open web pages, which "@" attaches to the message as an accessibility tree.
+    private var otherTabs: [BrowserTab] {
+        Array(store.tabs.filter { $0.id != tab.id && !$0.isStartPage && $0.displayURL?.host() != nil }.prefix(6))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelMenuRow(icon: .lucide(.paperclip), title: "Add images and files") {
@@ -99,6 +104,12 @@ struct PanelPlusMenu: View {
             PanelMenuRow(icon: .lucide(.focus), title: "Screenshot", dimmed: !onPage, isEnabled: onPage) {
                 panel.openMenu = nil
                 store.attachPageScreenshot()
+            }
+            ForEach(otherTabs, id: \.id) { other in
+                PanelMenuRow(icon: .lucide(.link), title: "@ " + String(other.displayTitle.prefix(48))) {
+                    panel.openMenu = nil
+                    store.attachTab(other)
+                }
             }
             if panel.isSharing(tab) {
                 PanelMenuRow(icon: .lucide(.appWindow), title: "Stop sharing this tab") {

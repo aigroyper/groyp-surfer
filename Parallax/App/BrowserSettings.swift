@@ -123,6 +123,27 @@ final class BrowserSettings: ObservableObject {
         }
     }
 
+    /// Sites the assistant may never read or act on, whatever else is allowed (Settings → Assistant).
+    /// App-wide: a bank or mail site is off limits in every profile.
+    @Published private(set) var assistantBlockedSites: [String] {
+        didSet {
+            shared.set(assistantBlockedSites, forKey: Keys.assistantBlockedSites)
+            sync(\.assistantBlockedSites)
+        }
+    }
+
+    /// Adds a site to the blocked list. Takes "chase.com", "www.chase.com" or a full address.
+    @discardableResult
+    func blockAssistant(site raw: String) -> String? {
+        guard let site = AgentPermission.siteKey(raw), !assistantBlockedSites.contains(site) else { return nil }
+        assistantBlockedSites = (assistantBlockedSites + [site]).sorted()
+        return site
+    }
+
+    func unblockAssistant(site: String) {
+        assistantBlockedSites.removeAll { $0 == site }
+    }
+
     /// Every site with a grant in any profile, for the Settings list.
     var agentAllowedHosts: [String] {
         agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
@@ -260,6 +281,7 @@ final class BrowserSettings: ObservableObject {
         static let allowedHosts = "settings.agent.allowedHosts"
         static let agentGrants = "settings.agent.grants"
         static let allowedCommands = "settings.agent.allowedCommands"
+        static let assistantBlockedSites = "settings.agent.blockedSites"
     }
 
     /// `defaults` holds this profile's settings, `shared` the app-wide ones. They are the same
@@ -338,6 +360,7 @@ final class BrowserSettings: ObservableObject {
         }
         shared.removeObject(forKey: Keys.allowedHosts)
         allowedCommands = shared.stringArray(forKey: Keys.allowedCommands) ?? []
+        assistantBlockedSites = shared.stringArray(forKey: Keys.assistantBlockedSites) ?? []
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)
@@ -547,6 +570,8 @@ final class BrowserSettings: ObservableObject {
 /// The answer to a connector confirmation.
 enum AgentAnswer: Equatable {
     case once
+    /// Every read and page action until this turn of the column ends (Comet's "take control").
+    case task
     case always
     case deny
     /// Nobody answered in time. Treated as a denial, and said so.

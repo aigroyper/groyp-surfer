@@ -64,3 +64,25 @@ struct PanelComputerBanner: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Shown while the person has let the assistant take control for this task. Stop ends the turn;
+/// Take back control keeps it running but makes each later read and action ask again.
+struct PanelControlBanner: View {
+    @ObservedObject var panel: AssistantSession
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s) {
+            Icon(.hand, size: 13)
+                .foregroundStyle(Theme.text)
+            Text("The assistant is using your tabs for this task without asking.")
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button("Take back control") { panel.revokeTaskControl() }
+                .buttonStyle(SettingsButtonStyle())
+                .help("Later reads and actions in this reply ask you first again")
+        }
+        .accessibilityElement(children: .contain)
+    }
+}

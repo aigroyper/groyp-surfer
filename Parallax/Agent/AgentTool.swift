@@ -41,11 +41,14 @@ struct AgentTool: Equatable {
         AgentTool(name: "forward", access: .act, pageTool: false, watchesWindow: true),
         AgentTool(name: "reload", access: .act, pageTool: false, watchesWindow: true),
         AgentTool(name: "read_page", access: .read, pageTool: true, watchesWindow: true),
+        AgentTool(name: "get_page_text", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "wait", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "screenshot", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "scroll", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "click", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "type_text", access: .act, pageTool: true, watchesWindow: true),
+        AgentTool(name: "select_option", access: .act, pageTool: true, watchesWindow: true),
+        AgentTool(name: "batch", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "press_key", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "eval", access: .refused, pageTool: true, watchesWindow: false),
         AgentTool(name: "grok_panel", access: .info, pageTool: false, watchesWindow: false),
@@ -62,7 +65,7 @@ struct AgentTool: Equatable {
 
 /// What "Always allow" granted for one site.
 enum AgentGrantKind: String, Codable, Equatable {
-    /// Read the page (read_page, wait, screenshot) without asking.
+    /// Read the page (read_page, get_page_text, wait, screenshot) without asking.
     case read
     /// Read and change the page without asking.
     case act
@@ -132,6 +135,23 @@ enum AgentPermission {
         if !site.isEmpty { return site }
         if url?.isFileURL == true { return localFilesKey }
         return newTabKey
+    }
+
+    /// "chase.com" from "https://www.chase.com/login", "Chase.com", or "www.chase.com". Nil when it isn't a site.
+    static func siteKey(_ raw: String) -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), let host = url.host(), host.contains("."),
+              host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }) else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// True when `host` is a blocked site or one of its subdomains (mail.google.com under google.com).
+    static func isBlocked(_ host: String, by sites: [String]) -> Bool {
+        let key = host.lowercased()
+        guard !key.isEmpty else { return false }
+        return sites.contains { key == $0 || key.hasSuffix("." + $0) }
     }
 
     /// How a grant key reads in a sheet or in Settings.

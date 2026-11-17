@@ -715,6 +715,59 @@ def load_tests(loader, tests, pattern):
     return suite
 
 
+def test_page_views_reach_models_as_plain_text():
+    panel = load_panel()
+    view = "Page: Shop\nURL: https://shop.test/\n\n- button \"Go\" [ref_3]"
+    assert panel.tool_result_text({"ok": True, "view": view, "refs": 3}) == view
+    # Errors and other tools stay JSON.
+    assert json.loads(panel.tool_result_text({"ok": False, "error": "No tab"}))["error"] == "No tab"
+
+
+def test_local_models_get_small_page_views_and_only_the_latest_one():
+    panel = load_panel()
+    assert panel.local_arguments("read_page", {})["max_chars"] == panel.LOCAL_VIEW_CHARS
+    assert panel.local_arguments("read_page", {"max_chars": 9000})["max_chars"] == 9000
+    assert "max_chars" not in panel.local_arguments("click", {"ref": "ref_1"})
+    call = lambda i, name: {"role": "assistant", "content": "", "tool_calls": [
+        {"id": i, "type": "function", "function": {"name": name, "arguments": "{}"}}]}
+    messages = [
+        {"role": "user", "content": "hi"},
+        call("a", "read_page"), {"role": "tool", "tool_call_id": "a", "content": "old view"},
+        call("b", "click"), {"role": "tool", "tool_call_id": "b", "content": "{\"ok\": true}"},
+        call("c", "read_page"), {"role": "tool", "tool_call_id": "c", "content": "new view"},
+    ]
+    panel.prune_page_views(messages)
+    assert messages[2]["content"] == panel.LOCAL_OLD_VIEW
+    assert messages[4]["content"] == "{\"ok\": true}"
+    assert messages[6]["content"] == "new view"
+
+
+def test_mcp_sends_page_views_as_text():
+    spec = importlib.util.spec_from_file_location("parallax_mcp_t", Path(__file__).with_name("parallax-mcp.py"))
+    mcp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mcp)
+    out = mcp.result_content({"ok": True, "view": "- link \"Home\" [ref_1]"})
+    assert out["content"][0]["text"] == "- link \"Home\" [ref_1]"
+    names = [t[0] for t in mcp.TOOLS]
+    assert "get_page_text" in names and "select_option" in names
+
+
+def test_step_lines_name_what_was_clicked():
+    panel = load_panel()
+    assert panel.result_target({"ok": True, "target": "button \"Add to cart\""}, "ref_4") == "button \"Add to cart\""
+    assert panel.result_target('{"ok": true, "target": "link \\"Home\\""}', "ref_1") == 'link "Home"'
+    assert panel.result_target([{"type": "text", "text": '{"ok":true,"target":"textbox \\"Search\\""}'}], "ref_2") == 'textbox "Search"'
+    assert panel.result_target({"ok": True}, "ref_3") == "ref_3"
+    label, detail = panel.tool_parts("batch", {"actions": [{"action": "click"}, {"action": "type"}]})
+    assert (label, detail) == ("Steps", "2 actions")
+
+
+def test_local_page_views_end_with_a_next_step_nudge():
+    panel = load_panel()
+    assert "batch" in panel.LOCAL_PAGE_VIEWS and "call that tool now" in panel.LOCAL_NEXT_STEP
+    names = [t["function"]["name"] for t in panel.local_tools()]
+    assert "batch" in names and "select_option" in names
+
+
 if __name__ == "__main__":
     main()
-

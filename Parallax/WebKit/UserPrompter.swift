@@ -187,8 +187,13 @@ final class ScriptedPrompter: UserPrompting {
     func textInput(title: String, message: String, defaultText: String, completion: @escaping (String?) -> Void) {
         asked.append(title); completion(answer ? defaultText : nil)
     }
+    /// Runs while the question is "on screen", before the answer: a test can press Stop there.
+    var whileAsking: (() -> Void)?
+    private(set) var lastOptions: [String] = []
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
         asked.append(title)
+        lastOptions = options
+        whileAsking?()
         completion(choice)
     }
     func credentials(title: String, message: String, username: String, completion: @escaping (String?, String?) -> Void) {

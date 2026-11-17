@@ -329,17 +329,27 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LOCAL_TOOL_ROUNDS = 8
 LOCAL_EFFORTS = {"none", "low", "medium", "high"}
 LOCAL_RESULT_LIMIT = 6000
+# Page views for a local model: about 1,000 tokens, so a 4k context holds the note, tools and one view.
+LOCAL_VIEW_CHARS = 4000
+LOCAL_PAGE_VIEWS = ("read_page", "get_page_text", "batch")
+# Small models read a page and then answer instead of acting; this line after each view keeps the loop going.
+LOCAL_NEXT_STEP = ("\n\nNext: if the task needs a click or typing, call that tool now with a [ref_N] from above. "
+                   "Answer only when the task is done or you need the person.")
+LOCAL_OLD_VIEW = "(An older page view, removed to save room. The latest read_page is current.)"
 # Small local models do better with fewer, plainer tools. The column tools (grok_panel, ask_grok,
 # read_grok) and the "target" option made qwen treat the chat column as a web page.
 LOCAL_TOOL_NAMES = (
     "list_tabs", "select_tab", "new_tab", "navigate", "back", "read_page", "scroll",
-    "click", "type_text", "press_key", "wait", "screenshot",
+    "click", "type_text", "select_option", "press_key", "wait", "screenshot", "batch",
 )
 LOCAL_TOOL_DESCRIPTIONS = {
-    "read_page": "Read the page in a tab: title, URL, visible text, and numbered controls (e1, e2, ...). "
-                 "Use those ids with click, type_text, press_key, and scroll.",
-    "click": "Click a control on the page. Pass ref, an id from read_page.",
-    "type_text": "Type into a field on the page. Pass ref from read_page. submit true presses Enter.",
+    "read_page": "Read the page: one line per element, like - button \"Search\" [ref_5]. "
+                 "Pass a [ref_N] to click, type_text, select_option, press_key, or scroll.",
+    "click": "Click a control. Pass ref, such as ref_5, from read_page.",
+    "type_text": "Type into a textbox. Pass ref from read_page. submit true presses Enter.",
+    "select_option": "Choose an option in a dropdown. Pass ref from read_page and value, the option's text.",
+    "batch": "Several actions in one call, then the new page. actions is a list like "
+             "[{\"action\": \"type\", \"ref\": \"ref_4\", \"text\": \"blue shoes\", \"submit\": true}].",
     "press_key": "Press a key, such as Enter or PageDown, on the page.",
     "screenshot": "Take a picture of a tab.",
 }
@@ -498,13 +508,38 @@ def tool_result_text(result):
     if not isinstance(result, dict):
         text = json.dumps({"ok": False, "error": "No result"}, ensure_ascii=False)
     else:
-        body = {key: value for key, value in result.items() if key != "image_png_base64"}
-        if "image_png_base64" in result:
-            body["screenshot"] = "A screenshot was taken. Image bytes are not included."
-        text = json.dumps(body, ensure_ascii=False)
+        if isinstance(result.get("view"), str):
+            # A page view reads best as its own text, not a JSON string full of escapes.
+            text = result["view"]
+        else:
+            body = {key: value for key, value in result.items() if key != "image_png_base64"}
+            if "image_png_base64" in result:
+                body["screenshot"] = "A screenshot was taken. Image bytes are not included."
+            text = json.dumps(body, ensure_ascii=False)
     if len(text) > LOCAL_RESULT_LIMIT:
         text = text[:LOCAL_RESULT_LIMIT] + "…"
     return text
+
+
+def local_arguments(name, arguments):
+    """Small models get small page views unless the model asked for a size."""
+    args = dict(arguments) if isinstance(arguments, dict) else {}
+    if name in LOCAL_PAGE_VIEWS and "max_chars" not in args:
+        args["max_chars"] = LOCAL_VIEW_CHARS
+    return args
+
+
+def prune_page_views(messages):
+    """Keep only the newest page view in a local chat. Older ones are stale and fill the context."""
+    names = {}
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            names[call.get("id")] = (call.get("function") or {}).get("name")
+    views = [i for i, m in enumerate(messages)
+             if m.get("role") == "tool" and names.get(m.get("tool_call_id")) in LOCAL_PAGE_VIEWS]
+    for i in views[:-1]:
+        messages[i] = dict(messages[i], content=LOCAL_OLD_VIEW)
+    return messages
 
 
 def local_open(method, url, payload, key, timeout, holder=None):
@@ -726,6 +761,9 @@ def tool_parts(tool_name, raw):
         name = name.split("__")[-1] or name
     labels = {
         "read_page": "Read page",
+        "get_page_text": "Read text",
+        "select_option": "Choose",
+        "batch": "Steps",
         "click": "Click",
         "type_text": "Type",
         "press_key": "Press",
@@ -750,13 +788,31 @@ def tool_parts(tool_name, raw):
     }
     label = labels.get(name, name.replace("_", " ").strip().capitalize() or "Tool")
     detail = ""
-    if isinstance(raw, dict):
-        for key in ("ref", "url", "key", "text", "selector", "name", "command"):
+    if isinstance(raw, dict) and isinstance(raw.get("actions"), list):
+        count = len(raw["actions"])
+        detail = f"{count} action" + ("" if count == 1 else "s")
+    elif isinstance(raw, dict):
+        for key in ("ref", "url", "key", "text", "value", "selector", "name", "command"):
             value = raw.get(key)
             if isinstance(value, str) and value.strip():
                 detail = value.strip()[:80]
                 break
     return label, detail
+
+
+def result_target(payload, detail):
+    """The control a click or type actually hit, such as button "Add to cart", for the step line."""
+    if isinstance(payload, dict):
+        target = payload.get("target")
+        return str(target)[:80] if isinstance(target, str) and target else detail
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False) if payload else ""
+    match = re.search(r'"target"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
+    if not match:
+        return detail
+    try:
+        return json.loads('"' + match.group(1) + '"')[:80] or detail
+    except ValueError:
+        return detail
 
 
 def is_denied(payload):
@@ -848,6 +904,8 @@ class StreamParser:
                     payload = obj.get("content")
                 state = map_state(obj.get("status"), payload)
                 if state:
+                    if state == "done":
+                        detail = result_target(payload, detail)
                     events.append({"type": "tool", "name": label, "detail": detail, "state": state})
         elif kind == "end":
             self.session = obj.get("sessionId") or obj.get("session_id") or self.session
@@ -901,6 +959,8 @@ class StreamParser:
                 state = "denied" if block.get("is_error") and is_denied(payload) else map_state("completed", payload)
                 if is_denied(payload):
                     state = "denied"
+                if state == "done":
+                    detail = result_target(payload, detail)
                 events.append({"type": "tool", "name": label, "detail": detail, "state": state})
         elif kind == "system" and obj.get("subtype") == "init":
             self.session = obj.get("session_id") or self.session
@@ -1363,6 +1423,7 @@ class Bridge:
                 if holder.stopped:
                     emit({"type": "done", "session": session})
                     return
+                prune_page_views(messages)
                 try:
                     kind, calls, content = self.complete_local(
                         base, model, key, messages, allow and rounds < LOCAL_TOOL_ROUNDS, holder, emit,
@@ -1418,18 +1479,24 @@ class Bridge:
                         label, detail = tool_parts(call["name"], call["arguments"])
                         emit({"type": "tool", "name": label, "detail": detail, "state": "running"})
                         result = self.ask_app(
-                            call["name"], call["arguments"], stop_flag=lambda: holder.stopped,
+                            call["name"], local_arguments(call["name"], call["arguments"]),
+                            stop_flag=lambda: holder.stopped,
                         )
                         state = "denied" if is_denied(result) else "done"
                         if state == "denied":
                             denied = label
+                        if state == "done":
+                            detail = result_target(result, detail)
                         emit({"type": "tool", "name": label, "detail": detail, "state": state})
                         if holder.stopped:
                             break
+                        content = tool_result_text(result)
+                        if call["name"] in LOCAL_PAGE_VIEWS and isinstance(result, dict) and result.get("ok"):
+                            content += LOCAL_NEXT_STEP
                         messages.append({
                             "role": "tool",
                             "tool_call_id": call["id"],
-                            "content": tool_result_text(result),
+                            "content": content,
                         })
                     if holder.stopped:
                         answered = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}

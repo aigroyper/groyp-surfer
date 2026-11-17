@@ -64,6 +64,23 @@ extension TabStore {
         }
     }
 
+    /// "@tab": another tab's accessibility tree, attached to the next message. Picking the tab is the
+    /// person sharing it, so this does not ask. Its refs work with that tab's id.
+    func attachTab(_ other: BrowserTab) {
+        Task {
+            let brief = await AgentActions.brief(other)
+            if assistant.draft.hasSuffix("@") { assistant.draft.removeLast() }
+            guard !brief.pageText.isEmpty else {
+                assistant.attachmentNotice = "Couldn’t read “\(other.displayTitle)”."
+                return
+            }
+            let index = (tabs.firstIndex { $0.id == other.id } ?? 0) + 1
+            let text = "Another open tab (index \(index), tab id \(other.id.uuidString)). To act on it, pass that tab id with these refs.\n" + brief.pageText
+            let title = other.displayTitle.isEmpty ? (other.displayURL?.host() ?? "Tab") : other.displayTitle
+            assistant.attach([PanelAttachment(name: "@" + String(title.prefix(60)), kind: .text(text, truncated: false))])
+        }
+    }
+
     /// Asks the same question again. A different Grok model drops the CLI session; Claude keeps it. The transcript stays.
     func rerunPanel(_ turnID: String, model: String, effort: String) {
         guard let prepared = assistant.prepareRerun(turnID: turnID, model: model, effort: effort) else { return }
@@ -152,13 +169,21 @@ extension TabStore {
     }
 
     /// Asks before an assistant reads or changes a page. Deny is the default; no answer in 90 s is `.timedOut`.
-    func askAgent(tool: String, detail: String, host: String, caller: AgentCaller = .panel) async -> AgentAnswer {
+    /// `offerTask` adds "Allow for this task": the column's turn may then read and act on any tab
+    /// without asking again until it ends (Comet's "take control").
+    func askAgent(tool: String, detail: String, host: String, caller: AgentCaller = .panel,
+                  offerTask: Bool = false) async -> AgentAnswer {
         let title = "\(agentName(for: caller)) wants to \(verb(tool))"
-        var options = ["Deny", "Allow once"]
+        var choices: [(String, AgentAnswer)] = [("Deny", .deny), ("Allow once", .once)]
         if !host.isEmpty {
             let name = AgentPermission.displayName(host)
-            options.append(AgentPermission.grantKind(for: tool) == .read ? "Always allow reading \(name)" : "Always allow on \(name)")
+            choices.append((AgentPermission.grantKind(for: tool) == .read ? "Always allow reading \(name)" : "Always allow on \(name)", .always))
         }
+        if offerTask { choices.append(("Allow for this task", .task)) }
+        let options = choices.map(\.0)
+        let message = offerTask
+            ? detail + "\n\n“Allow for this task” lets it read and use your tabs without asking again until this reply ends. Stop or Take back control ends it sooner."
+            : detail
         let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
             var finished = false
             let finish: (Int) -> Void = { choice in
@@ -166,7 +191,7 @@ extension TabStore {
                 finished = true
                 cont.resume(returning: choice)
             }
-            prompter.choose(title: title, message: detail, options: options) { choice in
+            prompter.choose(title: title, message: message, options: options) { choice in
                 Task { @MainActor in finish(choice) }
             }
             let wait: UInt64 = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? 200_000_000 : 90_000_000_000
@@ -176,12 +201,8 @@ extension TabStore {
                 finish(-1)
             }
         }
-        switch index {
-        case 1: return .once
-        case 2: return .always
-        case -1: return .timedOut
-        default: return .deny
-        }
+        if index == -1 { return .timedOut }
+        return choices.indices.contains(index) ? choices[index].1 : .deny
     }
 
     /// Who is asking, by the backend actually connected. A loopback MCP client is not the column.
@@ -199,6 +220,8 @@ extension TabStore {
         switch tool {
         case "click": "click"
         case "type_text": "type"
+        case "select_option": "choose an option"
+        case "batch": "do several things on a page"
         case "press_key": "press a key"
         case "scroll": "scroll a page"
         case "wait": "wait on a page"
@@ -206,7 +229,7 @@ extension TabStore {
         case "close_tab": "close a tab"
         case "back", "forward": "move through history"
         case "reload": "reload a page"
-        case "read_page": "read a page"
+        case "read_page", "get_page_text": "read a page"
         case "screenshot": "take a screenshot"
         case "list_tabs": "see your tabs"
         case "read_grok": "read the assistant chat"

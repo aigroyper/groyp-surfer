@@ -8,6 +8,7 @@ struct AssistantSettings: View {
     /// Local copy so typing does not rebuild the editor from the published value.
     @State private var preamble: String
     @State private var audit: [AgentAudit.Entry] = []
+    @State private var blockDraft = ""
 
     init(store: TabStore, panel: AssistantSession) {
         self.store = store
@@ -78,6 +79,8 @@ struct AssistantSettings: View {
                 }
                 RowDivider()
             }
+            blockedSites
+            RowDivider()
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(audit.suffix(8)) { entry in
                     Text("\(entry.decision) \(entry.tool) \(entry.host)")
@@ -126,6 +129,46 @@ struct AssistantSettings: View {
             guard store.settings.assistantPreamble != newValue else { return }
             store.settings.assistantPreamble = newValue
         }
+    }
+
+    /// Sites the assistant never reads or touches, even after "Allow for this task" or Always allow.
+    private var blockedSites: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Never let the assistant use these sites")
+                .font(.ui(TypeScale.body))
+                .foregroundStyle(Theme.text)
+            Text("Blocks reading, screenshots, clicking, and opening pages on the site and its subdomains, in every profile. Use it for banking, mail, or work accounts.")
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(settings.assistantBlockedSites, id: \.self) { site in
+                HStack {
+                    Icon(.ban, size: 13).foregroundStyle(Theme.textTertiary)
+                    Text(site).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Button("Remove") { settings.unblockAssistant(site: site) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("bank.com", text: $blockDraft)
+                    .textFieldStyle(.plain)
+                    .font(.ui(TypeScale.footnote))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Theme.controlShape.fill(Theme.window))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .onSubmit(addBlocked)
+                Button("Block", action: addBlocked)
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(AgentPermission.siteKey(blockDraft) == nil)
+            }
+        }
+        .padding(16)
+    }
+
+    private func addBlocked() {
+        if settings.blockAssistant(site: blockDraft) != nil || AgentPermission.siteKey(blockDraft) != nil { blockDraft = "" }
     }
 
     private var localBackend: some View {

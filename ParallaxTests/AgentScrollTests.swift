@@ -12,11 +12,9 @@ final class AgentScrollTests: XCTestCase {
         let call = source.split(separator: "return JSON.stringify(doScroll", maxSplits: 1).last.map(String.init) ?? ""
         XCTAssertFalse(call.contains("PageDown"))
         XCTAssertFalse(call.contains("dispatchKey"))
-        let snapshot = AgentActions.pageSnapshotSource
-        XCTAssertTrue(snapshot.contains("inView"))
-        XCTAssertTrue(snapshot.contains("isSecret"))
-        XCTAssertTrue(snapshot.contains("type === \"password\""))
-        XCTAssertTrue(snapshot.contains("if (!isSecret(el)) bits.push(el.value)"))
+        let views = AgentPageScript.pageViews
+        XCTAssertTrue(views.contains("__pxAgent"), "PageSnapshot.js is not in the app bundle")
+        XCTAssertTrue(views.contains("value=(hidden)"))
     }
 
     func testFeedScrollsWithoutOpeningALinkOrTypingInTheComposer() async throws {
@@ -54,25 +52,20 @@ final class AgentScrollTests: XCTestCase {
         XCTAssertGreaterThan(int(viewport?["maxScrollY"]) ?? 0, 200)
         XCTAssertTrue((viewport?["scroller"] as? String ?? "").contains("timeline"))
 
-        let elements = read["elements"] as? [[String: Any]] ?? []
-        let home = elements.first { ($0["label"] as? String ?? "") == "Home" }
-        let post = elements.first { ($0["label"] as? String ?? "").contains("AF Post") }
-        let reply = elements.first { ($0["label"] as? String ?? "").contains("Reply") && ($0["label"] as? String ?? "").contains("15") }
-        let save = elements.first { ($0["label"] as? String ?? "") == "Save" }
-        let composer = elements.first { ($0["label"] as? String ?? "").contains("What's happening") }
-        XCTAssertEqual(post?["inView"] as? Bool, true)
-        XCTAssertEqual(home?["chrome"] as? Bool, true)
-        XCTAssertEqual(composer?["chrome"] as? Bool, true)
-        XCTAssertEqual(composer?["focused"] as? Bool, true)
-        XCTAssertEqual(save?["disabled"] as? Bool, true)
-        XCTAssertNotNil(post?["box"] as? [String: Any])
-        if let homeID = home?["id"] as? String, let postID = post?["id"] as? String {
-            XCTAssertLessThan(refNumber(postID), refNumber(homeID))
-        } else {
-            XCTFail("missing home or post ref \(elements.map { $0["label"] as? String ?? "" })")
-        }
-        let cards = read["cards"] as? [[String: Any]] ?? []
-        XCTAssertTrue(cards.contains { ($0["label"] as? String ?? "").contains("AF Post") })
+        let view = read["view"] as? String ?? ""
+        let post = line(view, "link \"AF Post\"")
+        let save = line(view, "button \"Save\"")
+        let composer = line(view, "What's happening")
+        XCTAssertFalse(post.isEmpty, view)
+        XCTAssertTrue(save.contains("disabled"), save)
+        XCTAssertTrue(composer.hasPrefix("- textbox") || composer.contains("textbox"), composer)
+        XCTAssertTrue(composer.contains("focused"), composer)
+        XCTAssertTrue(line(view, "link \"Home\"").contains("-> /home"), view)
+        XCTAssertTrue(view.contains("- navigation"), view)
+        XCTAssertTrue(view.contains("scrollable [ref_"), view)
+        // Refs are stable: a second read hands out the same ids.
+        let again = await AgentActions.perform("read_page", [:], store: store, caller: .local)
+        XCTAssertEqual(line(again["view"] as? String ?? "", "link \"AF Post\""), post)
 
         let pressed = await AgentActions.perform("press_key", ["key": "PageDown", "target": "page"], store: store, caller: .local)
         XCTAssertEqual(pressed["ok"] as? Bool, true, "\(pressed)")
@@ -94,8 +87,7 @@ final class AgentScrollTests: XCTestCase {
         let hrefBeforeClick = await pageString(webView, "location.href")
         XCTAssertFalse(hrefBeforeClick.contains("/user/"), hrefBeforeClick)
 
-        let lower = elements.first { ($0["label"] as? String ?? "").contains("Card Six") }
-        let lowerRef = lower?["id"] as? String ?? ""
+        let lowerRef = ref(line(view, "Card Six"))
         XCTAssertFalse(lowerRef.isEmpty)
         let moved = await AgentActions.perform(
             "click",
@@ -107,7 +99,7 @@ final class AgentScrollTests: XCTestCase {
         let hrefAfterMove = await pageString(webView, "location.href")
         XCTAssertFalse(hrefAfterMove.contains("/user/"), hrefAfterMove)
 
-        let replyRef = reply?["id"] as? String ?? ""
+        let replyRef = ref(line(view, "button \"Reply\""))
         let focused = await AgentActions.perform("click", ["ref": replyRef, "mode": "focus"], store: store, caller: .local)
         XCTAssertEqual(focused["ok"] as? Bool, true, "\(focused)")
         XCTAssertEqual(focused["focused"] as? Bool, true)
@@ -126,6 +118,116 @@ final class AgentScrollTests: XCTestCase {
         XCTAssertEqual(waited["ok"] as? Bool, true, "\(waited)")
         let found = await AgentActions.perform("wait", ["for": "text", "text": "Card Six", "timeoutMs": 2000], store: store, caller: .local)
         XCTAssertEqual(found["ok"] as? Bool, true, "\(found)")
+    }
+
+    /// read_page is an accessibility tree: roles, names, states and refs; hidden parts and secrets stay out.
+    /// The refs drive type_text, select_option and click.
+    func testTreeShowsRolesAndStatesAndRefsDriveActions() async throws {
+        let suite = "parallax.tests.tree.\(UUID().uuidString)"
+        let settings = BrowserSettings(defaults: UserDefaults(suiteName: suite)!)
+        settings.allowAgent(host: "shop.test", kind: .act, profile: .personal)
+        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, settings: settings)
+        let webView = store.tabs[0].webView
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.contentView?.addSubview(webView)
+        webView.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        webView.loadHTMLString("""
+        <!doctype html><title>Shop</title>
+        <header><nav aria-label="Main"><a href="/cart?id=7&amp;utm=x">Cart</a></nav></header>
+        <main>
+          <h1>Toothbrushes</h1>
+          <form onsubmit="event.preventDefault(); document.title = 'searched ' + this.q.value">
+            <label for="q">Search the shop</label><input id="q" name="q">
+            <input id="pw" type="password" value="hunter2" aria-label="Password">
+            <select id="sort" aria-label="Sort by"><option>Featured</option><option>Price: Low to High</option></select>
+            <label><input type="checkbox" id="prime" checked> Prime only</label>
+            <button type="submit">Go</button>
+          </form>
+          <div style="display:none"><button>Hidden button</button></div>
+          <p aria-hidden="true">Decoration</p>
+          <ul><li>Soft bristles <b>$4.99</b></li><li>Medium bristles $5.99</li></ul>
+          <button aria-expanded="false" onclick="this.setAttribute('aria-expanded','true')"><svg width="16" height="16"></svg></button>
+        </main>
+        """, baseURL: URL(string: "https://shop.test/"))
+        let ready = await pageString(webView, "document.getElementById('prime') ? 'yes' : ''")
+        XCTAssertEqual(ready, "yes")
+
+        let read = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
+        let view = read["view"] as? String ?? ""
+        XCTAssertEqual(read["ok"] as? Bool, true, "\(read)")
+        XCTAssertTrue(view.hasPrefix("Page: Shop\nURL: https://shop.test/"), view)
+        XCTAssertTrue(view.contains("navigation \"Main\""), view)
+        XCTAssertTrue(line(view, "link \"Cart\"").hasSuffix("-> /cart?id=7"), view)
+        XCTAssertTrue(view.contains("heading \"Toothbrushes\" level=1"), view)
+        let search = line(view, "textbox \"Search the shop\"")
+        XCTAssertFalse(search.isEmpty, view)
+        XCTAssertTrue(line(view, "textbox \"Password\"").contains("value=(hidden)"), view)
+        XCTAssertFalse(view.contains("hunter2"))
+        XCTAssertTrue(line(view, "combobox \"Sort by\"").contains("options=[Featured|Price: Low to High]"), view)
+        XCTAssertTrue(line(view, "checkbox \"Prime only\"").contains("checked"), view)
+        XCTAssertFalse(view.contains("Hidden button"))
+        XCTAssertFalse(view.contains("Decoration"))
+        XCTAssertTrue(view.contains("Soft bristles $4.99"), view)
+        let icon = line(view, "no label")
+        XCTAssertTrue(icon.contains("collapsed"), view)
+        // The labels are names, not repeated as text.
+        XCTAssertEqual(view.components(separatedBy: "Search the shop").count, 2, view)
+
+        let interactive = await AgentActions.perform("read_page", ["filter": "interactive"], store: store, caller: .panel)
+        let controls = interactive["view"] as? String ?? ""
+        XCTAssertFalse(controls.contains("Soft bristles"), controls)
+        XCTAssertTrue(controls.contains("button \"Go\""), controls)
+
+        let chosen = await AgentActions.perform("select_option", ["ref": ref(line(view, "Sort by")), "value": "price: low"],
+                                                store: store, caller: .panel)
+        XCTAssertEqual(chosen["selected"] as? String, "Price: Low to High", "\(chosen)")
+        let sort = await pageString(webView, "document.getElementById('sort').value")
+        XCTAssertEqual(sort, "Price: Low to High")
+
+        // Old e-style and bare numbers name the same ref.
+        let bare = ref(search).replacingOccurrences(of: "ref_", with: "")
+        let typed = await AgentActions.perform("type_text", ["ref": bare, "text": "soft", "submit": true], store: store, caller: .panel)
+        XCTAssertEqual(typed["ok"] as? Bool, true, "\(typed)")
+        let title = await pageString(webView, "document.title.startsWith('searched') ? document.title : ''")
+        XCTAssertEqual(title, "searched soft")
+
+        let opened = await AgentActions.perform("click", ["ref": ref(icon)], store: store, caller: .panel)
+        XCTAssertEqual(opened["ok"] as? Bool, true, "\(opened)")
+        let after = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
+        XCTAssertTrue(line(after["view"] as? String ?? "", ref(icon)).contains("expanded"))
+
+        let text = await AgentActions.perform("get_page_text", [:], store: store, caller: .panel)
+        let markdown = text["view"] as? String ?? ""
+        XCTAssertTrue(markdown.contains("# Toothbrushes"), markdown)
+        XCTAssertTrue(markdown.contains("- Soft bristles **$4.99**"), markdown)
+
+        let gone = await AgentActions.perform("click", ["ref": "ref_9999"], store: store, caller: .panel)
+        XCTAssertTrue((gone["error"] as? String ?? "").contains("read_page again"), "\(gone)")
+
+        // A batch runs in order, names what it hit, and hands back the new tree.
+        let batch = await AgentActions.perform("batch", ["actions": [
+            ["action": "select", "ref": ref(line(view, "Sort by")), "value": "Featured"],
+            ["action": "type", "ref": ref(search), "text": "medium"],
+            ["action": "click", "ref": "ref_9999"],
+            ["action": "click", "ref": ref(line(view, "button \"Go\""))],
+        ]], store: store, caller: .panel)
+        let report = batch["view"] as? String ?? ""
+        XCTAssertEqual(batch["ok"] as? Bool, false)
+        XCTAssertTrue(report.contains("1. choose \"Featured\" in"), report)
+        XCTAssertTrue(report.contains("(textbox \"Search the shop\"): done"), report)
+        XCTAssertTrue(report.contains("3. click ref_9999: failed"), report)
+        XCTAssertTrue(report.contains("1 later actions did not run"), report)
+        XCTAssertTrue(report.contains("The page now:\nPage: "), report)
+        let typedAgain = await pageString(webView, "document.getElementById('q').value")
+        XCTAssertEqual(typedAgain, "medium")
+
+        let shot = await AgentActions.perform("screenshot", ["marks": true], store: store, caller: .panel)
+        XCTAssertEqual(shot["ok"] as? Bool, true)
+        XCTAssertGreaterThan(int(shot["marked"]) ?? 0, 3)
     }
 
     /// The assistant may fill a search box but never a password, card or one-time-code field.
@@ -156,7 +258,15 @@ final class AgentScrollTests: XCTestCase {
         }
     }
 
-    private func refNumber(_ id: String) -> Int { Int(id.dropFirst()) ?? 0 }
+    /// The first tree line containing `text`, trimmed.
+    private func line(_ view: String, _ text: String) -> String {
+        view.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.contains(text) } ?? ""
+    }
+
+    private func ref(_ line: String) -> String {
+        guard let open = line.range(of: "[ref_"), let close = line[open.upperBound...].firstIndex(of: "]") else { return "" }
+        return String(line[line.index(after: open.lowerBound)..<close])
+    }
 
     private func int(_ value: Any?) -> Int? {
         if let n = value as? Int { return n }

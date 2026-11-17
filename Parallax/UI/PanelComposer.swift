@@ -48,9 +48,15 @@ struct PanelComposer: View {
                     .padding(.horizontal, Theme.Space.l)
                     .transition(.opacity)
             }
+            if panel.hasTaskControl && !plusOpen {
+                PanelControlBanner(panel: panel)
+                    .padding(.horizontal, Theme.Space.l)
+                    .transition(.opacity)
+            }
             menuAndBox
         }
         .animation(.easeOut(duration: 0.15), value: panel.mode)
+        .animation(.easeOut(duration: 0.15), value: panel.controlTurn)
         .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
         .animation(.easeOut(duration: 0.15), value: shared)
         .animation(.easeOut(duration: 0.16), value: plusOpen)
@@ -59,6 +65,12 @@ struct PanelComposer: View {
         .onChange(of: tab.url) { _, _ in Task { _ = await store.pageSelection() } }
         .onChange(of: open) { _, open in
             if open { Task { _ = await store.pageSelection() } }
+        }
+        // Typing "@" opens the add menu, whose tab rows attach another tab (Comet's @tab).
+        .onChange(of: panel.draft) { old, new in
+            guard new.count == old.count + 1, new.hasSuffix("@") else { return }
+            let before = new.dropLast().last
+            if before == nil || before!.isWhitespace, store.tabs.count > 1 { panel.openMenu = .plus }
         }
     }
 

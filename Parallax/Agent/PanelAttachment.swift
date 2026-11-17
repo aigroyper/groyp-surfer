@@ -22,6 +22,7 @@ struct PanelAttachment: Identifiable, Equatable {
 
     /// "PDF", "SWIFT", "TXT": the badge on a file chip.
     var typeLabel: String {
+        if name.hasPrefix("@") { return "TAB" }
         let ext = (name as NSString).pathExtension
         return ext.isEmpty ? "FILE" : ext.uppercased()
     }

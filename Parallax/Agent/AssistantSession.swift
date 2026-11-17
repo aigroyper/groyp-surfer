@@ -514,6 +514,24 @@ final class AssistantSession: ObservableObject {
     @Published var sessionID = ""
     @Published var transcript = PanelTranscript()
     @Published private(set) var busy = false
+    /// The turn the person let take control of the browser ("Allow for this task"). Reads and page
+    /// actions in that turn don't ask again. It lapses when the turn ends or they take control back.
+    @Published private(set) var controlTurn: String?
+
+    var hasTaskControl: Bool { controlTurn != nil && controlTurn == activeTurn }
+
+    func grantTaskControl() { controlTurn = activeTurn }
+
+    /// "Take back control": later actions in this turn ask again. The turn keeps running.
+    func revokeTaskControl() { controlTurn = nil }
+
+    #if DEBUG
+    /// Tests: a turn in progress without a bridge. Nil ends it, as Stop would.
+    func setActiveTurnForTesting(_ id: String?) {
+        activeTurn = id
+        if id == nil { controlTurn = nil }
+    }
+    #endif
     @Published private(set) var status = PanelLinkStatus()
     @Published private(set) var composerFocusToken = 0
     /// The tab the person chose to share, as `tabID|host`. Empty means no page content goes out.
@@ -531,7 +549,7 @@ final class AssistantSession: ObservableObject {
     var briefedSelection = ""
 
     private let settings: BrowserSettings
-    private var activeTurn: String?
+    private(set) var activeTurn: String?
     private var probeID = ""
     private var probeStartedAt = Date.distantPast
     private var linkPort: Int?
@@ -700,6 +718,7 @@ final class AssistantSession: ObservableObject {
             sessionID = ""
             transcript = PanelTranscript()
             activeTurn = nil
+            controlTurn = nil
             busy = false
             resetSharing()
         }
@@ -853,6 +872,7 @@ final class AssistantSession: ObservableObject {
             socket.send(stopMessage(turn))
         }
         activeTurn = nil
+        controlTurn = nil
         busy = false
         settings.assistantBackend = chat.backend
         if chat.backend == "grok" {
@@ -901,6 +921,7 @@ final class AssistantSession: ObservableObject {
             socket.send(stopMessage(id))
         }
         activeTurn = nil
+        controlTurn = nil
         busy = false
         transcript = PanelTranscript()
         sessionID = ""
@@ -1146,10 +1167,12 @@ final class AssistantSession: ObservableObject {
             }
             busy = false
             activeTurn = nil
+            controlTurn = nil
             archiveTranscript()
         case .error:
             busy = false
             activeTurn = nil
+            controlTurn = nil
             archiveTranscript()
         default:
             break
@@ -1165,6 +1188,7 @@ final class AssistantSession: ObservableObject {
         transcript.apply(.error(id: id, text: text))
         busy = false
         activeTurn = nil
+        controlTurn = nil
     }
 
     private func stopMessage(_ id: String) -> [String: Any] {
