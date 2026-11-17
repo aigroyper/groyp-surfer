@@ -91,8 +91,15 @@ struct PanelBackendPicker: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
                 Spacer(minLength: Theme.Space.s)
-                Button("Check") { panel.checkLocal() }
-                    .buttonStyle(PanelPillStyle(filled: true))
+                if panel.localStartable {
+                    Button("Start") { panel.startLocal() }
+                        .buttonStyle(PanelPillStyle(filled: true))
+                        .disabled(panel.status.localProbing)
+                        .help("Open Ollama in the background")
+                } else {
+                    Button("Check") { panel.checkLocal() }
+                        .buttonStyle(PanelPillStyle(filled: true))
+                }
                 Button("Connect") { panel.connect("local") }
                     .buttonStyle(PanelPillStyle(filled: panel.localReady))
                     .disabled(!panel.localReady)

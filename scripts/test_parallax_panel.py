@@ -771,3 +771,33 @@ def test_local_page_views_end_with_a_next_step_nudge():
 
 if __name__ == "__main__":
     main()
+
+
+def test_start_ollama_opens_the_app_in_the_background_and_waits():
+    panel = load_panel()
+    launched = []
+    answers = iter([False, False, True])
+    panel.local_reachable = lambda base, key: next(answers)
+    real_isdir = panel.os.path.isdir
+    panel.os.path.isdir = lambda path: path == panel.OLLAMA_APP
+
+    def fake_popen(argv, **kwargs):
+        launched.append(argv)
+
+    try:
+        assert panel.start_ollama("http://127.0.0.1:11434/v1", "", wait=5, popen=fake_popen,
+                                  sleep=lambda s: None) == ""
+    finally:
+        panel.os.path.isdir = real_isdir
+    assert launched == [["/usr/bin/open", "-g", "-j", "-a", panel.OLLAMA_APP]]
+
+
+def test_only_ollamas_port_is_startable():
+    panel = load_panel()
+    real_isdir = panel.os.path.isdir
+    panel.os.path.isdir = lambda path: path == panel.OLLAMA_APP
+    try:
+        assert panel.ollama_startable("http://127.0.0.1:11434/v1")
+        assert not panel.ollama_startable("http://127.0.0.1:1234/v1")
+    finally:
+        panel.os.path.isdir = real_isdir

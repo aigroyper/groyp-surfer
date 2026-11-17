@@ -582,6 +582,60 @@ def local_open(method, url, payload, key, timeout, holder=None):
         raise LocalFailure("The local server isn't running.") from exc
 
 
+OLLAMA_APP = "/Applications/Ollama.app"
+OLLAMA_PORT = 11434
+_ollama_start_lock = threading.Lock()
+
+
+def ollama_bin():
+    return discover("PARALLAX_PANEL_OLLAMA_BIN", ["ollama"],
+                    ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", OLLAMA_APP + "/Contents/Resources/ollama"])
+
+
+def ollama_startable(base):
+    """Ollama is installed and the address is its usual port, so Parallax can start it."""
+    if urllib.parse.urlsplit(base).port != OLLAMA_PORT:
+        return False
+    return os.path.isdir(OLLAMA_APP) or bool(ollama_bin())
+
+
+def local_reachable(base, key):
+    try:
+        status, _ = local_json("GET", base + "/models", None, key, 3)
+        return status == 200
+    except (LocalFailure, OSError, http.client.HTTPException):
+        return False
+
+
+def start_ollama(base, key, wait=30, popen=subprocess.Popen, sleep=time.sleep):
+    """Open the Ollama app in the background (or run `ollama serve`) and wait until it answers.
+    Returns "" when it is up, or why it isn't."""
+    with _ollama_start_lock:
+        if local_reachable(base, key):
+            return ""
+        try:
+            if os.path.isdir(OLLAMA_APP):
+                popen(["/usr/bin/open", "-g", "-j", "-a", OLLAMA_APP],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                binary = ollama_bin()
+                if not binary:
+                    return "Ollama isn't installed."
+                # Through sh and &, so the server is not this bridge's child: restarting the
+                # bridge (Update from Source) would otherwise stop Ollama with it.
+                popen(["/bin/sh", "-c", 'nohup "$0" serve >/dev/null 2>&1 &', binary],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      start_new_session=True).wait(5)
+        except OSError:
+            return "Ollama couldn't be started."
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            sleep(0.5)
+            if local_reachable(base, key):
+                return ""
+        return "Ollama didn't start in time."
+
+
 def unload_local(base, model, key):
     """Ask Ollama to drop the model from memory now. Other servers answer 404, which is fine."""
     root = base[:-len("/v1")] if base.endswith("/v1") else base
@@ -1156,6 +1210,8 @@ class Bridge:
                         self.finish_call(msg)
                     elif kind == "probe":
                         threading.Thread(target=self.run_probe, args=(msg, send), daemon=True).start()
+                    elif kind == "start_local":
+                        threading.Thread(target=self.run_start_local, args=(msg, send), daemon=True).start()
                     elif kind == "call":
                         threading.Thread(target=self.relay_call, args=(msg, send), daemon=True).start()
         finally:
@@ -1307,10 +1363,10 @@ class Bridge:
         endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
         key = msg.get("key") if isinstance(msg.get("key"), str) else ""
 
-        def reply(ok, models, error):
+        def reply(ok, models, error, startable=False):
             send({
                 "type": "probe", "id": probe_id, "ok": ok, "models": models,
-                "error": error, "endpoint": endpoint,
+                "error": error, "endpoint": endpoint, "startable": startable,
             })
 
         base, err = normalize_local_endpoint(endpoint)
@@ -1320,12 +1376,25 @@ class Bridge:
         try:
             status, body = local_json("GET", base + "/models", None, key, 5)
         except LocalFailure as exc:
-            reply(False, [], str(exc))
+            reply(False, [], str(exc), ollama_startable(base))
             return
         if status != 200:
             reply(False, [], http_error_text(status, body))
             return
         reply(True, model_ids(body), "")
+
+    def run_start_local(self, msg, send):
+        """Start Ollama for Settings or the column, then answer like a probe so the models show up."""
+        endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
+        key = msg.get("key") if isinstance(msg.get("key"), str) else ""
+        base, err = normalize_local_endpoint(endpoint)
+        if not err:
+            err = start_ollama(base, key) if ollama_startable(base) else "Ollama isn't installed."
+        if err:
+            send({"type": "probe", "id": str(msg.get("id") or ""), "ok": False, "models": [],
+                  "error": err, "endpoint": endpoint, "startable": ollama_startable(base) if base else False})
+            return
+        self.run_probe(msg, send)
 
     def complete_local(self, base, model, key, messages, allow_tools, holder, emit, effort=""):
         payload = {"model": model, "messages": messages, "stream": True}
@@ -1409,6 +1478,13 @@ class Bridge:
             emit({"type": "error", "text": "Need prompt"})
             return
         turn_id = str(msg.get("id") or "")
+        if ollama_startable(base) and not local_reachable(base, key):
+            emit({"type": "tool", "name": "Start Ollama", "detail": "", "state": "running"})
+            problem = start_ollama(base, key)
+            emit({"type": "tool", "name": "Start Ollama", "detail": "", "state": "done"})
+            if problem:
+                emit({"type": "error", "text": problem + " Open the Ollama app, then try again."})
+                return
         session, messages = self.load_chat(msg.get("session") or "")
         messages.append({"role": "user", "content": local_user_content(text, turn_images(msg))})
         holder = LocalCall()

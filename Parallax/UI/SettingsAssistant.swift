@@ -179,8 +179,14 @@ struct AssistantSettings: View {
                         .font(.ui(TypeScale.caption, .semibold))
                         .labelCase(tracking: 0.6)
                         .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
-                    Button("Check") { panel.checkLocal() }
-                        .buttonStyle(SettingsButtonStyle())
+                    if panel.localStartable {
+                        Button("Start Ollama") { panel.startLocal() }
+                            .buttonStyle(SettingsButtonStyle())
+                            .disabled(panel.status.localProbing)
+                    } else {
+                        Button("Check") { panel.checkLocal() }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
                     Button(store.settings.assistantBackend == "local" ? "Connected" : "Connect") {
                         panel.connect("local")
                     }

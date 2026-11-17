@@ -486,6 +486,8 @@ struct PanelLinkStatus: Equatable {
     var localCheckedKey = ""
     /// A probe is out. The model picker shows "Checking…" until it answers.
     var localProbing = false
+    /// The server isn't answering, but Ollama is installed for this address, so Parallax can start it.
+    var localStartable = false
     var localCheckedAt: Date?
 }
 
@@ -608,7 +610,14 @@ final class AssistantSession: ObservableObject {
 
     /// Check reached this address and key, and a model name is set.
     var localReady: Bool {
-        localFound && !settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let named = !settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Ollama installed but not running still counts: the bridge starts it when a message is sent.
+        return named && (localFound || localStartable)
+    }
+
+    /// Ollama is installed for the saved address but not running right now.
+    var localStartable: Bool {
+        localChecked && !status.localOK && status.localStartable
     }
 
     var localFound: Bool {
@@ -764,6 +773,9 @@ final class AssistantSession: ObservableObject {
     var localMenuState: (badge: String, hint: String) {
         if status.localProbing && !localChecked { return ("Checking…", "Looking for Ollama on this Mac…") }
         if !localChecked { return ("On-device", "Looking for Ollama on this Mac…") }
+        if !status.localOK && status.localStartable {
+            return ("Not running", "Ollama isn't running. Start it here, or pick a model and send: Parallax starts it.")
+        }
         if !status.localOK {
             let usesDefault = settings.assistantLocalURL == BrowserSettings.defaultLocalEndpoint
             return ("Not running", usesDefault
@@ -1053,6 +1065,35 @@ final class AssistantSession: ObservableObject {
         }
     }
 
+    /// Opens Ollama in the background and checks it again once it answers (up to about 30 s).
+    func startLocal() {
+        refreshStatus()
+        guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else { return }
+        let id = UUID().uuidString
+        probeID = id
+        probeStartedAt = Date().addingTimeInterval(40)
+        status.localProbing = true
+        status.localDidCheck = false
+        status.localError = ""
+        socket.ensure(port: UInt16(port))
+        socket.send([
+            "type": "start_local", "id": id, "token": linkToken,
+            "endpoint": settings.assistantLocalURL, "key": settings.assistantLocalKey,
+        ])
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            guard let self, self.probeID == id else { return }
+            self.probeID = ""
+            self.status.localProbing = false
+            self.status.localDidCheck = true
+            self.status.localOK = false
+            self.status.localCheckedURL = self.settings.assistantLocalURL
+            self.status.localCheckedKey = self.settings.assistantLocalKey
+            self.status.localCheckedAt = Date()
+            self.status.localError = "Ollama didn't start in time."
+        }
+    }
+
     private func updateBridgeWatch() {
         let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || ProcessInfo.processInfo.arguments.contains("-NGAutomation")
@@ -1131,6 +1172,7 @@ final class AssistantSession: ObservableObject {
             status.localDidCheck = true
             status.localOK = object["ok"] as? Bool ?? false
             status.localModels = object["models"] as? [String] ?? []
+            status.localStartable = object["startable"] as? Bool ?? false
             // Nothing typed yet: take the first installed model, so Connect works right away.
             if status.localOK, let first = status.localModels.first,
                settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

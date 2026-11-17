@@ -267,6 +267,14 @@ struct PanelModelList: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 44).padding(.trailing, 12).padding(.bottom, 4)
             }
+            if panel.localStartable && !panel.status.localProbing {
+                PanelMenuRow(icon: .backend("local"), title: "Start Ollama") {
+                    panel.startLocal()
+                } trailing: {
+                    Icon(.arrowRight, size: 14)
+                }
+                .help("Open Ollama in the background, then list its models")
+            }
             if PanelLaunch.hasEffort(settings.assistantBackend) {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                     .padding(.horizontal, 12).padding(.vertical, 6)
