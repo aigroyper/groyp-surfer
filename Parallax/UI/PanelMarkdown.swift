@@ -9,6 +9,16 @@ enum PanelMarkdown {
         case numbered(Int, String)
         case heading(Int, String)
         case code(String)
+        case table(Table)
+    }
+
+    enum ColumnAlign: Equatable { case leading, center, trailing }
+
+    /// A GitHub-style pipe table. Every row has as many cells as the header.
+    struct Table: Equatable {
+        var header: [String]
+        var alignments: [ColumnAlign]
+        var rows: [[String]]
     }
 
     static func blocks(from source: String) -> [Block] {
@@ -24,8 +34,11 @@ enum PanelMarkdown {
         }
 
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
-        for line in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
-            let raw = String(line)
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var index = 0
+        while index < lines.count {
+            let raw = lines[index]
+            index += 1
             if inCode {
                 if raw.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
                     blocks.append(.code(code.joined(separator: "\n")))
@@ -44,6 +57,19 @@ enum PanelMarkdown {
             }
             if trimmed.isEmpty {
                 flushParagraph()
+                continue
+            }
+            if index < lines.count, let table = tableStart(header: trimmed, delimiter: lines[index]) {
+                flushParagraph()
+                var table = table
+                index += 1
+                while index < lines.count {
+                    let row = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard !row.isEmpty, row.contains("|"), !row.hasPrefix("```") else { break }
+                    table.rows.append(fitted(cells(row), count: table.header.count))
+                    index += 1
+                }
+                blocks.append(.table(table))
                 continue
             }
             if let block = listOrHeading(trimmed) {
@@ -85,6 +111,63 @@ enum PanelMarkdown {
         }
         applyBareURLFont(&text, size: mono)
         return text
+    }
+
+    /// A header row followed by a `|---|:---:|` row starts a table.
+    private static func tableStart(header: String, delimiter: String) -> Table? {
+        guard header.contains("|") else { return nil }
+        let marks = delimiter.trimmingCharacters(in: .whitespaces)
+        guard marks.contains("-"), marks.allSatisfy({ "|:- \t".contains($0) }) else { return nil }
+        let specs = cells(marks)
+        let names = cells(header)
+        guard !specs.isEmpty, specs.count == names.count else { return nil }
+        var alignments: [ColumnAlign] = []
+        for spec in specs {
+            guard spec.contains("-"), spec.allSatisfy({ $0 == "-" || $0 == ":" }) else { return nil }
+            let left = spec.hasPrefix(":")
+            let right = spec.hasSuffix(":")
+            alignments.append(left && right ? .center : right ? .trailing : .leading)
+        }
+        return Table(header: names, alignments: alignments, rows: [])
+    }
+
+    /// Splits a row on `|`, skipping escaped pipes and pipes inside backticks.
+    static func cells(_ row: String) -> [String] {
+        var line = row.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("|") { line.removeFirst() }
+        if line.hasSuffix("|"), !line.hasSuffix("\\|") { line.removeLast() }
+        var out: [String] = []
+        var current = ""
+        var inCode = false
+        var escaped = false
+        for char in line {
+            if escaped {
+                if char != "|" { current.append("\\") }
+                current.append(char)
+                escaped = false
+                continue
+            }
+            switch char {
+            case "\\" where !inCode:
+                escaped = true
+            case "`":
+                inCode.toggle()
+                current.append(char)
+            case "|" where !inCode:
+                out.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            default:
+                current.append(char)
+            }
+        }
+        if escaped { current.append("\\") }
+        out.append(current.trimmingCharacters(in: .whitespaces))
+        return out
+    }
+
+    private static func fitted(_ cells: [String], count: Int) -> [String] {
+        if cells.count >= count { return Array(cells.prefix(count)) }
+        return cells + Array(repeating: "", count: count - cells.count)
     }
 
     private static func listOrHeading(_ line: String) -> Block? {
@@ -179,7 +262,24 @@ enum PanelMarkdown {
                 .foregroundColor: color,
             ])
             return withParagraph(body, indent: 0, wrap: .byCharWrapping)
+        case .table(let table):
+            // Plain tab-separated rows; the panel draws tables with PanelTable instead.
+            let lines = ([table.header] + table.rows).map { $0.joined(separator: "\t") }
+            return withParagraph(nsInline(lines.joined(separator: "\n"), size: size, color: color), indent: 0)
         }
+    }
+
+    /// One table cell as text styled the same way as the rest of the reply.
+    static func cell(_ markdown: String, size: CGFloat, color: NSColor, bold: Bool) -> NSAttributedString {
+        let text = nsInline(markdown, size: size, color: color)
+        if bold {
+            let whole = NSRange(location: 0, length: text.length)
+            text.enumerateAttribute(.font, in: whole) { value, range, _ in
+                guard let font = value as? NSFont, !font.isFixedPitch else { return }
+                text.addAttribute(.font, value: Typeface.readingFont(size: size, weight: 600), range: range)
+            }
+        }
+        return text
     }
 
     /// Every block in one string, so one text view holds the reply and a drag selects across
@@ -321,13 +421,191 @@ struct PanelMessage: View {
         let blocks = PanelMarkdown.blocks(from: source)
         if blocks.isEmpty {
             selectable(PanelMarkdown.rendered(source, size: size, color: color, markdown: true))
-        } else {
+        } else if !blocks.contains(where: { if case .table = $0 { true } else { false } }) {
             selectable(PanelMarkdown.document(blocks, size: size, color: color))
+        } else {
+            // Tables are their own views so a wide one scrolls sideways; text between them stays
+            // one selectable view per run.
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(Self.segments(blocks).enumerated()), id: \.offset) { _, segment in
+                    switch segment {
+                    case .text(let run):
+                        selectable(PanelMarkdown.document(run, size: size, color: color))
+                    case .table(let table):
+                        PanelTable(table: table, size: max(11, size - 1), color: color, onOpenLink: onOpenLink)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private enum Segment {
+        case text([PanelMarkdown.Block])
+        case table(PanelMarkdown.Table)
+    }
+
+    private static func segments(_ blocks: [PanelMarkdown.Block]) -> [Segment] {
+        var out: [Segment] = []
+        var run: [PanelMarkdown.Block] = []
+        for block in blocks {
+            if case .table(let table) = block {
+                if !run.isEmpty { out.append(.text(run)); run = [] }
+                out.append(.table(table))
+            } else {
+                run.append(block)
+            }
+        }
+        if !run.isEmpty { out.append(.text(run)) }
+        return out
     }
 
     private func selectable(_ attributed: NSAttributedString) -> some View {
         SelectableText(attributed: attributed, fillsWidth: true, onOpenLink: onOpenLink)
+    }
+}
+
+/// A Markdown table: a shaded header row, a hairline between rows, and a thin outer border in the
+/// theme's card shape. Columns wrap at word breaks to fit the panel; when even that is too wide
+/// the table scrolls sideways.
+struct PanelTable: View {
+    var table: PanelMarkdown.Table
+    var size: CGFloat
+    var color: NSColor
+    var onOpenLink: ((URL, Bool) -> Void)?
+
+    @State private var available: CGFloat = 0
+
+    static let padX: CGFloat = 10
+    static let padY: CGFloat = 6
+    /// A column never asks for more than this before it wraps.
+    static let maxColumn: CGFloat = 320
+    /// A column never wraps narrower than this unless one word is shorter.
+    static let maxMinColumn: CGFloat = 180
+    /// Cells up to this wide never wrap.
+    static let keepWhole: CGFloat = 72
+
+    var body: some View {
+        let header = table.header.map { PanelMarkdown.cell($0, size: size, color: color, bold: true) }
+        let rows = table.rows.map { $0.map { PanelMarkdown.cell($0, size: size, color: color, bold: false) } }
+        let widths = Self.columnWidths(header: header, rows: rows, available: available)
+        let total = widths.reduce(0, +)
+        ScrollView(.horizontal, showsIndicators: total > available + 0.5) {
+            VStack(alignment: .leading, spacing: 0) {
+                row(header, widths: widths)
+                    .background(Theme.surfaceRaised)
+                ForEach(rows.indices, id: \.self) { index in
+                    Rectangle().fill(index == 0 ? Theme.strokeStrong : Theme.stroke).frame(height: 1)
+                    row(rows[index], widths: widths)
+                }
+            }
+            .frame(width: total, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+        .clipShape(Theme.cardShape)
+        .overlay(Theme.cardShape.strokeBorder(Theme.stroke, lineWidth: 1))
+        .environment(\.openURL, OpenURLAction { url in
+            let command = NSApp.currentEvent?.modifierFlags.contains(.command) == true
+            switch url.scheme?.lowercased() {
+            case "http", "https": onOpenLink?(url, command)
+            case "mailto": NSWorkspace.shared.open(url)
+            default: break
+            }
+            return .handled
+        })
+    }
+
+    private func row(_ cells: [NSAttributedString], widths: [CGFloat]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(cells.indices, id: \.self) { column in
+                let align = table.alignments.indices.contains(column) ? table.alignments[column] : .leading
+                Text(Self.swiftUIText(cells[column]))
+                    .foregroundStyle(Color(nsColor: color))
+                    .tint(Color(nsColor: color))
+                    .multilineTextAlignment(Self.textAlignment(align))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: max(1, widths[column] - Self.padX * 2), alignment: Self.frameAlignment(align))
+                    .padding(.horizontal, Self.padX)
+                    .padding(.vertical, Self.padY)
+            }
+        }
+    }
+
+    /// Widths that fill the panel when the table fits on one line, wrap long cells when it does
+    /// not, and fall back to sideways scrolling when even wrapped columns are too wide.
+    static func columnWidths(header: [NSAttributedString], rows: [[NSAttributedString]], available: CGFloat) -> [CGFloat] {
+        let count = header.count
+        var natural = Array(repeating: CGFloat(0), count: count)
+        var minimum = Array(repeating: CGFloat(0), count: count)
+        for line in [header] + rows {
+            for (column, cell) in line.enumerated() where column < count {
+                natural[column] = max(natural[column], min(maxColumn, ceil(cell.size().width)) + padX * 2 + 1)
+                // Short cells such as "4.7 GB" keep to one line; longer ones may wrap at words.
+                let width = ceil(cell.size().width)
+                let floor = width <= keepWhole ? width : min(maxMinColumn, max(longestWord(cell), keepWhole))
+                minimum[column] = max(minimum[column], floor + padX * 2 + 1)
+            }
+        }
+        for column in 0..<count { natural[column] = max(natural[column], minimum[column]) }
+        let wanted = natural.reduce(0, +)
+        guard available > 0 else { return natural }
+        if wanted <= available {
+            let extra = available - wanted
+            return natural.map { $0 + extra * ($0 / wanted) }
+        }
+        let floor = minimum.reduce(0, +)
+        guard floor < available else { return minimum }
+        let spare = available - floor
+        let stretch = wanted - floor
+        return (0..<count).map { minimum[$0] + spare * (natural[$0] - minimum[$0]) / stretch }
+    }
+
+    private static func longestWord(_ cell: NSAttributedString) -> CGFloat {
+        let ns = cell.string as NSString
+        var widest: CGFloat = 0
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: .byWords) { _, range, _, _ in
+            widest = max(widest, ceil(cell.attributedSubstring(from: range).size().width))
+        }
+        return widest
+    }
+
+    /// Carries fonts, italics, and links from the AppKit string into SwiftUI.
+    static func swiftUIText(_ cell: NSAttributedString) -> AttributedString {
+        var out = AttributedString()
+        cell.enumerateAttributes(in: NSRange(location: 0, length: cell.length)) { attrs, range, _ in
+            var piece = AttributedString(cell.attributedSubstring(from: range).string)
+            if let font = attrs[.font] as? NSFont {
+                var swiftFont = Font(font as CTFont)
+                if let slant = attrs[.obliqueness] as? CGFloat, slant != 0 { swiftFont = swiftFont.italic() }
+                piece.font = swiftFont
+            }
+            if let url = attrs[.link] as? URL {
+                piece.link = url
+                piece.underlineStyle = .single
+            }
+            out.append(piece)
+        }
+        return out
+    }
+
+    private static func textAlignment(_ align: PanelMarkdown.ColumnAlign) -> TextAlignment {
+        switch align {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
+
+    private static func frameAlignment(_ align: PanelMarkdown.ColumnAlign) -> Alignment {
+        switch align {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
     }
 }
 

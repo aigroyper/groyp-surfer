@@ -295,6 +295,41 @@ final class PanelTranscriptTests: XCTestCase {
         XCTAssertFalse(String(PanelMarkdown.inline("A *word* here", size: 14).characters).contains("*"))
     }
 
+    func testPipeTablesBecomeTables() {
+        let blocks = PanelMarkdown.blocks(from: """
+        Here are the options:
+        | Model | Disk | Notes |
+        |---|:---:|--:|
+        | **Small** | 4 GB | uses `a|b` |
+        | Large | 40 GB |
+        After the table.
+        """)
+        XCTAssertEqual(blocks, [
+            .paragraph("Here are the options:"),
+            .table(.init(
+                header: ["Model", "Disk", "Notes"],
+                alignments: [.leading, .center, .trailing],
+                rows: [["**Small**", "4 GB", "uses `a|b`"], ["Large", "40 GB", ""]]
+            )),
+            .paragraph("After the table."),
+        ])
+        // A pipe line without a delimiter row stays text.
+        XCTAssertEqual(PanelMarkdown.blocks(from: "a | b\nc | d"), [.paragraph("a | b\nc | d")])
+        XCTAssertEqual(PanelMarkdown.cells("| a \\| b | c |"), ["a | b", "c"])
+    }
+
+    func testTableColumnsFillThenWrapThenScroll() {
+        let cell = { (text: String) in PanelMarkdown.cell(text, size: 13, color: .labelColor, bold: false) }
+        let header = [cell("A"), cell("B")]
+        let rows = [[cell("short"), cell("a much longer cell that would like a lot of room on one line")]]
+        let roomy = PanelTable.columnWidths(header: header, rows: rows, available: 2000)
+        XCTAssertEqual(roomy.reduce(0, +), 2000, accuracy: 0.5)
+        let tight = PanelTable.columnWidths(header: header, rows: rows, available: 260)
+        XCTAssertEqual(tight.reduce(0, +), 260, accuracy: 0.5)
+        let tiny = PanelTable.columnWidths(header: header, rows: rows, available: 40)
+        XCTAssertGreaterThan(tiny.reduce(0, +), 40)
+    }
+
     func testSelectableTextDropsMarksAndKeepsLiteralUserText() {
         let rich = PanelMarkdown.rendered(block: .paragraph("See **Outside** the `page`"), size: 14.5, color: .labelColor)
         XCTAssertEqual(rich.string, "See Outside the page")
