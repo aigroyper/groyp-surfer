@@ -315,7 +315,8 @@ final class BrowserSettings: ObservableObject {
         // Older builds saved the CLI session here. Drop it so a relaunch starts a new chat.
         defaults.removeObject(forKey: "settings.assistant.session")
         if shared.object(forKey: Keys.assistantPreamble) != nil {
-            assistantPreamble = shared.string(forKey: Keys.assistantPreamble) ?? ""
+            let saved = shared.string(forKey: Keys.assistantPreamble) ?? ""
+            assistantPreamble = AssistantPreamble.previousDefaults.contains(saved) ? AssistantPreamble.defaultText : saved
         } else {
             assistantPreamble = AssistantPreamble.defaultText
         }

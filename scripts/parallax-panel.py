@@ -328,7 +328,21 @@ def grok_command(binary, prompt, session, home, cwd, model="", effort="", images
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LOCAL_TOOL_ROUNDS = 8
 LOCAL_EFFORTS = {"none", "low", "medium", "high"}
-LOCAL_RESULT_LIMIT = 8000
+LOCAL_RESULT_LIMIT = 6000
+# Small local models do better with fewer, plainer tools. The column tools (grok_panel, ask_grok,
+# read_grok) and the "target" option made qwen treat the chat column as a web page.
+LOCAL_TOOL_NAMES = (
+    "list_tabs", "select_tab", "new_tab", "navigate", "back", "read_page", "scroll",
+    "click", "type_text", "press_key", "wait", "screenshot",
+)
+LOCAL_TOOL_DESCRIPTIONS = {
+    "read_page": "Read the page in a tab: title, URL, visible text, and numbered controls (e1, e2, ...). "
+                 "Use those ids with click, type_text, press_key, and scroll.",
+    "click": "Click a control on the page. Pass ref, an id from read_page.",
+    "type_text": "Type into a field on the page. Pass ref from read_page. submit true presses Enter.",
+    "press_key": "Press a key, such as Enter or PageDown, on the page.",
+    "screenshot": "Take a picture of a tab.",
+}
 _OPENAI_TOOLS = None
 
 
@@ -422,6 +436,26 @@ def openai_tools():
             },
         })
     _OPENAI_TOOLS = built
+    return built
+
+
+def local_tools():
+    """The browser tools for a local model: a short list, without the column target."""
+    built = []
+    for tool in openai_tools():
+        name = tool["function"]["name"]
+        if name not in LOCAL_TOOL_NAMES:
+            continue
+        props = {key: value for key, value in tool["function"]["parameters"]["properties"].items()
+                 if key != "target"}
+        built.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": LOCAL_TOOL_DESCRIPTIONS.get(name, tool["function"]["description"]),
+                "parameters": {"type": "object", "properties": props, "additionalProperties": False},
+            },
+        })
     return built
 
 
@@ -1238,7 +1272,7 @@ class Bridge:
         if effort in LOCAL_EFFORTS:
             payload["reasoning_effort"] = effort
         if allow_tools:
-            payload["tools"] = openai_tools()
+            payload["tools"] = local_tools()
         try:
             conn, resp = local_open("POST", base + "/chat/completions", payload, key, 120, holder=holder)
         except LocalStopped:

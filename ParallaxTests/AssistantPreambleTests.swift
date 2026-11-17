@@ -97,4 +97,24 @@ final class AssistantPreambleTests: XCTestCase {
         let cleared = BrowserSettings(defaults: defaults)
         XCTAssertEqual(cleared.assistantPreamble, "")
     }
+
+    @MainActor
+    func testAnUneditedOldDefaultIsUpgradedAndAnEditedNoteIsKept() {
+        let name = "parallax.tests.preamble.upgrade.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.set(AssistantPreamble.previousDefaults[0], forKey: "settings.assistant.preamble")
+        let upgraded = BrowserSettings(defaults: defaults).assistantPreamble
+        XCTAssertEqual(upgraded, AssistantPreamble.defaultText)
+
+        defaults.set(AssistantPreamble.previousDefaults[0] + "\nCall me Mike.", forKey: "settings.assistant.preamble")
+        let kept = BrowserSettings(defaults: defaults).assistantPreamble
+        XCTAssertTrue(kept.hasSuffix("Call me Mike."))
+    }
+
+    func testTheDefaultTellsTheModelHowToSearch() {
+        let text = AssistantPreamble.defaultText
+        XCTAssertTrue(text.contains("https://www.google.com/search?q="))
+        XCTAssertTrue(text.contains("Never make up a domain"))
+        XCTAssertFalse(AssistantPreamble.previousDefaults.contains(text))
+    }
 }
