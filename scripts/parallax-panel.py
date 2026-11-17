@@ -357,10 +357,21 @@ class LocalCall:
             conn = self.conn
             self.conn = None
         if conn is not None:
+            # shutdown wakes a thread blocked in connect, getresponse or readline; close alone may not.
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
             try:
                 conn.close()
             except OSError:
                 pass
+
+
+class LocalStopped(Exception):
+    pass
 
 
 def normalize_local_endpoint(raw):
@@ -462,7 +473,9 @@ def tool_result_text(result):
     return text
 
 
-def local_open(method, url, payload, key, timeout):
+def local_open(method, url, payload, key, timeout, holder=None):
+    """Send one request. With a holder, the connection is bound before anything is sent, so Stop can
+    cut it while the server is still loading the model or reading the prompt."""
     parsed = urllib.parse.urlsplit(url)
     host = parsed.hostname or ""
     path = parsed.path or "/"
@@ -475,13 +488,25 @@ def local_open(method, url, payload, key, timeout):
         headers["Accept"] = "application/json"
     if key:
         headers["Authorization"] = "Bearer " + key
+    conn = http.client.HTTPConnection(host, parsed.port, timeout=timeout)
+    if holder is not None:
+        if not holder.bind(conn):
+            conn.close()
+            raise LocalStopped()
     try:
-        conn = http.client.HTTPConnection(host, parsed.port, timeout=timeout)
+        if holder is not None:
+            conn.connect()
+            if holder.stopped:
+                raise LocalStopped()
         conn.request(method, path, body=body, headers=headers)
         return conn, conn.getresponse()
-    except TimeoutError as exc:
-        raise LocalFailure("The local server didn't answer.") from exc
-    except OSError as exc:
+    except LocalStopped:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        if holder is not None and holder.stopped:
+            raise LocalStopped() from exc
+        if isinstance(exc, http.client.HTTPException) or isinstance(exc, TimeoutError):
+            raise LocalFailure("The local server didn't answer.") from exc
         text = str(exc).lower()
         if "timed out" in text:
             raise LocalFailure("The local server didn't answer.") from exc
@@ -1214,9 +1239,9 @@ class Bridge:
             payload["reasoning_effort"] = effort
         if allow_tools:
             payload["tools"] = openai_tools()
-        conn, resp = local_open("POST", base + "/chat/completions", payload, key, 120)
-        if not holder.bind(conn):
-            conn.close()
+        try:
+            conn, resp = local_open("POST", base + "/chat/completions", payload, key, 120, holder=holder)
+        except LocalStopped:
             return "stopped", [], ""
         try:
             if resp.status != 200:
@@ -1345,8 +1370,16 @@ class Bridge:
                         },
                     } for call in use_calls]
                     messages.append(entry)
+                    denied = ""
                     for call in use_calls:
-                        if holder.stopped:
+                        if holder.stopped or denied:
+                            if not holder.stopped:
+                                # Every tool call needs an answer before the chat can continue.
+                                messages.append({
+                                    "role": "tool", "tool_call_id": call["id"],
+                                    "content": json.dumps({"ok": False, "error": "Skipped"}),
+                                })
+                                continue
                             break
                         label, detail = tool_parts(call["name"], call["arguments"])
                         emit({"type": "tool", "name": label, "detail": detail, "state": "running"})
@@ -1354,6 +1387,8 @@ class Bridge:
                             call["name"], call["arguments"], stop_flag=lambda: holder.stopped,
                         )
                         state = "denied" if is_denied(result) else "done"
+                        if state == "denied":
+                            denied = label
                         emit({"type": "tool", "name": label, "detail": detail, "state": state})
                         if holder.stopped:
                             break
@@ -1363,6 +1398,21 @@ class Bridge:
                             "content": tool_result_text(result),
                         })
                     if holder.stopped:
+                        answered = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+                        for call in use_calls:
+                            if call["id"] not in answered:
+                                messages.append({
+                                    "role": "tool", "tool_call_id": call["id"],
+                                    "content": json.dumps({"ok": False, "error": "Stopped"}),
+                                })
+                        emit({"type": "done", "session": session})
+                        return
+                    if denied:
+                        # Small local models tend to wander after a refusal (retrying, or inventing a policy
+                        # refusal). End the turn plainly instead; the person can ask again.
+                        note = f"Stopped because you denied {denied}."
+                        emit({"type": "text", "delta": ("\n\n" if content else "") + note})
+                        messages.append({"role": "assistant", "content": note})
                         emit({"type": "done", "session": session})
                         return
                     rounds += 1

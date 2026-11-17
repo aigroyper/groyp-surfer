@@ -918,6 +918,13 @@ final class AssistantSession: ObservableObject {
     func stop() {
         guard let id = activeTurn else { return }
         socket.send(stopMessage(id))
+        // The bridge answers a stop with "done". If it can't (it's stuck or gone), Stop still ends the turn here,
+        // so the timer never keeps running after a click. Anything the bridge sends later for this turn is ignored.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.activeTurn == id else { return }
+            self.receive(.done(id: id, sessionID: ""))
+        }
     }
 
     func beginTurn(display: String, outbound: String, verbatim: Bool = false, images: [String] = [],
