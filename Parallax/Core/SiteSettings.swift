@@ -20,16 +20,19 @@ struct SitePolicy: Codable, Equatable {
     var allowHTTP: Bool = false
     /// Autoplay with sound. `.ask` follows the profile's default in Settings ▸ Privacy.
     var autoplay: SiteChoice = .ask
+    /// Page JavaScript. `.deny` turns it off on this site; anything else leaves it on.
+    var javascript: SiteChoice = .ask
 
     var isDefault: Bool {
         camera == .ask && microphone == .ask && popups == .ask && location == .ask
             && notifications == .ask && abs(zoom - 1) < 0.001 && !audioMuted && !allowHTTP && autoplay == .ask
+            && javascript != .deny
     }
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP, autoplay
+        case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP, autoplay, javascript
     }
 
     func encode(to encoder: Encoder) throws {
@@ -43,6 +46,7 @@ struct SitePolicy: Codable, Equatable {
         try c.encode(audioMuted, forKey: .audioMuted)
         try c.encode(allowHTTP, forKey: .allowHTTP)
         if autoplay != .ask { try c.encode(autoplay, forKey: .autoplay) }
+        if javascript == .deny { try c.encode(javascript, forKey: .javascript) }
     }
 
     init(from decoder: Decoder) throws {
@@ -56,7 +60,11 @@ struct SitePolicy: Codable, Equatable {
         audioMuted = try c.decodeIfPresent(Bool.self, forKey: .audioMuted) ?? false
         allowHTTP = try c.decodeIfPresent(Bool.self, forKey: .allowHTTP) ?? false
         autoplay = try c.decodeIfPresent(SiteChoice.self, forKey: .autoplay) ?? .ask
+        javascript = try c.decodeIfPresent(SiteChoice.self, forKey: .javascript) ?? .ask
     }
+
+    /// Whether this site's own scripts may run (Chrome's per-site JavaScript switch).
+    var allowsJavaScript: Bool { javascript != .deny }
 }
 
 enum SiteHost {
@@ -136,6 +144,13 @@ final class SiteSettingsStore: ObservableObject {
     func setAutoplay(_ choice: SiteChoice, host: String) {
         var policy = policy(for: host)
         policy.autoplay = choice
+        write(policy, host: host)
+    }
+
+    /// Turns page JavaScript on or off for `host`. On is the default and isn't stored.
+    func setJavaScript(_ allowed: Bool, host: String) {
+        var policy = policy(for: host)
+        policy.javascript = allowed ? .ask : .deny
         write(policy, host: host)
     }
 

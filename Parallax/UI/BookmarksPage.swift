@@ -18,6 +18,7 @@ struct BookmarksPage: View {
                         Button("Add Page…") { store.bookmarkEdit = .newBookmark(in: folder) }
                         Divider()
                         Button("Import Bookmarks…") { store.importBookmarks() }
+                        Button("Import from Chrome…") { store.importFromBrowser() }
                         Button("Export Bookmarks…") { store.exportBookmarks() }
                             .disabled(bookmarks.bookmarks.isEmpty)
                     } label: {

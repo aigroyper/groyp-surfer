@@ -323,7 +323,12 @@ final class BookmarkStore: ObservableObject {
     /// Addresses already saved are skipped. Returns how many bookmarks were added.
     @discardableResult
     func importHTML(_ html: String) -> Int {
-        let tree = BookmarkHTML.parse(html)
+        importItems(BookmarkHTML.parse(html))
+    }
+
+    /// Adds a bookmark tree (from an HTML export or another browser's own file). Same rules as `importHTML`.
+    @discardableResult
+    func importItems(_ tree: [BookmarkHTML.Item]) -> Int {
         var added = 0
         func place(_ items: [BookmarkHTML.Item], in parent: String) {
             for item in items {

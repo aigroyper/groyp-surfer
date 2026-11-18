@@ -9,6 +9,8 @@ struct HistoryPage: View {
     var body: some View {
         BrowserPageFrame(title: "History", searchPrompt: "Search history", query: $query) {
             if let history = store.history {
+                Button("Import from Chrome…") { store.importFromBrowser() }
+                    .buttonStyle(SettingsButtonStyle())
                 ClearHistoryMenu(store: store, history: history)
             }
         } content: {

@@ -68,6 +68,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if isMain, let security = host?.security {
                 Self.applySecurity(security, to: preferences, for: page)
             }
+            if isMain, let host, let site = SiteHost.key(for: page), !host.sitePolicy(for: site).allowsJavaScript {
+                preferences.allowsContentJavaScript = false
+            }
             if isMain, let host {
                 Fingerprinting.apply(host.protectsFingerprinting, to: preferences)
                 Fingerprinting.applyFonts(host.protectsFingerprinting, to: webView.configuration.preferences)
@@ -266,6 +269,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         lastReplacement = nil
         tab?.noteMainFramePainted()
         tab?.noteNavigationFinished()
+        tab?.isShowingPDF = PDFMarkupSession.isDisplayingPDF(webView)
         tab?.refreshFavicon()
         tab?.refreshLoginFormState()
         if let tab { host?.pageDidFinishLoading(tab) }
@@ -432,6 +436,32 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 decisionHandler(.deny)
             }
         }
+    }
+
+    /// Screen sharing (getDisplayMedia). WebKit's delegate method for it is private; without it every
+    /// request is refused. Always asks, as Chrome does. See ScreenSharing.swift.
+    @objc(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:)
+    func webView(_ webView: WKWebView, requestDisplayCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, withSystemAudio: Bool,
+                 decisionHandler: @escaping (Int) -> Void) {
+        guard let host else { decisionHandler(ScreenSharing.Decision.deny.rawValue); return }
+        let site = Self.describe(origin)
+        if host.security.blockDeviceAccess {
+            host.noteSecurityBlock(.deviceAccess("your screen", site: site))
+            decisionHandler(ScreenSharing.Decision.deny.rawValue)
+            return
+        }
+        host.prompter.choose(title: ScreenSharing.title(site: site),
+                             message: ScreenSharing.message(systemAudio: withSystemAudio),
+                             options: ScreenSharing.options) { index in
+            decisionHandler(ScreenSharing.decision(forOption: index).rawValue)
+        }
+    }
+
+    /// Camera, microphone or screen capture started or stopped on this page (private delegate method).
+    @objc(_webView:mediaCaptureStateDidChange:)
+    func webView(_ webView: WKWebView, mediaCaptureStateDidChange state: UInt) {
+        tab?.isSharingScreen = ScreenSharing.isSharing(webView)
     }
 
     @available(macOS 27.0, *)

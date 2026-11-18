@@ -218,6 +218,12 @@ struct BrowserCommands: Commands {
             Divider()
             Button("Import Bookmarks…") { store?.importBookmarks() }
                 .disabled(store?.bookmarks == nil)
+            Menu("Import History and Bookmarks From") {
+                ForEach(ChromiumImport.Browser.all) { browser in
+                    Button("\(browser.name)…") { store?.importFromBrowser(browser) }
+                }
+            }
+            .disabled(store?.bookmarks == nil && store?.history == nil)
             Button("Export Bookmarks…") { store?.exportBookmarks() }
                 .disabled(store?.bookmarks == nil)
             Divider()

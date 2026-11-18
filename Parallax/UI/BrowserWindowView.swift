@@ -152,6 +152,10 @@ struct ContentArea: View {
                     .transition(.opacity)
             }
 
+            if let markup = tab.pdfMarkup, tab.internalPage == nil, !tab.isStartPage {
+                PDFMarkupOverlay(store: store, tab: tab, session: markup)
+            }
+
             Group {
                 if tab.isStartPage {
                     StartPageView(store: store, settings: store.settings)

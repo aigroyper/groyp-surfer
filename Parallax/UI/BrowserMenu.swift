@@ -437,6 +437,7 @@ private struct BookmarksMenuPage: View {
                        .panelTop, "⇧⌘B") { store.toggleBookmarksBar() }
                 action("Bookmark Manager", .folder, "⌥⌘B") { store.showBookmarks() }
                 action("Import Bookmarks…", .download, nil) { store.importBookmarks() }
+                action("Import from Chrome…", .importFile, nil) { store.importFromBrowser() }
                 divider
                 Text("Bookmarks")
                     .font(.ui(TypeScale.caption, .semibold))

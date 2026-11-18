@@ -116,6 +116,37 @@ final class HistoryStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Merges visits from another browser. A page already here keeps the newer visit time, the larger
+    /// visit count, and its title unless it has none. Importing the same history twice adds nothing.
+    /// The newest 2,000 pages are kept, as for visits made here. Returns how many pages were new.
+    @discardableResult
+    func importEntries(_ imported: [HistoryEntry]) -> Int {
+        var index: [String: Int] = [:]
+        for (i, entry) in entries.enumerated() { index[entry.url.absoluteString] = i }
+        var added = 0
+        for item in imported {
+            guard let url = SessionStore.sanitize(item.url) else { continue }
+            let key = url.absoluteString
+            if let i = index[key] {
+                entries[i].visitCount = max(entries[i].visitCount, item.visitCount)
+                if item.lastVisit > entries[i].lastVisit { entries[i].lastVisit = item.lastVisit }
+                if entries[i].title.isEmpty { entries[i].title = item.title }
+            } else {
+                index[key] = entries.count
+                entries.append(HistoryEntry(url: url, title: item.title, visitCount: max(1, item.visitCount), lastVisit: item.lastVisit))
+                added += 1
+            }
+        }
+        if entries.count > 2_000 {
+            let before = entries.count
+            entries.sort { $0.lastVisit > $1.lastVisit }
+            entries.removeLast(entries.count - 2_000)
+            added = max(0, added - (before - entries.count))
+        }
+        scheduleSave()
+        return added
+    }
+
     func suggestions(matching query: String, limit: Int = 8) -> [HistoryEntry] {
         HistoryRank.suggestions(entries, matching: query, limit: limit)
     }

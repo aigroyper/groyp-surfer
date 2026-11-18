@@ -44,6 +44,16 @@ enum Lucide: String, CaseIterable, Sendable {
     case history
     case pencil
     case squarePen = "square-pen"
+    case highlighter
+    case underline
+    case strikethrough
+    case mousePointer = "mouse-pointer"
+    case stickyNote = "sticky-note"
+    case penLine = "pen-line"
+    case eraser
+    case redo = "redo-2"
+    case monitorUp = "monitor-up"
+    case importFile = "import"
     case trash = "trash-2"
     case copy
     case scissors

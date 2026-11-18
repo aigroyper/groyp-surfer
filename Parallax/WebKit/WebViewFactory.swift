@@ -105,6 +105,8 @@ enum WebCapability {
         setFlag("setAllowsPictureInPictureMediaPlayback:", on: configuration)
         // Adds Inspect Element to the right-click menu and lets the in-app inspector open.
         setFlag("_setDeveloperExtrasEnabled:", on: configuration.preferences)
+        // getDisplayMedia() (screen sharing). Each request still asks: see ScreenSharing.swift.
+        setFlag("_setScreenCaptureEnabled:", on: configuration.preferences)
     }
 
     private static func setFlag(_ selector: String, on object: NSObject) {

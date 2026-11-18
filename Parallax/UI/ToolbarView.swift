@@ -33,6 +33,14 @@ struct ToolbarView: View {
             DownloadsButton(store: store, downloads: downloads)
             ExtensionToolbarItems(store: store, tab: tab)
             ToolbarDivider()
+            if tab.isSharingScreen {
+                StopSharingButton(tab: tab)
+            }
+            if onPage, tab.isShowingPDF || tab.pdfMarkup != nil {
+                ChromeButton(symbol: .highlighter, help: tab.pdfMarkup != nil ? "Close Annotate" : "Annotate this PDF") {
+                    store.togglePDFMarkup()
+                }
+            }
             if onPage, tab.readerAvailable || tab.readerArticle != nil {
                 ChromeButton(symbol: tab.readerArticle != nil ? .bookOpenCheck : .bookOpenText,
                              help: tab.readerArticle != nil ? "Hide Reader (⇧⌘R)" : "Show Reader (⇧⌘R)") {
@@ -49,6 +57,33 @@ struct ToolbarView: View {
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
         }
+    }
+}
+
+/// Shown while the page shares the screen or a window. Click to stop, as in Chrome.
+private struct StopSharingButton: View {
+    @ObservedObject var tab: BrowserTab
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            ScreenSharing.stop(tab.webView) { tab.isSharingScreen = ScreenSharing.isSharing(tab.webView) }
+        } label: {
+            HStack(spacing: 5) {
+                Icon(.monitorUp, size: 13)
+                Text("Stop sharing").font(.ui(TypeScale.footnote, .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Theme.controlShape.fill(Theme.danger.opacity(hovering ? 1 : 0.85)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("This page is sharing your screen. Click to stop.")
+        .accessibilityLabel("Stop sharing your screen")
+        .padding(.horizontal, 2)
     }
 }
 

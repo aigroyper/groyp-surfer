@@ -228,6 +228,13 @@ struct SiteInfoPanel: View {
                 .font(.ui(TypeScale.footnote))
                 .accessibilityLabel("Autoplay with sound: \(autoplayLabel(policy.autoplay))")
             }
+            rowLayout(symbol: .code, title: "JavaScript",
+                      detail: policy.allowsJavaScript ? nil : "Off: this site’s scripts don’t run.") {
+                SquareSwitch(isOn: Binding(
+                    get: { sites.policy(for: host).allowsJavaScript },
+                    set: { sites.setJavaScript($0, host: host); needsReload = true }
+                ), label: "JavaScript on \(host)")
+            }
             if tab.url?.scheme?.lowercased() == "http" || policy.allowHTTP {
                 rowLayout(symbol: .network, title: "Allow HTTP",
                           detail: "Don’t upgrade this site to HTTPS.") {
@@ -274,7 +281,7 @@ struct SiteInfoPanel: View {
     }
 
     private var hasCustomPermissions: Bool {
-        SitePermissionRow.allCases.contains { $0.choice(in: policy) != .ask }
+        SitePermissionRow.allCases.contains { $0.choice(in: policy) != .ask } || !policy.allowsJavaScript
     }
 
     private func set(_ choice: SiteChoice, for row: SitePermissionRow) {
@@ -289,6 +296,7 @@ struct SiteInfoPanel: View {
 
     private func resetPermissions() {
         for row in SitePermissionRow.allCases { set(.ask, for: row) }
+        if !sites.policy(for: host).allowsJavaScript { sites.setJavaScript(true, host: host); needsReload = true }
     }
 
     // MARK: Cookies and site data

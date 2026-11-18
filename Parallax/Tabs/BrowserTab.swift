@@ -57,6 +57,12 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published var readerArticle: ReaderArticle?
     /// This page looks like an article, so the address bar offers Reader.
     @Published var readerAvailable = false
+    /// The page is sharing the screen or a window (getDisplayMedia). The toolbar shows Stop sharing.
+    @Published var isSharingScreen = false
+    /// WebKit's PDF viewer is showing this page, so the toolbar offers Annotate.
+    @Published var isShowingPDF = false
+    /// Annotate is open over the PDF (PDFMarkupOverlay). Nil when closed.
+    @Published var pdfMarkup: PDFMarkupSession?
     /// The page was unloaded to save memory (Chrome's Memory Saver). Selecting the tab reloads it.
     @Published private(set) var isAsleep = false
     /// When this tab was last the selected one. Idle tabs go to sleep after a while.
@@ -266,6 +272,8 @@ final class BrowserTab: ObservableObject, Identifiable {
         hoveredLink = nil
         if readerArticle != nil { readerArticle = nil }
         if readerAvailable { readerAvailable = false }
+        if isShowingPDF { isShowingPDF = false }
+        if pdfMarkup != nil { pdfMarkup = nil }
     }
 
     func setHoveredLink(_ link: String?) {

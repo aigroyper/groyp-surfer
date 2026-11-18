@@ -45,6 +45,12 @@ import WebKit
 ///                      – an assistant turn without a model: the tabs it opens, works in, and closes
 ///   extload:<path> | extlist | extaction:<n> | extpopup | extoptions:<n> | extremove:<n> | extenable:<n>,<on|off> | extscan
 ///                      – web extensions (scripted runs keep their own extension list)
+///   sitejs:<host>,<on|off> – per-site JavaScript (saved; turn it on again)
+///   pdfmarkup | pdftool:<tool> | pdfmark:<tool>,<text> | pdfnote:<x>,<y>,<text> | pdfundo | pdfsave:<path> | pdfstate | pdfdone
+///                      – Annotate on a PDF tab
+///   importbrowser:<folder>[,<profile n>] | historycount – import from a Chromium folder the app can read
+///   sheetbutton:<title> | sheettext:<text> – press a button / type into the field of the sheet on screen
+///   sharestate         – log the tab's screen-sharing state
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -302,6 +308,9 @@ enum DebugAutomation {
                 case "editgroup": store.editingGroupID = store.groups.first?.id
                 case "share": log("  services=\(store.shareServices.map(\.menuItemTitle)) url=\(store.shareableURL?.absoluteString ?? "nil")")
                 case "reader": store.toggleReader()
+                case "sitejs", "pdfmarkup", "pdftool", "pdfmark", "pdfnote", "pdfundo", "pdfsave", "pdfstate", "pdfdone",
+                     "importbrowser", "historycount", "sheetbutton", "sheettext", "sharestate", "hit", "pdfwhere":
+                    await runGaps(cmd, arg, store: store)
                 case "readerstate": log("  available=\(store.selectedTab?.readerAvailable ?? false) article=\(store.selectedTab?.readerArticle.map { "\($0.title) words=\($0.wordCount)" } ?? "nil")")
                 case "snapwebs":
                     func webs(_ v: NSView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(webs) }
@@ -667,7 +676,7 @@ enum DebugAutomation {
 
         // WKWebView content is rendered out-of-process; composite its own snapshot on top.
         if let web = findVisibleWebView(in: content), let snap = try? await web.takeSnapshot(configuration: nil),
-           !isCovered(web) {
+           !isCovered(web), !hasMarkupView(content) {
             let frame = web.convert(web.bounds, to: content)
             image.lockFocus()
             snap.draw(in: content.isFlipped ? NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
@@ -704,6 +713,11 @@ enum DebugAutomation {
     }
 
     /// The start page / error page overlays cover the web view; don't paint over them.
+    /// Annotate's PDFKit view sits over the page, so the page snapshot must not be drawn on top of it.
+    private static func hasMarkupView(_ view: NSView) -> Bool {
+        view is MarkupPDFView || view.subviews.contains { hasMarkupView($0) }
+    }
+
     private static func isCovered(_ web: WKWebView) -> Bool {
         web.url == nil
     }

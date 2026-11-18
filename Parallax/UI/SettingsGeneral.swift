@@ -73,7 +73,7 @@ struct SitesSettings: View {
         let hosts = sites.customizedHosts
         let current = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL)
         SettingsCard(title: "Sites",
-                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
+                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, JavaScript, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
             if let host = current {
                 let popups = sites.policy(for: host).popups
                 SettingsRow(title: host, detail: "Popups on this site") {
@@ -83,6 +83,13 @@ struct SitesSettings: View {
                         Button("Block") { store.setPopups(.deny, host: host) }
                     }
                     .font(.ui(TypeScale.footnote))
+                }
+                RowDivider()
+                SettingsRow(title: "JavaScript", detail: "Let this site run its scripts. Turn it off and the page reloads without them.") {
+                    SquareSwitch(isOn: Binding(
+                        get: { sites.policy(for: host).allowsJavaScript },
+                        set: { sites.setJavaScript($0, host: host); store.reloadSite(host) }
+                    ), label: "JavaScript on \(host)")
                 }
                 RowDivider()
                 SettingsRow(title: "Allow HTTP", detail: "Leave this site on plain HTTP. An address you type as http:// already stays on HTTP.") {
@@ -158,6 +165,7 @@ struct SitesSettings: View {
         if abs(policy.zoom - 1) > 0.01 { parts.append("Zoom \(Int((policy.zoom * 100).rounded()))%") }
         if policy.audioMuted { parts.append("Muted") }
         if policy.allowHTTP { parts.append("HTTP allowed") }
+        if !policy.allowsJavaScript { parts.append("JavaScript off") }
         return parts.joined(separator: " · ")
     }
 }
