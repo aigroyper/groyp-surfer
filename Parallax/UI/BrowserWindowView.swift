@@ -42,7 +42,8 @@ struct BrowserWindowView: View {
                                 Theme.window.frame(width: panelWidth)
                             }
                             AssistantPanel(store: store, tab: tab,
-                                           hidden: store.isSettingsVisible || store.isAssistantPageVisible)
+                                           hidden: store.isSettingsVisible || store.isAssistantPageVisible,
+                                           available: geo.size.width)
                                 // Each column task is its own session; showing another one rebuilds the column.
                                 .id(store.assistant.taskKey)
                                 .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)

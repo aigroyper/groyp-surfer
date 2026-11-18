@@ -163,10 +163,12 @@ struct PanelModelButton: View {
             HStack(spacing: 6) {
                 PanelMenuIcon.backend(settings.assistantBackend).view
                     .frame(width: 18, height: 18)
+                // Shrinks with a trailing ellipsis when the column is narrow, instead of pushing
+                // the composer wider than the card.
                 Text(chipLabel)
                     .font(.ui(TypeScale.footnote, .medium))
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.tail)
             }
             .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
             .padding(.horizontal, 9)

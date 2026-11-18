@@ -19,10 +19,15 @@ struct AssistantPanel: View {
     /// Commands and files replace the thread while this is on (PanelActivityView).
     @State private var showingActivity = false
 
-    init(store: TabStore, tab: BrowserTab, hidden: Bool = false) {
+    /// The width the column has to live in. A window narrower than the saved width plus its gaps
+    /// shrinks the card to fit instead of pushing it past the frame's edge.
+    var available: CGFloat = .infinity
+
+    init(store: TabStore, tab: BrowserTab, hidden: Bool = false, available: CGFloat = .infinity) {
         self.store = store
         self.tab = tab
         self.hidden = hidden
+        self.available = available
         self.panel = store.assistant
     }
 
@@ -41,8 +46,10 @@ struct AssistantPanel: View {
         CGFloat(settings.assistantPanelWidth) + inset * 2
     }
 
-    private var cardWidth: CGFloat { CGFloat(store.settings.assistantPanelWidth) }
-    private var outerWidth: CGFloat { Self.outerWidth(store.settings) }
+    private var cardWidth: CGFloat {
+        max(0, min(CGFloat(store.settings.assistantPanelWidth), available - Self.inset * 2))
+    }
+    private var outerWidth: CGFloat { cardWidth + Self.inset * 2 }
 
     /// The pointer is over the resize edge, or a drag on it is running. Shows the grip.
     @State private var edgeHovered = false
@@ -71,6 +78,8 @@ struct AssistantPanel: View {
     /// The column as a rounded card, following the theme's corner radius.
     private var card: some View {
         column
+            // Pinned to the card's width, so no row inside can push the card past its edge.
+            .frame(width: cardWidth)
             .clipShape(Theme.panelShape)
             .overlay(Theme.panelShape.strokeBorder(edgeDragging ? Theme.strokeStrong : Theme.stroke)
                 .allowsHitTesting(false))

@@ -157,7 +157,6 @@ struct PanelComposer: View {
             }
             PanelModeToggle(panel: panel)
             Spacer(minLength: Theme.Space.xs)
-            PanelUsageButton(settings: settings, panel: panel)
             PanelModelButton(store: store, settings: settings, panel: panel)
             sendButton
         }
