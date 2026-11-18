@@ -85,11 +85,16 @@ struct PanelTranscriptView: View {
     /// The question reads as the turn's title, with a hairline marker on the left.
     private func userBubble(_ item: PanelTranscript.Item) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            SelectableText(
-                attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
-                fillsWidth: true,
-                onOpenLink: openPanelLink
-            )
+            if !item.text.isEmpty {
+                SelectableText(
+                    attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
+                    fillsWidth: true,
+                    onOpenLink: openPanelLink
+                )
+            }
+            if !item.thumbnails.isEmpty {
+                sentImages(item.thumbnails)
+            }
             if !item.attachments.isEmpty {
                 attachmentChips(item.attachments)
             }
@@ -102,7 +107,25 @@ struct PanelTranscriptView: View {
         .id(item.id)
     }
 
-    /// What went with the question: one chip per image or file, by name.
+    /// The pictures that went with the question, as square previews.
+    private func sentImages(_ images: [PanelTranscript.SentImage]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.base, style: .continuous)
+        return FlowRow(spacing: 6) {
+            ForEach(Array(images.enumerated()), id: \.offset) { _, sent in
+                Image(nsImage: sent.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: 72, height: 72)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(Theme.stroke))
+                    .help(sent.name)
+                    .accessibilityLabel("Image: \(sent.name)")
+            }
+        }
+    }
+
+    /// What went with the question: one chip per file (and per image without a preview), by name.
     private func attachmentChips(_ names: [String]) -> some View {
         FlowRow(spacing: 6) {
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in
@@ -117,7 +140,7 @@ struct PanelTranscriptView: View {
                 .padding(.horizontal, 8)
                 .frame(height: 22)
                 .frame(maxWidth: 220)
-                .background(Capsule().fill(Theme.surfaceRaised))
+                .background(Theme.controlShape.fill(Theme.surfaceRaised))
             }
         }
     }

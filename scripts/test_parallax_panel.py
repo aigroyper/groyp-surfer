@@ -391,6 +391,8 @@ def test_openai_stream_assembles_text_and_a_tool():
 class LocalHandler(BaseHTTPRequestHandler):
     mode = "tools"
     seen = None
+    # Ollama's /api/show capabilities. None answers 404, like a server that isn't Ollama.
+    capabilities = None
 
     def do_GET(self):
         if self.path != "/v1/models":
@@ -401,6 +403,12 @@ class LocalHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
+        if self.path == "/api/show":
+            if self.capabilities is None:
+                self.send_error(404)
+            else:
+                self._json({"license": "x" * 100_000, "capabilities": self.capabilities})
+            return
         self.seen["auth"] = self.headers.get("Authorization")
         self.seen["bodies"].append(body)
         if self.mode == "reject-tools" and body.get("tools"):
@@ -556,6 +564,49 @@ def test_local_turn_runs_one_tool_round():
         if proc:
             stop_proc(proc)
         subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
+
+
+def run_image_turn(capabilities):
+    private = Path(os.environ["TMPDIR"]) / f"px-panel-vision-{os.getpid()}-{capabilities is None}-{bool(capabilities)}"
+    private.mkdir(parents=True)
+    seen = {"auth": None, "bodies": []}
+    LocalHandler.mode = "plain"
+    LocalHandler.seen = seen
+    LocalHandler.capabilities = capabilities
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LocalHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proc = None
+    image = "A" * 400
+    try:
+        proc, status = start_panel(private)
+        events = exchange(status["port"], [{
+            "type": "turn", "id": "t1", "backend": "local", "session": "", "text": "what is this?",
+            "token": status["token"], "endpoint": f"http://127.0.0.1:{port}/v1", "model": "qwen",
+            "images": [image],
+        }], reply_tool=False)
+        return events, seen["bodies"][0]["messages"][-1]["content"]
+    finally:
+        LocalHandler.capabilities = None
+        server.shutdown()
+        if proc:
+            stop_proc(proc)
+        subprocess.run(["/bin/rm", "-rf", str(private)], check=False)
+
+
+def test_local_images_go_to_vision_models_and_servers_that_dont_say():
+    for capabilities in (["completion", "vision"], None):
+        events, content = run_image_turn(capabilities)
+        assert isinstance(content, list), content
+        assert any(part.get("type") == "image_url" for part in content)
+        assert not any("can't see images" in (event.get("delta") or "") for event in events)
+
+
+def test_local_text_only_model_is_told_and_gets_no_images():
+    events, content = run_image_turn(["completion", "tools"])
+    assert isinstance(content, str), content
+    assert "can't see images" in content and "what is this?" in content
+    assert any("qwen can't see images" in (event.get("delta") or "") for event in events)
 
 
 def test_local_retries_when_tools_are_rejected():

@@ -40,9 +40,9 @@ extension TabStore {
     /// Sends the column composer. Shared page content is added in `sendToPanel`.
     func sendPanelDraft() {
         guard !assistant.busy else { return }
-        guard !assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // A picture on its own is a question too ("what's this?"), so an empty draft sends when something is attached.
+        guard assistant.canSendDraft else { return }
         let text = assistant.takeDraft()
-        guard !text.isEmpty else { return }
         sendToPanel(question: text, verbatim: false, attachments: assistant.takeAttachments())
     }
 
@@ -119,7 +119,11 @@ extension TabStore {
         let mode = assistant.mode
         Task {
             var body = PanelAttachments.outbound(question: question, attachments: attachments)
-            var images = PanelAttachments.images(attachments)
+            // A small on-device model spends seconds and memory per image tile, so local turns get smaller pictures.
+            let local = settings.assistantBackend == "local"
+            let attached = local ? PanelAttachments.images(attachments).map(PanelAttachments.forLocalModel)
+                                 : PanelAttachments.images(attachments)
+            var images = attached
             if !verbatim, shared, let tab {
                 let key = "\(tab.id.uuidString)|\(tab.displayURL?.absoluteString ?? "")"
                 let fresh = assistant.briefedTabKey != key
@@ -140,11 +144,15 @@ extension TabStore {
                 assistant.briefedMode = mode
             }
             var outbound = AssistantPreamble.outbound(template: template, message: body, first: first, context: context)
-            if images.count > PanelAttachments.images(attachments).count {
+            if images.count > attached.count {
                 outbound += "\n\nA screenshot of this tab is attached first."
             }
             assistant.beginTurn(display: question, outbound: outbound, verbatim: verbatim, images: images,
-                                attachmentNames: attachments.map(\.name))
+                                attachmentNames: attachments.filter { !$0.isImage || $0.thumbnail == nil }.map(\.name),
+                                thumbnails: attachments.compactMap { item in
+                                    guard item.isImage, let thumb = item.thumbnail else { return nil }
+                                    return PanelTranscript.SentImage(name: item.name, image: thumb)
+                                })
         }
     }
 

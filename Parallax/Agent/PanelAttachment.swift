@@ -60,6 +60,11 @@ enum PanelAttachments {
     static let totalTextLimit = 120_000
     /// Longest edge an image is scaled down to before encoding.
     static let maxEdge: CGFloat = 1568
+    /// Longest edge for on-device models. A 2B vision model on an 8 GB Mac reads ~1000 px
+    /// about as well as 1568 px, with roughly half the image tokens and memory.
+    static let localMaxEdge: CGFloat = 1024
+    /// Base64 characters per image for on-device models.
+    static let localImageBudget = 120_000
 
     /// What the open panel offers. Anything else that decodes as UTF-8 text is also accepted.
     static let openTypes: [UTType] = [.image, .pdf, .text, .sourceCode, .json, .xml, .commaSeparatedText, .data]
@@ -90,6 +95,14 @@ enum PanelAttachments {
         return PanelAttachment(name: name, kind: .image(encoded), thumbnail: thumbnail(image))
     }
 
+    /// Re-encodes an attached image for an on-device model. Already small images pass through unchanged.
+    static func forLocalModel(_ base64: String) -> String {
+        guard let data = Data(base64Encoded: base64), let image = NSImage(data: data),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return base64 }
+        if CGFloat(max(cg.width, cg.height)) <= localMaxEdge && base64.count <= localImageBudget { return base64 }
+        return jpegBase64(image, budget: localImageBudget, maxEdge: localMaxEdge) ?? base64
+    }
+
     static func file(name: String, text: String) -> PanelAttachment {
         let truncated = text.count > textLimit
         let body = truncated ? String(text.prefix(textLimit)) : text
@@ -106,7 +119,7 @@ enum PanelAttachments {
     }
 
     /// Scales to `maxEdge`, then lowers quality and size until the base64 fits `budget`.
-    static func jpegBase64(_ image: NSImage, budget: Int) -> String? {
+    static func jpegBase64(_ image: NSImage, budget: Int, maxEdge: CGFloat = PanelAttachments.maxEdge) -> String? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         var edge = min(maxEdge, CGFloat(max(cg.width, cg.height)))
         for _ in 0..<6 {
@@ -154,7 +167,7 @@ enum PanelAttachments {
     /// The question followed by each attached file, fenced so the model can tell them apart.
     /// Files past `totalTextLimit` are named but not included.
     static func outbound(question: String, attachments: [PanelAttachment]) -> String {
-        var parts = [question]
+        var parts = question.isEmpty ? [] : [question]
         var used = 0
         for attachment in attachments {
             guard case .text(let text, let truncated) = attachment.kind else { continue }
@@ -170,7 +183,11 @@ enum PanelAttachments {
         let images = attachments.filter(\.isImage).count
         if images > 0 {
             parts.append(images == 1 ? "An image is attached." : "\(images) images are attached.")
+            if question.isEmpty {
+                parts.append("The person sent \(images == 1 ? "it" : "them") without a question. Say briefly what you see, and ask what they want to know if it isn't clear.")
+            }
         }
+        if parts.isEmpty { parts.append("(See the attached file.)") }
         return parts.joined(separator: "\n\n")
     }
 

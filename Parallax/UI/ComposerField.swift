@@ -175,11 +175,19 @@ final class ComposerTextView: NSTextView {
             onPasteFiles?(urls)
             return
         }
-        if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) {
+        if Self.pastesAsImage(text: board.string(forType: .string)), let image = NSImage(pasteboard: board) {
             onPasteImage?(image)
             return
         }
         super.paste(sender)
+    }
+
+    /// "Copy Image" in a browser puts the picture and its address on the pasteboard. That is an image paste;
+    /// copied prose that happens to include a picture is a text paste.
+    static func pastesAsImage(text: String?) -> Bool {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return true }
+        guard !text.contains(where: \.isWhitespace), let url = URL(string: text) else { return false }
+        return ["http", "https", "data", "blob", "file"].contains(url.scheme?.lowercased() ?? "")
     }
 
     override func cancelOperation(_ sender: Any?) {

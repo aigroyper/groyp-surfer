@@ -714,6 +714,36 @@ def start_ollama(base, key, wait=30, popen=subprocess.Popen, sleep=time.sleep):
         return "Ollama didn't start in time."
 
 
+_vision_cache = {}
+
+
+def local_vision(base, model, key):
+    """True or False when the server says whether the model takes images (Ollama's /api/show
+    capabilities), None when it can't tell (another OpenAI-compatible server), so images are sent."""
+    cache_key = (base, model)
+    if cache_key in _vision_cache:
+        return _vision_cache[cache_key]
+    root = base[:-len("/v1")] if base.endswith("/v1") else base
+    answer = None
+    try:
+        conn, resp = local_open("POST", root + "/api/show", {"model": model}, key, 5)
+        try:
+            # The reply carries the license and template, which can run past local_json's 64 KB.
+            raw = resp.read(4 * 1024 * 1024)
+            status = resp.status
+        finally:
+            conn.close()
+        if status == 200:
+            caps = json.loads(raw.decode("utf-8", "replace")).get("capabilities")
+            if isinstance(caps, list):
+                answer = "vision" in caps
+    except (LocalFailure, OSError, http.client.HTTPException, ValueError, AttributeError):
+        answer = None
+    if answer is not None:
+        _vision_cache[cache_key] = answer
+    return answer
+
+
 def unload_local(base, model, key):
     """Ask Ollama to drop the model from memory now. Other servers answer 404, which is fine."""
     root = base[:-len("/v1")] if base.endswith("/v1") else base
@@ -1569,7 +1599,16 @@ class Bridge:
                 emit({"type": "error", "text": problem + " Open the Ollama app, then try again."})
                 return
         session, messages = self.load_chat(msg.get("session") or "")
-        messages.append({"role": "user", "content": local_user_content(text, turn_images(msg))})
+        images = turn_images(msg)
+        if images and local_vision(base, model, key) is False:
+            # Sending pictures to a text-only model fails the turn or gets a made-up answer. Say so instead.
+            count = len(images)
+            emit({"type": "text", "delta": f"{model} can't see images, so the {'image was' if count == 1 else f'{count} images were'} "
+                  "not sent. Pick a vision model (one whose Ollama page lists vision) to ask about pictures.\n\n"})
+            text = str(text) + (f"\n\n(The person attached {count} image{'' if count == 1 else 's'}, but you can't see "
+                                "images. Don't guess what they show; answer from the text only.)")
+            images = []
+        messages.append({"role": "user", "content": local_user_content(text, images)})
         holder = LocalCall()
         with self.lock:
             self.locals[turn_id] = holder

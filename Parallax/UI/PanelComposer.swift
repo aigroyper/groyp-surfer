@@ -17,9 +17,7 @@ struct PanelComposer: View {
     @State private var fieldHeight: CGFloat = 28
     @State private var dropTargeted = false
 
-    private var canSend: Bool {
-        !panel.busy && !panel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var canSend: Bool { panel.canSendDraft }
 
     private var plusOpen: Bool { panel.openMenu == .plus }
 
@@ -338,6 +336,9 @@ private struct PanelAttachmentTile: View {
         RoundedRectangle(cornerRadius: Theme.Radius.base, style: .continuous)
     }
 
+    /// Round on rounded themes, square on square ones.
+    private var removeShape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.base > 0 ? 9 : 0) }
+
     var body: some View {
         Group {
             if item.isImage {
@@ -379,12 +380,12 @@ private struct PanelAttachmentTile: View {
                 Icon(.x, size: 11)
                     .foregroundStyle(Theme.text)
                     .frame(width: 18, height: 18)
-                    .background(Circle().fill(Theme.window.opacity(0.9)))
-                    .overlay(Circle().strokeBorder(Theme.strokeStrong))
+                    .background(removeShape.fill(hovering ? Theme.window : Theme.window.opacity(0.85)))
+                    .overlay(removeShape.strokeBorder(hovering ? Theme.strokeStrong : Theme.stroke))
+                    .contentShape(removeShape)
             }
             .buttonStyle(.plain)
             .offset(x: 5, y: -5)
-            .opacity(hovering ? 1 : 0)
             .help("Remove \(item.name)")
             .accessibilityLabel("Remove \(item.name)")
         }

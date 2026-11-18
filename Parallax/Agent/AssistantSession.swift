@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 
@@ -20,8 +21,17 @@ struct PanelTranscript: Equatable {
         var verbatim: Bool = false
         /// Names of the images and files sent with this question. Not saved with the chat.
         var attachments: [String] = []
+        /// The images sent with this question, as small previews. Their names are not in `attachments`.
+        /// Not saved with the chat.
+        var thumbnails: [SentImage] = []
 
         var line: String { toolDetail.isEmpty ? toolName : "\(toolName) \(toolDetail)" }
+    }
+
+    /// A preview of an image that went with a question.
+    struct SentImage: Equatable {
+        var name: String
+        var image: NSImage
     }
 
     /// One exchange: the person's bubble, the browser actions it caused, and the reply.
@@ -81,11 +91,11 @@ struct PanelTranscript: Equatable {
     }
 
     mutating func appendUser(_ text: String, turn: String, model: String = "", effort: String = "", verbatim: Bool = false,
-                             attachments: [String] = []) {
+                             attachments: [String] = [], thumbnails: [SentImage] = []) {
         if spans[turn] == nil { spans[turn] = Span(started: Date()) }
         items.append(Item(
             id: "\(turn)-user", role: .user, text: text, turnID: turn,
-            model: model, effort: effort, verbatim: verbatim, attachments: attachments
+            model: model, effort: effort, verbatim: verbatim, attachments: attachments, thumbnails: thumbnails
         ))
     }
 
@@ -691,6 +701,11 @@ final class AssistantSession: ObservableObject {
         attachmentNotice = ""
     }
 
+    /// Text, or at least one attachment, and no turn running.
+    var canSendDraft: Bool {
+        !busy && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
+
     func takeAttachments() -> [PanelAttachment] {
         let taken = attachments
         attachments = []
@@ -961,7 +976,7 @@ final class AssistantSession: ObservableObject {
     }
 
     func beginTurn(display: String, outbound: String, verbatim: Bool = false, images: [String] = [],
-                   attachmentNames: [String] = []) {
+                   attachmentNames: [String] = [], thumbnails: [PanelTranscript.SentImage] = []) {
         let backend = settings.assistantBackend
         guard backend == "grok" || backend == "claude" || backend == "local" else { return }
         let id = UUID().uuidString
@@ -971,7 +986,7 @@ final class AssistantSession: ObservableObject {
             sessionID = ""
         }
         transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim,
-                              attachments: attachmentNames)
+                              attachments: attachmentNames, thumbnails: thumbnails)
         busy = true
         activeTurn = id
         refreshStatus()
