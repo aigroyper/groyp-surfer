@@ -459,7 +459,13 @@ def local_tools():
         if name not in LOCAL_TOOL_NAMES:
             continue
         # Small models fill every optional field; a stray ref or tab sends read_page nowhere.
-        drop = {"target", "ref"} if name == "read_page" else {"target"}
+        # index and tab read as "item number" to a 2B model; it works on the selected tab, and new_tab
+        # and select_tab change which one that is.
+        drop = {"target"}
+        if name == "read_page":
+            drop |= {"ref"}
+        if name not in ("select_tab", "close_tab"):
+            drop |= {"index", "tab"}
         props = {key: value for key, value in tool["function"]["parameters"]["properties"].items()
                  if key not in drop}
         built.append({
@@ -523,6 +529,69 @@ def tool_result_text(result):
     if len(text) > LOCAL_RESULT_LIMIT:
         text = text[:LOCAL_RESULT_LIMIT] + "…"
     return text
+
+
+# A small model sometimes says what it will do ("I will navigate to Amazon") and stops, or tells the
+# person to do it. Either way no tool ran; the bridge asks it once or twice to make the call.
+LOCAL_NUDGES = 2
+LOCAL_ACT_NUDGE = ("[Parallax: you described a step but did not call a tool, so nothing happened. "
+                   "Call the tool now (for example navigate, then read_page). Do not ask the person to do it.]")
+_PROMISE = re.compile(
+    r"\b(i will|i'll|let me|i am going to|i'm going to|i need to|first,? i|now i|next,? i)\b[^.!?\n]{0,80}?"
+    r"\b(navigate|open|go to|search|look|read|check|click|type|add|find|browse|visit|load|scroll|select)\b",
+    re.I)
+_DEFLECT = re.compile(
+    r"\b(please|you can|you could|you'll need to|you need to|you should|go ahead and)\b[^.!?\n]{0,40}?"
+    r"\b(navigate|open|go to|visit|search|click|add|browse)\b", re.I)
+
+
+def promised_action(text):
+    """True when a reply with no tool call promises a browser step or hands it to the person."""
+    tail = (text or "").strip()[-400:]
+    if not tail:
+        return False
+    return bool(_PROMISE.search(tail) or _DEFLECT.search(tail))
+
+
+_TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+
+
+def text_tool_calls(text, names):
+    """Tool calls a model wrote into its reply as <tool_call>{"name": ..., "arguments": {...}}</tool_call>
+    (qwen's own format) when the server didn't parse them. Only known tool names count."""
+    found = []
+    for index, match in enumerate(_TEXT_CALL.finditer(text or "")):
+        try:
+            obj = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        name = obj.get("name") if isinstance(obj, dict) else None
+        arguments = obj.get("arguments") if isinstance(obj, dict) else None
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                arguments = {}
+        if name in names:
+            found.append({"id": f"text-call-{index}", "name": name,
+                          "arguments": arguments if isinstance(arguments, dict) else {},
+                          "raw_arguments": json.dumps(arguments if isinstance(arguments, dict) else {})})
+    return found
+
+
+def local_alias(name, arguments):
+    """Tools small models invent, mapped to real ones: search -> a Google search, open -> navigate."""
+    args = arguments if isinstance(arguments, dict) else {}
+    known = {t["function"]["name"] for t in local_tools()}
+    if name in known:
+        return name, args
+    words = args.get("query") or args.get("q") or args.get("text") or ""
+    if name in ("search", "web_search", "google", "google_search", "search_web") and isinstance(words, str) and words.strip():
+        return "navigate", {"url": "https://www.google.com/search?q=" + urllib.parse.quote_plus(words.strip())}
+    target = args.get("url") or args.get("link") or ""
+    if name in ("open", "open_url", "goto", "go_to", "visit", "browse") and isinstance(target, str) and target:
+        return "navigate", {"url": target}
+    return name, args
 
 
 def local_arguments(name, arguments):
@@ -1459,7 +1528,9 @@ class Bridge:
             if holder.stopped:
                 return "stopped", [], "".join(content)
             return "ok", parser.tool_calls(), "".join(content)
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException, AttributeError, ValueError):
+            # Stop closes the socket under a blocked read; http.client then fails in odd ways
+            # (AttributeError on a None fp). That is a stop, not a crash.
             if holder.stopped:
                 return "stopped", [], ""
             raise
@@ -1505,6 +1576,7 @@ class Bridge:
         notice = ""
         allow = True
         rounds = 0
+        nudges = 0
         failures = {}
         effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
         try:
@@ -1522,6 +1594,9 @@ class Bridge:
                     emit({"type": "error", "text": str(exc)})
                     return
                 if kind == "stopped":
+                    # Keep the cut-off reply so the next message reads in order, and say it was stopped.
+                    messages.append({"role": "assistant",
+                                     "content": ((content or "").strip() + " [Stopped by the person before it finished. If their next message adds a detail, carry on with this task including it.]").strip()})
                     emit({"type": "done", "session": session})
                     return
                 if kind == "rejected":
@@ -1540,6 +1615,17 @@ class Bridge:
                 if kind == "error":
                     emit({"type": "error", "text": content or "The local server rejected the request."})
                     return
+                if allow and not calls and "<tool_call>" in (content or ""):
+                    calls = text_tool_calls(content, {t["function"]["name"] for t in local_tools()})
+                    if calls:
+                        content = _TEXT_CALL.sub("", content).strip()
+                if (allow and not calls and nudges < LOCAL_NUDGES and rounds < LOCAL_TOOL_ROUNDS
+                        and promised_action(content)):
+                    nudges += 1
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": LOCAL_ACT_NUDGE})
+                    emit({"type": "text", "delta": "\n\n"})
+                    continue
                 shown = (notice + content) if notice else content
                 notice = ""
                 entry = {"role": "assistant", "content": shown}
@@ -1566,6 +1652,7 @@ class Bridge:
                                 })
                                 continue
                             break
+                        call["name"], call["arguments"] = local_alias(call["name"], call["arguments"])
                         label, detail = tool_parts(call["name"], call["arguments"])
                         emit({"type": "tool", "name": label, "detail": detail, "state": "running"})
                         result = self.ask_app(

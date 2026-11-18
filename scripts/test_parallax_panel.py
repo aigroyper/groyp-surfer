@@ -787,6 +787,52 @@ def test_column_tools_never_mention_the_column_as_a_target():
     assert not {"grok_panel", "ask_grok", "read_grok"} & set(names)
 
 
+def test_local_promises_get_a_nudge_and_text_tool_calls_run():
+    panel = load_panel()
+    assert panel.promised_action("I will navigate to the Amazon search page for a non-electric toothbrush.")
+    assert panel.promised_action("Understood. Please go ahead and navigate to the item on Amazon using your browser.")
+    assert panel.promised_action("Let me search Amazon for that.")
+    assert not panel.promised_action("Here are three toothbrushes: A ($4), B ($5), C ($6). Let me know if you want more.")
+    assert not panel.promised_action("")
+    calls = panel.text_tool_calls('ok <tool_call>{"name": "navigate", "arguments": {"url": "https://a.com"}}</tool_call>',
+                                  {"navigate"})
+    assert calls and calls[0]["name"] == "navigate" and calls[0]["arguments"]["url"] == "https://a.com"
+    assert panel.text_tool_calls('<tool_call>{"name": "rm_rf", "arguments": {}}</tool_call>', {"navigate"}) == []
+
+
+def test_local_aliases_and_slim_page_tools():
+    panel = load_panel()
+    assert panel.local_alias("search", {"query": "good toothbrush"}) == (
+        "navigate", {"url": "https://www.google.com/search?q=good+toothbrush"})
+    assert panel.local_alias("open_url", {"url": "https://a.com"}) == ("navigate", {"url": "https://a.com"})
+    assert panel.local_alias("read_page", {"filter": "all"}) == ("read_page", {"filter": "all"})
+    tools = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in panel.local_tools()}
+    assert "index" not in tools["read_page"] and "tab" not in tools["click"]
+    assert "index" in tools["select_tab"]
+
+
+def test_local_turn_acts_after_a_promise():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    replies = [("ok", [], "I will navigate to Amazon."),
+               ("ok", [{"id": "c1", "name": "navigate", "arguments": {"url": "https://www.amazon.com/s?k=x"}, "raw_arguments": "{}"}], ""),
+               ("ok", [], "Done: here are the results.")]
+    seen = []
+
+    def fake_complete(base, model, key, messages, allow_tools, holder, emit, effort=""):
+        seen.append([m.get("content") for m in messages])
+        return replies.pop(0)
+
+    bridge.complete_local = fake_complete
+    called = []
+    bridge.ask_app = lambda name, args, timeout=120, stop_flag=None: called.append(name) or {"ok": True}
+    events = []
+    bridge.run_local({"endpoint": "http://127.0.0.1:11434", "model": "m", "text": "find x", "id": "t", "session": ""}, events.append)
+    assert called == ["navigate"]
+    assert panel.LOCAL_ACT_NUDGE in seen[1]
+    assert events[-1]["type"] == "done"
+
+
 if __name__ == "__main__":
     main()
 

@@ -211,6 +211,14 @@ final class AgentScrollTests: XCTestCase {
         XCTAssertTrue(markdown.contains("# Toothbrushes"), markdown)
         XCTAssertTrue(markdown.contains("- Soft bristles **$4.99**"), markdown)
 
+        _ = await pageString(webView, "document.querySelector('main').insertAdjacentHTML('beforeend', '<label><input type=checkbox id=human> I am human</label>'); 'ok'")
+        let fresh = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
+        let human = ref(line(fresh["view"] as? String ?? "", "I am human"))
+        let refused = await AgentActions.perform("click", ["ref": human], store: store, caller: .panel)
+        XCTAssertTrue((refused["error"] as? String ?? "").contains("CAPTCHA"), "\(refused)")
+        let unchecked = await pageString(webView, "String(document.getElementById('human').checked)")
+        XCTAssertEqual(unchecked, "false")
+
         let gone = await AgentActions.perform("click", ["ref": "ref_9999"], store: store, caller: .panel)
         XCTAssertTrue((gone["error"] as? String ?? "").contains("read_page again"), "\(gone)")
 

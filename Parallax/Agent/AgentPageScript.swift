@@ -105,6 +105,7 @@ enum AgentPageScript {
         try { el.scrollIntoView({block:"center", inline:"center", behavior:"instant"}); }
         catch (e) { el.scrollIntoView({block:"center", inline:"center"}); }
         const target = describe(el);
+        if (isHumanCheck(el)) return JSON.stringify({ok:false, error:"That is a human check (CAPTCHA). Ask the person to solve it, then read the page again."});
         flash(el);
         el.click();
         return JSON.stringify({ok:true, mode:"activate", ref: ref ? normalizeRef(ref) : "", target});
@@ -131,6 +132,7 @@ enum AgentPageScript {
         flash(el);
         // A radio button or checkbox: choosing it means checking it.
         if (el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox")) {
+          if (isHumanCheck(el)) return JSON.stringify({ok:false, error:"That is a human check (CAPTCHA). Ask the person to solve it, then read the page again."});
           if (!el.checked) el.click();
           return JSON.stringify({ok:true, ref: normalizeRef(\(jsString(ref))), target: describe(el), selected: describe(el), checked: el.checked});
         }
@@ -190,6 +192,7 @@ enum AgentPageScript {
           return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
         }
         if (el.tagName === "SELECT") return JSON.stringify({ok:false, error:"That is a dropdown. Use select_option with its ref."});
+        if (isHumanCheck(el)) return JSON.stringify({ok:false, error:"That is a human check (CAPTCHA). Ask the person to solve it, then read the page again."});
         // A wrapper (role=combobox div) holds the real input.
         if (!("value" in el) && !el.isContentEditable) {
           const inner = el.querySelector && el.querySelector("input, textarea, [contenteditable=true]");
@@ -492,6 +495,13 @@ enum AgentPageScript {
       const labels = el.labels && el.labels.length ? Array.from(el.labels).map((l) => l.innerText).join(" ") : "";
       const name = clean(el.getAttribute("aria-label") || labels || (field ? (el.getAttribute("placeholder") || el.getAttribute("title") || (el.type === "submit" || el.type === "button" ? el.value : "")) : (el.innerText || el.getAttribute("title") || ""))).slice(0, 60);
       return name ? role + ' "' + name.replace(/"/g, "'") + '"' : role;
+    }
+    // "I am human", "I'm not a robot", reCAPTCHA and friends: the person answers those, never the assistant.
+    function isHumanCheck(el) {
+      const text = (describe(el) + " " + (el.id || "") + " " + (typeof el.className === "string" ? el.className : "")).toLowerCase();
+      if (/captcha|not a robot|i am human|i'm human|verify (that )?you are (a )?human|are you a robot|cf-turnstile|hcaptcha/.test(text)) return true;
+      const frame = el.closest && el.closest("iframe[src*='captcha'], [class*='captcha'], [id*='captcha']");
+      return !!frame;
     }
     // A brief outline on the control being used, so the person can see what the assistant does.
     function flash(el) {
