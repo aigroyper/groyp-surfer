@@ -23,6 +23,9 @@ struct SecurityMeasures: Codable, Equatable {
     var blockClipboardRead = false
     /// WebKit's Lockdown Mode for pages: no JIT, WebAssembly, remote fonts and other risky features.
     var lockdownMode = false
+    /// Cookie consent banners are answered with "reject" or "only necessary", and hidden when
+    /// they offer no way to say no (`CookieBanners`).
+    var rejectCookieBanners = false
 
     init() {}
 
@@ -39,12 +42,16 @@ struct SecurityMeasures: Codable, Equatable {
         noJavaScriptOnHTTP = flag(.noJavaScriptOnHTTP)
         blockClipboardRead = flag(.blockClipboardRead)
         lockdownMode = flag(.lockdownMode)
+        rejectCookieBanners = flag(.rejectCookieBanners)
     }
+
+    /// How many switches there are, for "2 of 10 measures on".
+    static let count = 10
 
     /// How many switches are on.
     var enabledCount: Int {
         [blockDownloads, blockPopups, blockThirdPartyFrames, blockExternalApps, blockDeviceAccess,
-         httpsOnly, noJavaScriptOnHTTP, blockClipboardRead, lockdownMode].filter { $0 }.count
+         httpsOnly, noJavaScriptOnHTTP, blockClipboardRead, lockdownMode, rejectCookieBanners].filter { $0 }.count
     }
 
     // MARK: Decisions

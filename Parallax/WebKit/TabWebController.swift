@@ -33,6 +33,8 @@ protocol TabHost: AnyObject {
     var sendsGlobalPrivacyControl: Bool { get }
     /// Settings ▸ Advanced security measures for this window's profile.
     var security: SecurityMeasures { get }
+    /// Settings ▸ Privacy ▸ fingerprinting protection for this window's profile.
+    var protectsFingerprinting: Bool { get }
     /// Something an advanced security switch refused. Shows a short message.
     func noteSecurityBlock(_ block: SecurityBlock)
     /// The assistant is driving this tab: its pop-ups go to the assistant (`AgentDialogs`).
@@ -65,6 +67,10 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             MediaAutoplay.apply(preferences, allowSound: host?.allowsAudibleAutoplay(host: SiteHost.key(for: page)) ?? true)
             if isMain, let security = host?.security {
                 Self.applySecurity(security, to: preferences, for: page)
+            }
+            if isMain, let host {
+                Fingerprinting.apply(host.protectsFingerprinting, to: preferences)
+                Fingerprinting.applyFonts(host.protectsFingerprinting, to: webView.configuration.preferences)
             }
         }
         let replacement = pendingReplacement

@@ -221,6 +221,8 @@ final class BrowserSettings: ObservableObject {
 
     /// Send Global Privacy Control (`navigator.globalPrivacyControl` and `Sec-GPC: 1`). Per profile.
     @Published var sendGlobalPrivacyControl: Bool { didSet { defaults.set(sendGlobalPrivacyControl, forKey: Keys.gpc) } }
+    /// WebKit's Advanced Fingerprinting Protection and system fonts only (`Fingerprinting`). Per profile.
+    @Published var protectFingerprinting: Bool { didSet { defaults.set(protectFingerprinting, forKey: Keys.fingerprinting) } }
     /// WebKit's Intelligent Tracking Prevention, which also blocks third-party cookies. Per profile.
     @Published var preventCrossSiteTracking: Bool { didSet { defaults.set(preventCrossSiteTracking, forKey: Keys.crossSiteTracking) } }
     /// Sites may start video or audio with sound only after a click, unless allowed per site. Per profile.
@@ -336,6 +338,7 @@ final class BrowserSettings: ObservableObject {
         static let autofillAddresses = "settings.autofill.addresses"
         static let gpc = "settings.privacy.globalPrivacyControl"
         static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
+        static let fingerprinting = "settings.privacy.fingerprintingProtection"
         static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
         static let security = "settings.security.measures"
         static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
@@ -366,6 +369,7 @@ final class BrowserSettings: ObservableObject {
         restoreTabsOnLaunch = sharedBool(Keys.restore, true)
         sendGlobalPrivacyControl = bool(Keys.gpc, true)
         preventCrossSiteTracking = bool(Keys.crossSiteTracking, true)
+        protectFingerprinting = bool(Keys.fingerprinting, true)
         blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
         security = defaults.data(forKey: Keys.security)
             .flatMap { try? JSONDecoder().decode(SecurityMeasures.self, from: $0) } ?? SecurityMeasures()
@@ -588,7 +592,7 @@ final class BrowserSettings: ObservableObject {
     static let profileKeys: [String] = [
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
-        Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.blockAutoplaySound,
+        Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.fingerprinting, Keys.blockAutoplaySound,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 

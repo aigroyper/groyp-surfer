@@ -20,6 +20,9 @@ struct PrivacySettings: View {
             RowDivider()
             ToggleRow(title: "Send Global Privacy Control", isOn: $settings.sendGlobalPrivacyControl)
             RowDivider()
+            ToggleRow(title: "Protect against fingerprinting", isOn: $settings.protectFingerprinting,
+                      detail: "Safari’s fingerprinting protection. Sites get slightly altered canvas and audio readings, the window’s size instead of the screen’s, and only the fonts that come with macOS, so they can’t recognize this Mac across sites. Pages look the same. Applies on the next load.")
+            RowDivider()
             SettingsRow(title: "Always use secure connections", detail: "Addresses are upgraded to HTTPS. A site you allow on HTTP is listed under Sites.") {
                 Text("On").font(.ui(TypeScale.footnote, .semibold)).foregroundStyle(Theme.textSecondary)
             }

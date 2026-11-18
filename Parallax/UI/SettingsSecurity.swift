@@ -36,6 +36,12 @@ struct SecuritySettings: View {
                       detail: "Apple’s Lockdown Mode protections: no JavaScript JIT or WebAssembly, and fewer fonts and media formats. Pages are slower. Applies on the next load.")
         }
 
+        SettingsCard(title: "Cookie banners",
+                     footer: "Works on the common consent platforms (OneTrust, Cookiebot, Didomi, Quantcast, TrustArc, Usercentrics, Sourcepoint and others) and on banners that say “Reject all” or “Only necessary” in most European languages. The rules are built in; nothing is downloaded.") {
+            ToggleRow(title: "Reject cookie banners automatically", isOn: $settings.security.rejectCookieBanners,
+                      detail: "Presses “Reject all” or “Only necessary” for you. A banner with no way to say no is hidden instead, without accepting. To answer a site’s banner yourself, turn this off and reload. Applies on the next load.")
+        }
+
         SettingsCard(title: "Connections") {
             ToggleRow(title: "HTTPS only, no exceptions", isOn: $settings.security.httpsOnly,
                       detail: "Plain HTTP pages don’t load, even when typed or allowed for a site. Local addresses (localhost, 192.168.x.x, .local) still can.")
@@ -58,7 +64,7 @@ struct SecuritySettings: View {
 
         if settings.security.enabledCount > 0 {
             SettingsCard(title: "Reset") {
-                SettingsRow(title: "\(settings.security.enabledCount) of 9 measures on") {
+                SettingsRow(title: "\(settings.security.enabledCount) of \(SecurityMeasures.count) measures on") {
                     Button("Turn All Off") { settings.security = SecurityMeasures() }
                         .buttonStyle(SettingsButtonStyle())
                 }

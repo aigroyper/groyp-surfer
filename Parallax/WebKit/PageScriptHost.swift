@@ -47,6 +47,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
             settings.sendGlobalPrivacyControl,
             settings.security.blockClipboardRead, settings.security.blockThirdPartyFrames,
+            settings.security.rejectCookieBanners,
         ].map { $0 ? "1" : "0" }.joined() + "|" + settings.adBlockExceptions.joined(separator: ",")
         if key == appliedScriptKey { return }
         appliedScriptKey = key
@@ -62,6 +63,9 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         }
         if settings.security.blockClipboardRead {
             contentController.addUserScript(SecurityMeasures.clipboardScript)
+        }
+        if settings.security.rejectCookieBanners {
+            contentController.addUserScript(CookieBanners.pageScript)
         }
         if settings.blockYouTubeAds {
             contentController.addUserScript(YouTubeAdBlock.pageScript)
