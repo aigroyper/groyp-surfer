@@ -970,7 +970,12 @@ def result_target(payload, detail):
     if isinstance(payload, dict):
         target = payload.get("target")
         return str(target)[:80] if isinstance(target, str) and target else detail
-    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False) if payload else ""
+    if isinstance(payload, list):
+        # MCP content blocks: the result JSON is the text of a block, so read it as written
+        # (dumping the list would escape its quotes a second time).
+        text = "\n".join(str(block.get("text") or "") for block in payload if isinstance(block, dict))
+    else:
+        text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False) if payload else ""
     match = re.search(r'"target"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
     if not match:
         return detail

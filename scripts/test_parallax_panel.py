@@ -657,18 +657,10 @@ def test_turn_images_keep_order_within_count_and_size():
 
 
 def main():
-    test_argv_and_home_leave_the_user_server_alone()
-    test_tool_manifest_outside_the_allow_list_is_refused()
-    test_parser_appends_deltas_and_updates_a_tool()
-    test_ndjson_turn_delta_and_done()
-    test_panel_mcp_asks_the_bridge_to_run_the_tool()
-    test_local_endpoint_stays_on_this_mac()
-    test_openai_stream_assembles_text_and_a_tool()
-    test_local_turn_runs_one_tool_round()
-    test_local_retries_when_tools_are_rejected()
-    test_bridge_token_and_model_list()
-    test_mcp_tools_do_not_offer_eval()
-    test_turn_images_keep_order_within_count_and_size()
+    # Every test_ function in the file, in the order written, so a new test can't be left out.
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()
     print("ok")
 
 
