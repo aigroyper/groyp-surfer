@@ -267,6 +267,7 @@ private struct TabPill: View {
     var inSplit = false
     /// On screen as an unfocused pane of the split beside the selected tab.
     var splitShown = false
+    @ObservedObject private var watches = TabWatches.shared
     @State private var hovering = false
     /// Tracked apart from `hovering`: the title's drag handle reports an exit when the pointer
     /// moves onto the close button, and the tab should still count as hovered there.
@@ -287,6 +288,12 @@ private struct TabPill: View {
                             .foregroundStyle(Theme.accentInk)
                             .help("The assistant is working in this tab")
                             .accessibilityLabel("The assistant is working in this tab")
+                    }
+                    if watches.isWatching(tab.id) {
+                        Icon(.eye, size: 12)
+                            .foregroundStyle(Theme.accentInk)
+                            .help("Watched: " + watches.watches(on: tab.id).map(\.title).joined(separator: ", "))
+                            .accessibilityLabel("Watched by the assistant")
                     }
                     if inSplit && !tab.isPinned {
                         Icon(.columns2, size: 12)
@@ -339,6 +346,9 @@ private struct TabPill: View {
                         for item in splitMenuItems() { menu.addItem(item) }
                         menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
                         menu.addItem(menuItem("Hide Tab") { store.hideTab(tab) })
+                        if TabWatches.shared.isWatching(tab.id) {
+                            menu.addItem(menuItem("Stop Watching") { TabWatches.shared.stopAll(on: tab.id) })
+                        }
                         let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                         mute.isEnabled = !tab.isStartPage
                         menu.addItem(mute)
@@ -402,6 +412,9 @@ private struct TabPill: View {
             }
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
             Button("Hide Tab") { store.hideTab(tab) }
+            if watches.isWatching(tab.id) {
+                Button("Stop Watching") { watches.stopAll(on: tab.id) }
+            }
             Button("Duplicate Tab") { store.duplicateTab(tab) }
             Button(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
                 .disabled(tab.isStartPage)

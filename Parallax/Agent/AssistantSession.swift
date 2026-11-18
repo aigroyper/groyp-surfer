@@ -896,6 +896,35 @@ final class AssistantSession: ObservableObject {
         socket.send(message)
     }
 
+    /// Tab-watch checks waiting on the bridge's answer, by request id.
+    private var judgeWaiters: [String: CheckedContinuation<[String: Any], Never>] = [:]
+
+    /// Asks the bridge whether a watched page meets its condition (TabWatch.swift). No tools, no chat:
+    /// the answer is `matched` (YES/NO), a short `note`, or an `error`.
+    func judge(_ request: [String: Any]) async -> [String: Any] {
+        refreshStatus()
+        guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else {
+            return ["error": status.hookMissing ? "Run scripts/install.sh once" : "The assistant bridge isn't running."]
+        }
+        let id = UUID().uuidString
+        var message = request
+        message["type"] = "judge"
+        message["id"] = id
+        message["token"] = linkToken
+        return await withCheckedContinuation { continuation in
+            judgeWaiters[id] = continuation
+            socket.ensure(port: UInt16(port))
+            socket.send(message)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
+                self?.finishJudge(id, ["error": "The model took too long."])
+            }
+        }
+    }
+
+    private func finishJudge(_ id: String, _ answer: [String: Any]) {
+        judgeWaiters.removeValue(forKey: id)?.resume(returning: answer)
+    }
+
     init(settings: BrowserSettings) {
         self.settings = settings
         socket.onObject = { [weak self] object in self?.receiveObject(object) }
@@ -1664,6 +1693,9 @@ final class AssistantSession: ObservableObject {
         case "limits":
             AssistantPlanUsage.shared.record(object)
             return
+        case "judge":
+            if let id = object["id"] as? String { finishJudge(id, object) }
+            return
         case "usage":
             guard let id = object["id"] as? String, id == activeTurn else { return }
             transcript.recordUsage(PanelUsage(object), turn: id)
@@ -1732,6 +1764,7 @@ final class AssistantSession: ObservableObject {
     }
 
     private func bridgeClosed() {
+        for id in Array(judgeWaiters.keys) { finishJudge(id, ["error": "The assistant bridge isn't running."]) }
         guard let id = activeTurn else { return }
         fail(id, "The assistant bridge isn't running.")
     }

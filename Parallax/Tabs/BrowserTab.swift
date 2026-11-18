@@ -486,6 +486,15 @@ final class BrowserTab: ObservableObject, Identifiable {
         return true
     }
 
+    /// Loads a sleeping or never-shown tab in the background for a tab watch. Such a tab's web view
+    /// may have no size yet, and a load waits for one, so it gets a window-sized frame off screen.
+    func wakeForWatch(size: CGSize = CGSize(width: 1280, height: 800)) {
+        if !hasFrame { webView.frame = CGRect(origin: .zero, size: size) }
+        if isAsleep { isAsleep = false }
+        activate()
+        deliverFramedLoadIfNeeded()
+    }
+
     func reload() {
         mainFramePainted = false
         if let pending = pendingURL { load(pending); return }

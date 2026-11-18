@@ -120,7 +120,10 @@ struct AssistantPanel: View {
     private var column: some View {
         VStack(spacing: 0) {
             header
-            if !showingHistory { PanelTaskList(store: store) }
+            if !showingHistory {
+                PanelTaskList(store: store)
+                PanelWatchList(store: store)
+            }
             if !connected {
                 PanelBackendPicker(panel: panel, settings: store.settings)
             } else if showingHistory {

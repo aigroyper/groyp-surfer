@@ -83,6 +83,7 @@ struct AssistantPage: View {
                 VStack(alignment: .leading, spacing: 2) {
                     PanelTaskList(store: store)
                         .padding(.top, Theme.Space.s)
+                    PanelWatchList(store: store)
                     if !panel.transcript.items.isEmpty {
                         PanelSectionRule(title: "Open")
                             .padding(.horizontal, 12)

@@ -176,6 +176,20 @@ final class BrowserSettings: ObservableObject {
         didSet { shared.set(assistantComputerAuto, forKey: Keys.assistantComputerAuto); sync(\.assistantComputerAuto) }
     }
 
+    /// Tab watches (TabWatch.swift) ask the local model whether the condition is met, even when the
+    /// chat uses a cloud model. On by default: a watch can call the model every few minutes for hours.
+    @Published var watchUsesLocal: Bool {
+        didSet { shared.set(watchUsesLocal, forKey: Keys.watchUsesLocal); sync(\.watchUsesLocal) }
+    }
+    /// Minutes between checks for a new watch when the request names no interval.
+    @Published var watchMinutes: Double {
+        didSet { shared.set(watchMinutes, forKey: Keys.watchMinutes); sync(\.watchMinutes) }
+    }
+    /// When a watch's condition comes true, switch to its tab and bring Parallax forward, not only notify.
+    @Published var watchOpensTab: Bool {
+        didSet { shared.set(watchOpensTab, forKey: Keys.watchOpensTab); sync(\.watchOpensTab) }
+    }
+
     /// In auto mode, commands with a risk flag (deleting files, sudo, curl | sh…) still ask. On by default.
     @Published var assistantAutoAsksRisky: Bool {
         didSet { shared.set(assistantAutoAsksRisky, forKey: Keys.assistantAutoAsksRisky); sync(\.assistantAutoAsksRisky) }
@@ -353,6 +367,9 @@ final class BrowserSettings: ObservableObject {
         static let assistantInjectionGuard = "settings.agent.injectionGuard"
         static let assistantComputerAuto = "settings.agent.computerAuto"
         static let assistantAutoAsksRisky = "settings.agent.autoAsksRisky"
+        static let watchUsesLocal = "settings.watch.usesLocal"
+        static let watchMinutes = "settings.watch.minutes"
+        static let watchOpensTab = "settings.watch.opensTab"
         static let assistantInjectionIgnoredSites = "settings.agent.injectionIgnoredSites"
     }
 
@@ -441,6 +458,9 @@ final class BrowserSettings: ObservableObject {
         assistantInjectionGuard = sharedBool(Keys.assistantInjectionGuard, true)
         assistantComputerAuto = sharedBool(Keys.assistantComputerAuto, false)
         assistantAutoAsksRisky = sharedBool(Keys.assistantAutoAsksRisky, true)
+        watchUsesLocal = sharedBool(Keys.watchUsesLocal, true)
+        watchMinutes = min(max(shared.object(forKey: Keys.watchMinutes) as? Double ?? 1, 0.5), 1440)
+        watchOpensTab = sharedBool(Keys.watchOpensTab, false)
         assistantInjectionIgnoredSites = shared.stringArray(forKey: Keys.assistantInjectionIgnoredSites) ?? []
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []

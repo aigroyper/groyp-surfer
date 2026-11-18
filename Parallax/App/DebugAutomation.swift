@@ -362,6 +362,17 @@ enum DebugAutomation {
                     let json = parts.count > 1 ? (try? JSONSerialization.jsonObject(with: Data(parts[1].utf8))) as? [String: Any] : nil
                     let result = await AgentActions.perform(parts.first ?? "", json ?? [:], store: store, caller: .panel)
                     log("  result=\(result.filter { $0.key != "image_png_base64" && $0.key != "tree" })")
+                case "watches":
+                    // Every tab watch and its latest check (TabWatch.swift).
+                    for watch in TabWatches.shared.watches {
+                        log("  watch \(watch.title.debugDescription) state=\(watch.state) checks=\(watch.checks) asks=\(watch.modelCalls)"
+                            + " model=\(watch.judge?.label ?? "none") detail=\(watch.detail.debugDescription)")
+                    }
+                case "localmodel":
+                    // localmodel:<name>: the local model watches use (automation settings start empty).
+                    store.settings.assistantLocalModel = arg
+                case "watchnow":
+                    for watch in TabWatches.shared.active { TabWatches.shared.checkNow(watch) }
                 case "agentopen":
                     let follow = store.personFollowsAgent
                     let tab = store.newTab(url: URL(string: arg), select: false, focusAddressBar: false)

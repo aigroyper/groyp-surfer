@@ -1048,6 +1048,8 @@ final class TabStore: ObservableObject, TabHost {
     /// Playing tabs, hidden tabs and sites on the keep-awake list stay loaded.
     func mayAutoSleep(_ tab: BrowserTab) -> Bool {
         guard tab.canSleep, !tab.isHiddenFromStrip, !backgroundAudioIDs.contains(tab.id) else { return false }
+        // A watched tab is reloaded on a timer; sleeping it would only make the next check slower.
+        if TabWatches.shared.isWatching(tab.id) { return false }
         // The assistant's tabs stay loaded while it works in them.
         if allTasks.contains(where: { $0.agentTurnTabs != nil && (tab.id == $0.agentTabID || tab.id == $0.agentStageID) }) {
             return false

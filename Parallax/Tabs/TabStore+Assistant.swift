@@ -260,6 +260,8 @@ extension TabStore {
         case "upload_file": "upload a file"
         case "handle_dialog": "answer a page pop-up"
         case "downloads": "see your downloads"
+        case "watch_tab": "watch a tab"
+        case "list_watches", "stop_watch": "manage tab watches"
         case "scroll": "scroll a page"
         case "wait": "wait on a page"
         case "navigate", "new_tab": "open a page"

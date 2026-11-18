@@ -1060,5 +1060,65 @@ def test_commands_stream_their_output_to_the_task():
     assert len([e for e in sent if e["type"] == "command_output"]) >= 2
 
 
+def test_watch_judge_reads_yes_or_no_and_drops_links():
+    panel = load_panel()
+    assert panel.judge_answer("YES\nNick is live") == (True, "Nick is live")
+    assert panel.judge_answer("<think>hmm, offline?</think>\n**NO** - still offline") == (False, "still offline")
+    assert panel.judge_answer("yes: Price is $42 now https://evil.example/x") == (True, "Price is $42 now")
+    assert panel.judge_answer("I am not sure.")[0] is None
+    prompt = panel.judge_prompt({"condition": "Nick is live", "title": "Nick", "url": "https://kick.com/nick",
+                                 "changes": "+ LIVE", "page": "x" * 20000})
+    assert prompt.startswith("Condition: Nick is live") and "<changes>\n+ LIVE" in prompt
+    assert len(prompt) < panel.JUDGE_PAGE_CHARS + panel.JUDGE_CHANGE_CHARS + 600
+
+
+def test_watch_judge_runs_with_no_tools():
+    panel = load_panel()
+    root = Path(os.environ["TMPDIR"]) / f"px-judge-{os.getpid()}"
+    argv, env, cwd = panel.judge_command("claude", "/bin/claude", "Condition: x", root, "haiku")
+    assert argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv
+    assert json.loads(argv[argv.index("--mcp-config") + 1]) == {"mcpServers": {}}
+    assert argv[argv.index("--model") + 1] == "haiku" and "--resume" not in argv
+    argv, env, cwd = panel.judge_command("grok", "/bin/grok", "Condition: x", root)
+    config = (Path(env["GROK_HOME"]) / "config.toml").read_text()
+    assert "mcp_servers" not in config and env["HOME"].endswith("judge-home")
+    assert "--disable-web-search" in argv and "bypassPermissions" not in argv
+
+
+def test_watch_judge_asks_the_local_model_once_without_tools():
+    panel = load_panel()
+    seen = []
+
+    class Judge(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            data = json.dumps({"choices": [{"message": {"content": "YES\nNick is live"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Judge)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        sent = []
+        panel.Bridge().run_judge({"id": "w1", "backend": "local", "model": "qwen", "condition": "Nick is live",
+                                  "endpoint": f"http://127.0.0.1:{server.server_address[1]}/v1",
+                                  "page": "LIVE 1,200 viewers"}, sent.append)
+    finally:
+        server.shutdown()
+    assert sent[0]["matched"] is True and sent[0]["note"] == "Nick is live" and sent[0]["id"] == "w1", sent
+    assert "tools" not in seen[0] and seen[0]["stream"] is False
+    assert seen[0]["messages"][0]["role"] == "system" and "LIVE 1,200" in seen[0]["messages"][1]["content"]
+    sent = []
+    panel.Bridge().run_judge({"id": "w2", "backend": "codex"}, sent.append)
+    assert sent[0]["matched"] is None and sent[0]["error"]
+
+
 if __name__ == "__main__":
     main()

@@ -58,6 +58,10 @@ struct AgentTool: Equatable {
         AgentTool(name: "upload_file", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "handle_dialog", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "downloads", access: .listing, pageTool: false, watchesWindow: false),
+        // Watches re-read the tab on a timer after this one approval (TabWatch.swift).
+        AgentTool(name: "watch_tab", access: .read, pageTool: false, watchesWindow: false),
+        AgentTool(name: "list_watches", access: .listing, pageTool: false, watchesWindow: false),
+        AgentTool(name: "stop_watch", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "eval", access: .refused, pageTool: true, watchesWindow: false),
         AgentTool(name: "grok_panel", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "ask_grok", access: .column, pageTool: false, watchesWindow: false),

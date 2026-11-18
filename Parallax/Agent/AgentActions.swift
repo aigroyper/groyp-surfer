@@ -213,9 +213,52 @@ enum AgentActions {
                     "message": String(answered.message.prefix(300)), "ready": ready]
         case "downloads":
             return AgentInput.downloads(args, store: store)
+        case "watch_tab":
+            return watchTab(args, store: store)
+        case "list_watches":
+            let all = TabWatches.shared.watches
+            return ["ok": true, "watches": all.map { $0.json() },
+                    "view": all.isEmpty ? "No tab watches." : all.map { "- \($0.title) (\($0.host), \($0.intervalText), \($0.state)): \($0.detail) [id \($0.id.uuidString.prefix(8))]" }.joined(separator: "\n")]
+        case "stop_watch":
+            if bool(args["all"]) == true {
+                let count = TabWatches.shared.active.count
+                for watch in TabWatches.shared.active { TabWatches.shared.stop(watch) }
+                return ["ok": true, "stopped": count]
+            }
+            guard let id = args["id"] as? String, let watch = TabWatches.shared.watch(id: id) else {
+                return error("No watch has that id. list_watches shows them.")
+            }
+            TabWatches.shared.stop(watch)
+            return ["ok": true, "stopped": 1, "title": watch.title]
         default:
             return error("Unknown tool \(name)")
         }
+    }
+
+    /// Starts a tab watch. The person approved reading this site (the gate), so later checks don't ask.
+    private static func watchTab(_ args: [String: Any], store: TabStore) -> [String: Any] {
+        guard let tab = resolve(args, store: store, fallbackSelected: true) else { return error("No tab") }
+        let condition = (args["condition"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !condition.isEmpty else { return error("Need condition: what to wait for, such as “Nick is live on kick.com/nick”.") }
+        guard let url = tab.url ?? tab.displayURL, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            return error("Only web pages can be watched. Open the page first.")
+        }
+        guard let judge = WatchJudge.preferred(store.settings) else {
+            return error("No model can check this watch. Set up a local model in Settings → Assistant, or use Claude or Grok in the column.")
+        }
+        var title = (args["title"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if title.isEmpty { title = condition }
+        title = String(title.prefix(80))
+        let minutes = (args["every_minutes"] as? Double) ?? (args["every_minutes"] as? Int).map(Double.init)
+            ?? Double(args["every_minutes"] as? String ?? "")
+        let watch = TabWatches.shared.start(tab: tab, store: store, condition: String(condition.prefix(500)), title: title,
+                                            minutes: minutes, opensTab: bool(args["open_tab"]), judge: judge)
+        var note = "Watching \(watch.host) \(watch.intervalText). The page is checked by \(judge.label) only when its text changes. "
+        note += judge.isLocal
+            ? "It runs on this Mac. "
+            : "Tell the person that a local model is recommended for watches (free and private); they can switch in the Watching list above the chat. "
+        note += "When it happens, Parallax shows a notification. Finish your turn now; the watch keeps going without you."
+        return ["ok": true, "watch": watch.json(), "note": note]
     }
 
     /// Title, URL, and the page's accessibility tree (with refs) for the tab the user is looking at.
@@ -432,6 +475,9 @@ enum AgentActions {
             let text = open.map { $0.message.isEmpty ? "" : ": “\($0.message.prefix(200))”" } ?? ""
             return "Answer the pop-up on \(site)\(text) with \(yes ? (open?.kind == .beforeunload ? "Leave" : "OK") : (open?.kind == .beforeunload ? "Stay" : "Cancel"))"
         case "downloads": return "See this window's downloads"
+        case "watch_tab":
+            let every = TabWatch.intervalText(min(max((args["every_minutes"] as? Double) ?? (args["every_minutes"] as? Int).map(Double.init) ?? store?.settings.watchMinutes ?? 1, TabWatches.minMinutes), TabWatches.maxMinutes))
+            return "Watch \(site) \(every) for “\(String((args["condition"] as? String ?? "a change").prefix(120)))”"
         case "list_tabs": return "See the title and address of every tab in this window"
         case "search_history": return "Search your browsing history for “\(args["query"] as? String ?? "")”"
         case "group_tabs": return "Group \(AgentActions.tabRefs(args).count) tabs as “\(args["title"] as? String ?? "Assistant")”"

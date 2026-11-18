@@ -89,6 +89,8 @@ extension TabStore {
         var keep = Set<UUID>()
         for (id, page) in turn.edited where tab(withID: id)?.displayURL == page { keep.insert(id) }
         if navigational, let finalID, turn.opened.contains(finalID) { keep.insert(finalID) }
+        // A tab the assistant set a watch on stays open, or the watch would end with the turn.
+        for id in turn.opened where TabWatches.shared.isWatching(id) { keep.insert(id) }
         var closing = tabs.filter { turn.opened.contains($0.id) && !keep.contains($0.id) && !$0.isPinned }
         // Never close every tab in the window (that would close the window).
         if closing.count >= tabs.count, let spare = closing.first(where: { $0.id == finalID }) ?? closing.last {

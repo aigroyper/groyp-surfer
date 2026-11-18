@@ -46,6 +46,25 @@ struct AssistantSettings: View {
                     .padding(.bottom, 12)
             }
         }
+        SettingsCard(title: "Tab watches",
+                     footer: "Ask the assistant “tell me when Nick goes live” and it watches that tab: Parallax reloads it on a timer, compares the page’s text, and asks a model only when the text changed. Watches last until they fire, you stop them, or Parallax quits. The list is above the chat in the column.") {
+            ToggleRow(title: "Check watches with the local model", isOn: $settings.watchUsesLocal,
+                      detail: WatchJudge.local(settings).map { "Recommended. \($0.model) answers each check on this Mac: free, and the page never leaves it." }
+                        ?? "Recommended, once a local model is set up above. Until then watches use the chat’s model, and each change it finds is one request on your plan.")
+            RowDivider()
+            SettingsRow(title: "Check every", detail: "For a new watch, unless you ask for another interval.") {
+                Picker("", selection: $settings.watchMinutes) {
+                    ForEach(TabWatches.intervalChoices, id: \.self) { minutes in
+                        Text(TabWatch.intervalText(minutes).replacingOccurrences(of: "every ", with: "")).tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            RowDivider()
+            ToggleRow(title: "Switch to the tab when it happens", isOn: $settings.watchOpensTab,
+                      detail: "Brings Parallax forward on the watched tab, as well as showing the notification. Off: only the notification, which opens the tab when you click it.")
+        }
         SettingsCard(title: "Assistant access",
                      footer: "Reads, screenshots, and anything that changes a page ask first. Always-allow is per site; New Tab pages and local files each count as one site. Scripts in the page stay off. In Computer mode, each command asks first unless you always-allowed its program and subcommand (listed with a terminal icon); commands that chain, redirect, delete, or run scripts always ask.") {
             if store.profile.persistsSession {
