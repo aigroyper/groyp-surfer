@@ -38,6 +38,11 @@ struct PanelComposer: View {
                 sharing
                     .padding(.horizontal, Theme.Space.l)
             }
+            if let alert = panel.injectionAlert {
+                PanelInjectionCard(alert: alert, panel: panel)
+                    .padding(.horizontal, Theme.Space.l)
+                    .transition(.opacity)
+            }
             if !panel.attachmentNotice.isEmpty {
                 notice
             }
@@ -54,6 +59,7 @@ struct PanelComposer: View {
             menuAndBox
         }
         .animation(.easeOut(duration: 0.15), value: panel.mode)
+        .animation(.easeOut(duration: 0.15), value: panel.injectionAlert)
         .animation(.easeOut(duration: 0.15), value: panel.controlTurn)
         .animation(.easeOut(duration: 0.18), value: panel.draft.isEmpty)
         .animation(.easeOut(duration: 0.15), value: shared)

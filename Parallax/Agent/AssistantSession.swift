@@ -718,6 +718,57 @@ final class AssistantSession: ObservableObject {
     /// "Take back control": later actions in this turn ask again. The turn keeps running.
     func revokeTaskControl() { controlTurn = nil }
 
+    // MARK: Prompt injection
+
+    /// The warning card while a turn waits on a page that tries to instruct the assistant.
+    @Published private(set) var injectionAlert: InjectionAlert?
+    private var injectionWaiter: CheckedContinuation<InjectionChoice, Never>?
+    /// The turn that went on after a flagged page. Commands and files in it always ask.
+    private(set) var flaggedTurn: String?
+    var turnReadFlaggedPage: Bool { flaggedTurn != nil && flaggedTurn == activeTurn }
+    /// Sites named only in hidden page text during this chat. Opening one always asks.
+    private(set) var hiddenOnlyHosts: Set<String> = []
+
+    /// How long the card waits. Nobody answering means Stop: the turn never goes on by itself.
+    static var injectionWait: Duration = .seconds(600)
+
+    /// Shows the card and waits for Continue, Stop, or Always ignore. Stop, a new chat, or the turn ending answers Stop.
+    func askAboutInjection(_ alert: InjectionAlert) async -> InjectionChoice {
+        resolveInjection(.stop)
+        injectionAlert = alert
+        let id = alert.id
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.injectionWait)
+            guard let self, self.injectionAlert?.id == id else { return }
+            self.resolveInjection(.timedOut)
+        }
+        return await withCheckedContinuation { cont in injectionWaiter = cont }
+    }
+
+    func resolveInjection(_ choice: InjectionChoice) {
+        injectionAlert = nil
+        guard let waiter = injectionWaiter else { return }
+        injectionWaiter = nil
+        waiter.resume(returning: choice)
+    }
+
+    /// The person let a turn go on past a flagged page: from here on it asks before everything.
+    func markFlaggedTurn(site: String = "") {
+        if flaggedTurn != activeTurn { continuedSites = [] }
+        flaggedTurn = activeTurn
+        controlTurn = nil
+        if !site.isEmpty { continuedSites.insert(site) }
+    }
+
+    /// Sites the person already continued past in this turn: reading them again doesn't ask twice.
+    private var continuedSites: Set<String> = []
+    func continuedPast(_ site: String) -> Bool { turnReadFlaggedPage && continuedSites.contains(site) }
+
+    func noteHiddenOnlyHosts(_ hosts: Set<String>) { hiddenOnlyHosts.formUnion(hosts) }
+
+    /// A flagged page goes out with the next message (shared tab, @tab): that turn counts as flagged.
+    var flagNextTurn = false
+
     #if DEBUG
     /// Tests: a turn in progress without a bridge. Nil ends it, as Stop would.
     func setActiveTurnForTesting(_ id: String?) {
@@ -1123,6 +1174,8 @@ final class AssistantSession: ObservableObject {
         }
         activeTurn = nil
         controlTurn = nil
+        resolveInjection(.stop)
+        hiddenOnlyHosts = []
         busy = false
         settings.assistantBackend = chat.backend
         if chat.backend == "grok" {
@@ -1177,6 +1230,8 @@ final class AssistantSession: ObservableObject {
         }
         activeTurn = nil
         controlTurn = nil
+        resolveInjection(.stop)
+        hiddenOnlyHosts = []
         busy = false
         transcript = PanelTranscript()
         sessionID = ""
@@ -1192,6 +1247,7 @@ final class AssistantSession: ObservableObject {
     }
 
     func stop() {
+        resolveInjection(.stop)
         guard let id = activeTurn else { return }
         socket.send(stopMessage(id))
         // The bridge answers a stop with "done". If it can't (it's stuck or gone), Stop still ends the turn here,
@@ -1217,6 +1273,10 @@ final class AssistantSession: ObservableObject {
                               attachments: attachmentNames, thumbnails: thumbnails)
         busy = true
         activeTurn = id
+        if flagNextTurn {
+            flaggedTurn = id
+            flagNextTurn = false
+        }
         refreshStatus()
         guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else {
             fail(id, status.hookMissing
@@ -1470,11 +1530,13 @@ final class AssistantSession: ObservableObject {
             busy = false
             activeTurn = nil
             controlTurn = nil
+            if injectionAlert?.duringTurn == true { resolveInjection(.stop) }
             archiveTranscript()
         case .error:
             busy = false
             activeTurn = nil
             controlTurn = nil
+            if injectionAlert?.duringTurn == true { resolveInjection(.stop) }
             archiveTranscript()
         default:
             break

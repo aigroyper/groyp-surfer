@@ -144,6 +144,30 @@ final class BrowserSettings: ObservableObject {
         assistantBlockedSites.removeAll { $0 == site }
     }
 
+    /// Check what the assistant reads for hidden or instruction-like text aimed at it, and pause the
+    /// turn to ask (Settings → Assistant access). App-wide, on by default.
+    @Published var assistantInjectionGuard: Bool {
+        didSet { shared.set(assistantInjectionGuard, forKey: Keys.assistantInjectionGuard); sync(\.assistantInjectionGuard) }
+    }
+
+    /// Sites whose injection warnings the person chose to always ignore. App-wide.
+    @Published private(set) var assistantInjectionIgnoredSites: [String] {
+        didSet {
+            shared.set(assistantInjectionIgnoredSites, forKey: Keys.assistantInjectionIgnoredSites)
+            sync(\.assistantInjectionIgnoredSites)
+        }
+    }
+
+    func ignoreInjectionWarnings(site: String) {
+        let key = site.lowercased()
+        guard !key.isEmpty, !assistantInjectionIgnoredSites.contains(key) else { return }
+        assistantInjectionIgnoredSites = (assistantInjectionIgnoredSites + [key]).sorted()
+    }
+
+    func unignoreInjectionWarnings(site: String) {
+        assistantInjectionIgnoredSites.removeAll { $0 == site }
+    }
+
     /// Every site with a grant in any profile, for the Settings list.
     var agentAllowedHosts: [String] {
         agentGrants.values.reduce(into: Set<String>()) { $0.formUnion($1.hosts) }.sorted()
@@ -291,6 +315,8 @@ final class BrowserSettings: ObservableObject {
         static let agentGrants = "settings.agent.grants"
         static let allowedCommands = "settings.agent.allowedCommands"
         static let assistantBlockedSites = "settings.agent.blockedSites"
+        static let assistantInjectionGuard = "settings.agent.injectionGuard"
+        static let assistantInjectionIgnoredSites = "settings.agent.injectionIgnoredSites"
     }
 
     /// `defaults` holds this profile's settings, `shared` the app-wide ones. They are the same
@@ -373,6 +399,8 @@ final class BrowserSettings: ObservableObject {
         shared.removeObject(forKey: Keys.allowedHosts)
         allowedCommands = shared.stringArray(forKey: Keys.allowedCommands) ?? []
         assistantBlockedSites = shared.stringArray(forKey: Keys.assistantBlockedSites) ?? []
+        assistantInjectionGuard = sharedBool(Keys.assistantInjectionGuard, true)
+        assistantInjectionIgnoredSites = shared.stringArray(forKey: Keys.assistantInjectionIgnoredSites) ?? []
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
         let decoded = defaults.data(forKey: Keys.shortcuts)

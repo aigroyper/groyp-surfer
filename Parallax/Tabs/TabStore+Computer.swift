@@ -14,6 +14,9 @@ extension TabStore {
         let panel = NSSavePanel()
         panel.title = "Save File from Assistant"
         panel.message = "\(agentName(for: .panel)) wants to create this file (\(draft.sizeLabel)). Choose where to save it, or Cancel."
+        if assistant.turnReadFlaggedPage {
+            panel.message += " Careful: this reply read a page with text that tries to instruct the assistant."
+        }
         panel.prompt = "Save"
         panel.nameFieldStringValue = draft.name
         panel.canCreateDirectories = true
@@ -65,16 +68,21 @@ extension TabStore {
     /// runs without asking. Approval only says yes; the bridge runs the text it sent, the text shown here.
     func approveAssistantCommand(_ command: AssistantCommand) async -> [String: Any] {
         let approved: [String: Any] = ["ok": true, "approved": true, "command": command.command, "cwd": command.cwd]
-        if command.isAllowed(by: settings.allowedCommands) {
+        // After a page that tried to instruct the assistant, every command asks, even always-allowed ones.
+        let flagged = assistant.turnReadFlaggedPage
+        if !flagged, command.isAllowed(by: settings.allowedCommands) {
             AgentAudit.record(tool: "run_command", host: "", caller: .panel,
                               decision: "always (\(command.allowKey ?? "")): \(command.command.prefix(200))")
             return approved
         }
         let title = "\(agentName(for: .panel)) wants to run a command"
-        let key = profile.persistsSession ? command.allowKey : nil
+        let key = profile.persistsSession && !flagged ? command.allowKey : nil
         var options = ["Deny", "Allow once"]
         if let key { options.append("Always allow “\(key)”") }
         var message = command.command + "\n\nIn: \(command.cwd)"
+        if flagged {
+            message += "\n\n⚠︎ Earlier in this reply the assistant read a page with text that tries to instruct it. Make sure this command is something you asked for."
+        }
         let warnings = command.warnings
         if !warnings.isEmpty {
             message += "\n\n" + warnings.map { "⚠︎ \($0)" }.joined(separator: "\n")

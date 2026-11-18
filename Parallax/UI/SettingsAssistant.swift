@@ -9,6 +9,7 @@ struct AssistantSettings: View {
     @State private var preamble: String
     @State private var audit: [AgentAudit.Entry] = []
     @State private var blockDraft = ""
+    @State private var injections: [InjectionLog.Entry] = []
 
     init(store: TabStore, panel: AssistantSession) {
         self.store = store
@@ -81,6 +82,8 @@ struct AssistantSettings: View {
             }
             blockedSites
             RowDivider()
+            injectionGuard
+            RowDivider()
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(audit.suffix(8)) { entry in
                     Text("\(entry.decision) \(entry.tool) \(entry.host)")
@@ -101,7 +104,10 @@ struct AssistantSettings: View {
             }
             .padding(16)
         }
-        .onAppear { audit = AgentAudit.load() }
+        .onAppear {
+            audit = AgentAudit.load()
+            injections = InjectionLog.load()
+        }
         SettingsCard(title: "First message",
                      footer: "Parallax adds this ahead of the first message in a chat. The column still shows only what you typed. A new chat picks up edits. {{tab_title}}, {{tab_url}}, and {{start_page}} fill in from the tab in the Sharing row. Clear the box to send nothing extra.") {
             VStack(alignment: .leading, spacing: 10) {
@@ -165,6 +171,57 @@ struct AssistantSettings: View {
             }
         }
         .padding(16)
+    }
+
+    /// Prompt-injection guard: the switch, sites whose warnings are ignored, and the pages it caught.
+    private var injectionGuard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ToggleRow(title: "Warn about pages that try to instruct the assistant", isOn: $settings.assistantInjectionGuard,
+                      detail: "Text you can’t see (white on white, tiny, off the page, in comments) is always kept from the assistant. With this on, Parallax also pauses the reply when a page tells the assistant to ignore its rules, run commands, hide things from you, or send your details, and asks you first. After you continue past a warning, commands and files ask every time.")
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(settings.assistantInjectionIgnoredSites, id: \.self) { site in
+                    HStack {
+                        Icon(.shieldOff, size: 13).foregroundStyle(Theme.textTertiary)
+                        Text("Warnings ignored on \(AgentPermission.displayName(site))")
+                            .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        Button("Remove") { settings.unignoreInjectionWarnings(site: site) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+                if !injections.isEmpty {
+                    Text("Caught recently")
+                        .font(.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.top, 4)
+                    ForEach(injections.suffix(10).reversed()) { entry in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(entry.outcome) · \(AgentPermission.displayName(entry.host)) · \(entry.how)")
+                                .font(.dataMono(TypeScale.caption))
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                            Text("“\(entry.snippet)”")
+                                .font(.dataMono(TypeScale.caption))
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                HStack {
+                    Button("Refresh") { injections = InjectionLog.load() }
+                        .buttonStyle(SettingsButtonStyle())
+                    Button("Clear caught pages") {
+                        InjectionLog.clear()
+                        injections = []
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(injections.isEmpty)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
     }
 
     private func addBlocked() {

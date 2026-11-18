@@ -137,6 +137,14 @@ def parse_grok_models(text):
     return found
 
 
+# A page read can wait on the column's prompt-injection card, which holds for up to 10 minutes.
+SCREENED_TOOLS = {"read_page", "get_page_text", "find", "batch"}
+
+
+def app_timeout(name):
+    return 660 if name in SCREENED_TOOLS else 120
+
+
 def discover_grok_models(binary, timeout=10):
     if not binary:
         return []
@@ -1859,7 +1867,9 @@ class Bridge:
         }
         event.set()
 
-    def ask_app(self, name, arguments, timeout=120, stop_flag=None):
+    def ask_app(self, name, arguments, timeout=None, stop_flag=None):
+        if timeout is None:
+            timeout = app_timeout(name)
         call_id = uuid.uuid4().hex
         event = threading.Event()
         box = {}
