@@ -48,20 +48,37 @@ struct PanelModeToggle: View {
 struct PanelComputerBanner: View {
     /// Local models don't get the Computer tools, so the banner says so instead of promising them.
     var local = false
+    /// Auto mode (Settings → Assistant access), switchable here too.
+    @ObservedObject var settings: BrowserSettings
+
+    private var text: String {
+        if local { return "Computer mode needs a cloud assistant. Local models can't create files or run commands." }
+        if settings.assistantComputerAuto {
+            return "Auto: the assistant creates files, runs commands and uses your tabs without asking. It still stops at pages that try to instruct it."
+        }
+        return "Computer mode: the assistant can create files and run commands. You approve each one."
+    }
 
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             Icon(.laptop, size: 13)
                 .foregroundStyle(Theme.text)
-            Text(local
-                 ? "Computer mode needs a cloud assistant. Local models can't create files or run commands."
-                 : "Computer mode: the assistant can create files and run commands. You approve each one.")
+            Text(text)
                 .font(.ui(TypeScale.footnote))
                 .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
+                .lineLimit(3)
             Spacer(minLength: 0)
+            if !local {
+                HStack(spacing: 6) {
+                    Text("Auto")
+                        .font(.ui(TypeScale.footnote, .medium))
+                        .foregroundStyle(Theme.text)
+                    SquareSwitch(isOn: $settings.assistantComputerAuto, label: "Auto mode")
+                }
+                .help("Auto mode: no approval popups in Computer mode. Also in Settings → Assistant access.")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

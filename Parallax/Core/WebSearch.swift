@@ -5,6 +5,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     case duckDuckGo = "duckduckgo"
     case brave
     case google
+    case perplexity
 
     static let `default`: SearchEngine = .duckDuckGo
 
@@ -15,6 +16,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         case .duckDuckGo: "DuckDuckGo"
         case .brave: "Brave"
         case .google: "Google"
+        case .perplexity: "Perplexity"
         }
     }
 
@@ -23,6 +25,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         case .duckDuckGo: "https://duckduckgo.com/"
         case .brave: "https://search.brave.com/search"
         case .google: "https://www.google.com/search"
+        case .perplexity: "https://www.perplexity.ai/search"
         }
     }
 }

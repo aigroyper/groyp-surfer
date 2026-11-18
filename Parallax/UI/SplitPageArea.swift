@@ -23,7 +23,7 @@ struct SplitPageArea: View {
         // WebKit keeps painting it and running its timers (TabStore+AgentTabs.swift). It sits
         // past the window's left edge: AppKit stacks a newly added web view above the page, so
         // only being out of view keeps it out of sight.
-        if let backstage = store.agentBackstageTab {
+        ForEach(store.agentBackstageTabs, id: \.id) { backstage in
             WebContainer(webView: backstage.webView)
                 .offset(x: -Self.backstageOffset)
                 .allowsHitTesting(false)

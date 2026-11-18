@@ -250,7 +250,18 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     /// The main frame started a new navigation. The progress line comes back until the next paint.
+    /// Ads and trackers the content blockers stopped on the current page, and their hosts (site info popup).
+    @Published private(set) var blockedCount = 0
+    private(set) var blockedHosts: [String: Int] = [:]
+
+    func noteBlocked(_ url: URL) {
+        blockedCount += 1
+        if let host = url.host()?.lowercased() { blockedHosts[host, default: 0] += 1 }
+    }
+
     func noteProvisionalNavigation() {
+        blockedCount = 0
+        blockedHosts = [:]
         mainFramePainted = false
         hoveredLink = nil
         if readerArticle != nil { readerArticle = nil }

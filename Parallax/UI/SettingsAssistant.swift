@@ -80,6 +80,14 @@ struct AssistantSettings: View {
                 }
                 RowDivider()
             }
+            ToggleRow(title: "Auto mode in Computer mode", isOn: $settings.assistantComputerAuto,
+                      detail: "No approval popups while the column is in Computer mode: the assistant clicks, types and reads your tabs, runs commands, and saves new files to Downloads without asking. Blocked sites stay off limits, and a page that tries to instruct the assistant still pauses it. After you continue past that warning, everything in that reply asks again.")
+            if settings.assistantComputerAuto {
+                RowDivider()
+                ToggleRow(title: "Still ask before risky commands", isOn: $settings.assistantAutoAsksRisky,
+                          detail: "In auto mode, commands that delete files, need administrator rights, run downloaded scripts, change login items, or touch keys still ask first.")
+            }
+            RowDivider()
             blockedSites
             RowDivider()
             injectionGuard

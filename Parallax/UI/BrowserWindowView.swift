@@ -38,6 +38,8 @@ struct BrowserWindowView: View {
                                 }
                                 .padding(.trailing, docked ? panelWidth : 0)
                             AssistantPanel(store: store, tab: tab, hidden: store.isSettingsVisible)
+                                // Each column task is its own session; showing another one rebuilds the column.
+                                .id(store.assistant.taskKey)
                                 .shadow(color: .black.opacity(panelShown && !docked ? 0.35 : 0), radius: 18, x: -4)
                         }
                     }

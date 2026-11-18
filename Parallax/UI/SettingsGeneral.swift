@@ -21,9 +21,13 @@ struct GeneralSettings: View {
         }
         DefaultBrowserSettings()
         SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
-        SettingsCard(title: "Ads",
-                     footer: "Block trackers drops common third-party ad and analytics servers on every site. The list is built into Parallax and is not downloaded. YouTube and Prime Video keep their own blockers. Open pages reload when you change a switch.") {
-            ToggleRow(title: "Block trackers", isOn: $settings.blockTrackers)
+        SettingsCard(title: "Ads and trackers",
+                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The list is built into Parallax and is not downloaded. Allow a site here or from the site info button left of the address. YouTube and Prime Video keep their own blockers. Open pages reload when you change a switch.") {
+            ToggleRow(title: "Block ads and trackers", isOn: $settings.blockTrackers)
+            if settings.blockTrackers {
+                RowDivider()
+                AdExceptionsRows(store: store, settings: settings)
+            }
             RowDivider()
             ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
             RowDivider()
@@ -155,5 +159,57 @@ struct SitesSettings: View {
         if policy.audioMuted { parts.append("Muted") }
         if policy.allowHTTP { parts.append("HTTP allowed") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Sites where ads and trackers are allowed, with Remove, and a field to add one.
+private struct AdExceptionsRows: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @State private var draft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Allowed sites")
+                .font(.ui(TypeScale.footnote, .semibold))
+                .foregroundStyle(Theme.textSecondary)
+            if settings.adBlockExceptions.isEmpty {
+                Text("None. Ads and trackers are blocked everywhere.")
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            ForEach(settings.adBlockExceptions, id: \.self) { site in
+                HStack {
+                    Icon(.shieldOff, size: 13).foregroundStyle(Theme.textTertiary)
+                    Text(site).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Button("Remove") {
+                        settings.blockAds(on: site)
+                        store.reloadAfterAdRulesChange(site: site)
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("example.com", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.ui(TypeScale.footnote))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Theme.controlShape.fill(Theme.window))
+                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .onSubmit(add)
+                Button("Allow", action: add)
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(16)
+    }
+
+    private func add() {
+        guard let key = settings.allowAds(on: draft) else { return }
+        draft = ""
+        store.reloadAfterAdRulesChange(site: key)
     }
 }

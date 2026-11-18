@@ -80,6 +80,7 @@ struct AssistantPanel: View {
     private var column: some View {
         VStack(spacing: 0) {
             header
+            if !showingHistory { PanelTaskList(store: store) }
             if !connected {
                 PanelBackendPicker(panel: panel, settings: store.settings)
             } else if showingHistory {
@@ -123,7 +124,7 @@ struct AssistantPanel: View {
                 if !panel.transcript.items.isEmpty || showingHistory {
                     ChromeButton(symbol: .squarePen, help: "New thread", size: 36) {
                         showingHistory = false
-                        panel.newChat()
+                        store.newAssistantThread()
                     }
                 }
                 PanelSessionsButton(settings: store.settings, panel: panel,

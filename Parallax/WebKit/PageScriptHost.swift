@@ -21,6 +21,14 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     let notifications = WebNotificationBridge()
     /// Skips a rebuild when the panel or another unrelated setting changes.
     private var appliedScriptKey = ""
+    /// The general ad and tracker list installed now; its name changes with the site exceptions.
+    private var appliedTrackerList = WebAdBlock.ruleIdentifier
+
+    /// Calls `block` once the ad and tracker list for the current settings is in place.
+    func whenAdRulesReady(_ block: @escaping () -> Void) {
+        applySettings()
+        adBlockRules.whenReady(appliedTrackerList, block)
+    }
 
     init(settings: BrowserSettings) {
         self.settings = settings
@@ -39,7 +47,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
             settings.sendGlobalPrivacyControl,
             settings.security.blockClipboardRead, settings.security.blockThirdPartyFrames,
-        ].map { $0 ? "1" : "0" }.joined()
+        ].map { $0 ? "1" : "0" }.joined() + "|" + settings.adBlockExceptions.joined(separator: ",")
         if key == appliedScriptKey { return }
         appliedScriptKey = key
         contentController.removeAllUserScripts()
@@ -67,8 +75,16 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         adBlockRules.update(identifier: PrimeVideoAdBlock.ruleIdentifier,
                             json: settings.blockPrimeVideoAds ? PrimeVideoAdBlock.rulesJSON : nil,
                             controller: contentController)
-        adBlockRules.update(identifier: WebAdBlock.ruleIdentifier,
-                            json: settings.blockTrackers ? WebAdBlock.rulesJSON : nil,
+        let exceptions = settings.adBlockExceptions
+        let trackerList = WebAdBlock.identifier(exceptions: exceptions)
+        if trackerList != appliedTrackerList {
+            adBlockRules.update(identifier: appliedTrackerList, json: nil, controller: contentController)
+            appliedTrackerList = trackerList
+        }
+        adBlockRules.update(identifier: trackerList,
+                            json: settings.blockTrackers
+                                ? (exceptions.isEmpty ? WebAdBlock.rulesJSON : WebAdBlock.rulesJSON(exceptions: exceptions))
+                                : nil,
                             controller: contentController)
         adBlockRules.update(identifier: SecurityMeasures.thirdPartyFrameRuleIdentifier,
                             json: settings.security.blockThirdPartyFrames ? SecurityMeasures.thirdPartyFrameRulesJSON : nil,

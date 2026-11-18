@@ -233,6 +233,16 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.noteProvisionalNavigation()
     }
 
+    /// WebKit's private content-blocker callback (WKNavigationDelegatePrivate, macOS 11+): one call
+    /// per action a rule list took on a load. Counts the ads and trackers blocked on this page.
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func _webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String,
+                  performedAction action: NSObject, forURL url: URL) {
+        guard action.responds(to: NSSelectorFromString("blockedLoad")),
+              (action.value(forKey: "blockedLoad") as? Bool) == true else { return }
+        tab?.noteBlocked(url)
+    }
+
     private func applyPopupPolicy(for url: URL, on webView: WKWebView) {
         guard let host, let site = SiteHost.key(for: url) else { return }
         webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically =

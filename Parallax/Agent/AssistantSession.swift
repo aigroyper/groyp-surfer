@@ -692,9 +692,34 @@ enum PanelMenu: Equatable {
     case sessions
 }
 
-/// Transcript and the localhost client for the assistant column.
+/// The column task an agent tool call or turn change belongs to. A window can run several tasks at
+/// once (TabStore+Tasks.swift); each session's calls run inside `withValue(session)`, so the
+/// tab and permission state they read is that task's, even across awaits.
+enum AgentScope {
+    @TaskLocal static var session: AssistantSession?
+}
+
+/// Transcript and the localhost client for the assistant column. One per column task: the
+/// column shows one, and the others keep running in the background (TabStore+Tasks.swift).
 @MainActor
 final class AssistantSession: ObservableObject {
+    // MARK: This task's tabs (TabStore+AgentTabs.swift)
+
+    /// Tabs the current turn opened, and which of them to keep when it ends.
+    var agentTurnTabs: AgentTurnTabs?
+    /// The tab this task works in during a turn. Tools without a tab act on it.
+    var agentTabID: UUID?
+    /// The tab it last read or acted on, kept running behind the page while off screen.
+    var agentStageID: UUID?
+    /// A background task finished and the person hasn't opened it yet.
+    @Published var finishedUnseen = false
+    /// The task's name in the column's task list: its first question.
+    var taskTitle: String {
+        let first = transcript.items.first { $0.role == .user }?.text ?? turnPrompt
+        let line = first.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.isEmpty ? "New task" : String(line.prefix(80))
+    }
+
     @Published var draft = ""
     /// Images and files for the next message. Cleared when it is sent or the thread ends.
     @Published private(set) var attachments: [PanelAttachment] = []
@@ -771,8 +796,12 @@ final class AssistantSession: ObservableObject {
 
     #if DEBUG
     /// Tests: a turn in progress without a bridge. Nil ends it, as Stop would.
-    func setActiveTurnForTesting(_ id: String?, prompt: String = "") {
-        if id != nil { turnPrompt = prompt }
+    func setActiveTurnForTesting(_ id: String?, prompt: String = "", busy: Bool = false) {
+        if id != nil {
+            turnPrompt = prompt
+            if busy { transcript.appendUser(prompt, turn: id!, model: "", effort: "") }
+        }
+        self.busy = id != nil && busy
         activeTurn = id
         if id == nil { controlTurn = nil }
     }

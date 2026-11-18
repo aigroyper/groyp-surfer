@@ -55,6 +55,9 @@ def call(name, arguments):
         "id": uuid.uuid4().hex,
         "name": name,
         "arguments": arguments or {},
+        # The bridge finds which column task this call belongs to from the CLI process it started.
+        "pgid": os.getpgrp(),
+        "pid": os.getpid(),
     }
     try:
         sock = socket.create_connection(("127.0.0.1", int(info["port"])), timeout=5)

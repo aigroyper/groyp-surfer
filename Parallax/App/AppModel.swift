@@ -278,10 +278,11 @@ final class AppModel: ObservableObject {
 
     /// Ends the assistant chat in every window. The next message starts a new conversation.
     func endAssistantConversations() {
-        for store in stores { store.assistant.newChat() }
+        for store in stores { store.endAllTasks() }
     }
 
     func windowWillClose(_ store: TabStore) {
+        store.endAllTasks()
         store.assistant.setPanelWatch(false)
         store.assistant.setSettingsWatch(false)
         store.rememberInteractions()

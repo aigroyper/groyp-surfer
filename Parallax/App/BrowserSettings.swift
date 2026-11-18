@@ -103,6 +103,25 @@ final class BrowserSettings: ObservableObject {
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
     /// Block a built-in list of third-party tracker hosts. The list is in the app.
     @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
+    /// Sites where ads and trackers are not blocked (Chrome-style per-site exception), as hosts
+    /// without `www.`; subdomains count. Per profile.
+    @Published private(set) var adBlockExceptions: [String] {
+        didSet { defaults.set(adBlockExceptions, forKey: Keys.adBlockExceptions) }
+    }
+
+    /// Allows ads on `site` (a host or address). Returns the saved key, or nil when it isn't a site.
+    @discardableResult
+    func allowAds(on site: String) -> String? {
+        let raw = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = raw.contains("://") ? URL(string: raw) : URL(string: "https://" + raw)
+        guard let key = WebAdBlock.exceptionKey(for: url), key.contains(".") || key == "localhost" else { return nil }
+        if !adBlockExceptions.contains(key) { adBlockExceptions = (adBlockExceptions + [key]).sorted() }
+        return key
+    }
+
+    func blockAds(on site: String) {
+        adBlockExceptions.removeAll { $0 == site }
+    }
     /// The bookmarks bar under the toolbar (⇧⌘B).
     @Published var showBookmarksBar: Bool { didSet { defaults.set(showBookmarksBar, forKey: Keys.showBookmarksBar) } }
     /// Sites an assistant may read, or read and change, without asking again. One set per
@@ -148,6 +167,18 @@ final class BrowserSettings: ObservableObject {
     /// turn to ask (Settings → Assistant access). App-wide, on by default.
     @Published var assistantInjectionGuard: Bool {
         didSet { shared.set(assistantInjectionGuard, forKey: Keys.assistantInjectionGuard); sync(\.assistantInjectionGuard) }
+    }
+
+    /// Auto mode: in Computer mode the assistant acts without approval popups (page actions,
+    /// commands, new files). The injection pause still stops it, and after a flagged page every
+    /// action asks again. App-wide, off by default (Settings → Assistant access).
+    @Published var assistantComputerAuto: Bool {
+        didSet { shared.set(assistantComputerAuto, forKey: Keys.assistantComputerAuto); sync(\.assistantComputerAuto) }
+    }
+
+    /// In auto mode, commands with a risk flag (deleting files, sudo, curl | sh…) still ask. On by default.
+    @Published var assistantAutoAsksRisky: Bool {
+        didSet { shared.set(assistantAutoAsksRisky, forKey: Keys.assistantAutoAsksRisky); sync(\.assistantAutoAsksRisky) }
     }
 
     /// Sites whose injection warnings the person chose to always ignore. App-wide.
@@ -299,6 +330,7 @@ final class BrowserSettings: ObservableObject {
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
         static let blockTrackers = "settings.trackers.block"
+        static let adBlockExceptions = "settings.trackers.exceptions"
         static let showBookmarksBar = "settings.bookmarks.showBar"
         static let siteSearches = "settings.search.siteSearches"
         static let autofillAddresses = "settings.autofill.addresses"
@@ -316,6 +348,8 @@ final class BrowserSettings: ObservableObject {
         static let allowedCommands = "settings.agent.allowedCommands"
         static let assistantBlockedSites = "settings.agent.blockedSites"
         static let assistantInjectionGuard = "settings.agent.injectionGuard"
+        static let assistantComputerAuto = "settings.agent.computerAuto"
+        static let assistantAutoAsksRisky = "settings.agent.autoAsksRisky"
         static let assistantInjectionIgnoredSites = "settings.agent.injectionIgnoredSites"
     }
 
@@ -383,6 +417,7 @@ final class BrowserSettings: ObservableObject {
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
+        adBlockExceptions = defaults.stringArray(forKey: Keys.adBlockExceptions) ?? []
         defaults.removeObject(forKey: "settings.agent.paused")
         if let data = shared.data(forKey: Keys.agentGrants),
            let saved = try? JSONDecoder().decode([String: AgentGrants].self, from: data) {
@@ -400,6 +435,8 @@ final class BrowserSettings: ObservableObject {
         allowedCommands = shared.stringArray(forKey: Keys.allowedCommands) ?? []
         assistantBlockedSites = shared.stringArray(forKey: Keys.assistantBlockedSites) ?? []
         assistantInjectionGuard = sharedBool(Keys.assistantInjectionGuard, true)
+        assistantComputerAuto = sharedBool(Keys.assistantComputerAuto, false)
+        assistantAutoAsksRisky = sharedBool(Keys.assistantAutoAsksRisky, true)
         assistantInjectionIgnoredSites = shared.stringArray(forKey: Keys.assistantInjectionIgnoredSites) ?? []
         assistantChats = defaults.data(forKey: Keys.assistantChats)
             .flatMap { try? JSONDecoder().decode([AssistantChat].self, from: $0) } ?? []
@@ -550,7 +587,7 @@ final class BrowserSettings: ObservableObject {
     /// Settings that belong to one profile. Everything else in `Keys` is app-wide.
     static let profileKeys: [String] = [
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
-        Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.showBookmarksBar,
+        Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.blockAutoplaySound,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]

@@ -35,6 +35,17 @@ final class AdBlockRules {
     private var wanted: [String: String] = [:]
     private static var compiled: [String: WKContentRuleList] = [:]
     private static var compiling: [String: [AdBlockRules]] = [:]
+    /// Run once a list is installed (or failed to compile), such as a reload after a site exception changes.
+    private static var readyWaiters: [String: [() -> Void]] = [:]
+
+    /// Calls `block` once `identifier` is compiled and installed; right away if it already is.
+    func whenReady(_ identifier: String, _ block: @escaping () -> Void) {
+        if Self.compiled[identifier] != nil || Self.compiling[identifier] == nil {
+            block()
+        } else {
+            Self.readyWaiters[identifier, default: []].append(block)
+        }
+    }
 
     /// `json == nil` removes that list. Compiles each list once per process.
     func update(identifier: String, json: String?, controller: WKUserContentController) {
@@ -63,9 +74,12 @@ final class AdBlockRules {
         store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
             Task { @MainActor in
                 let waiting = Self.compiling.removeValue(forKey: identifier) ?? []
-                guard let list else { return }
-                Self.compiled[identifier] = list
-                waiting.forEach { $0.install() }
+                let ready = Self.readyWaiters.removeValue(forKey: identifier) ?? []
+                if let list {
+                    Self.compiled[identifier] = list
+                    waiting.forEach { $0.install() }
+                }
+                ready.forEach { $0() }
             }
         }
     }

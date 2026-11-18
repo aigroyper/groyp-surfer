@@ -433,29 +433,164 @@ enum WebAdBlock {
         "zemanta.com",
         "zergnet.com",
         "zeotap.com",
+        // Analytics, ad pixels and session recording (2026-11-18).
+        "bat.bing.com",
+        "clarity.ms",
+        "analytics.tiktok.com",
+        "ads.tiktok.com",
+        "snap.licdn.com",
+        "px.ads.linkedin.com",
+        "ct.pinterest.com",
+        "analytics.pinterest.com",
+        "tr.snapchat.com",
+        "sc-static.net",
+        "alb.reddit.com",
+        "events.redditmedia.com",
+        "fullstory.com",
+        "mouseflow.com",
+        "crazyegg.com",
+        "luckyorange.com",
+        "luckyorange.net",
+        "heapanalytics.com",
+        "quantummetric.com",
+        "mxpnl.com",
+        "amplitude.com",
+        "mc.yandex.ru",
+        "hm.baidu.com",
+        "nr-data.net",
+        "adsafe.com",
+        "adsymptotic.com",
+        "adlightning.com",
+        "confiant-integrations.net",
+        "cdn.permutive.com",
+        "permutive.app",
+        "btloader.com",
+        "a-mo.net",
+        "smilewanted.com",
+        "yieldlove.com",
+        "yieldlove-ad-serving.net",
+        "ad-delivery.net",
+        "adhese.com",
+        "admatic.com.tr",
+        "adkernel.com",
+        "aralego.net",
+        "ayads.co",
+        "cootlogix.com",
+        "lijit.com",
     ]
 
-    /// Built once per process.
-    static let rulesJSON: String = {
+    /// Ad and pixel endpoints on hosts that also serve other things, so the host can't be blocked
+    /// whole: (host, path start). Third-party loads only, like the hosts above.
+    static let paths: [(host: String, path: String)] = [
+        ("facebook.com", "/tr"),
+        ("google.com", "/pagead/"),
+        ("google.com", "/ads/"),
+        ("linkedin.com", "/px/"),
+        ("pinterest.com", "/v3/"),
+        ("reddit.com", "/rp.gif"),
+        ("bing.com", "/action/"),
+    ]
+
+    /// Empty ad boxes left behind once their ads are blocked. Specific to ad code, so a page's
+    /// own content named "ad-something" stays.
+    static let hiddenSelectors: [String] = [
+        "ins.adsbygoogle",
+        "iframe[src*=\"doubleclick.net\"]",
+        "iframe[src*=\"googlesyndication.com\"]",
+        "iframe[id^=\"google_ads_iframe\"]",
+        "div[id^=\"div-gpt-ad\"]",
+        "div[id^=\"google_ads_iframe\"]",
+        "div[data-google-query-id]",
+        "amp-ad",
+        "amp-embed[type=\"taboola\"]",
+        "amp-embed[type=\"outbrain\"]",
+        "div[id^=\"taboola-\"]",
+        "div.trc_related_container",
+        "div.OUTBRAIN",
+        "div[data-widget-id^=\"AR_\"]",
+        "div[id^=\"rc-widget-\"]",
+        "div[id^=\"mgid_\"]",
+        "div[class^=\"mgbox\"]",
+        "a[href*=\"doubleclick.net/pcs/click\"]",
+        "a[href^=\"https://www.googleadservices.com/pagead/aclk\"]",
+    ]
+
+    /// The resource types blocked. "document" covers ad iframes; a page you open yourself is
+    /// first-party, so following an ad link still works.
+    private static let resourceTypes = ["script", "image", "style-sheet", "media", "popup", "raw", "other",
+                                        "document", "svg-document", "ping"]
+
+    /// Built once per process: the list with no site exceptions.
+    static let rulesJSON: String = rulesJSON(exceptions: [])
+
+    /// The list, with the sites the person allowed (Settings ▸ Ads, or the site info popup) left
+    /// alone: a last rule ignores everything above it when the page is on one of those sites.
+    static func rulesJSON(exceptions: [String]) -> String {
         var rules: [ContentRules.Rule] = uniqueDomains.map { host in
             [
                 "trigger": [
                     "url-filter": filter(for: host),
-                    "resource-type": ["script", "image", "style-sheet", "media", "popup", "raw", "other"],
+                    "resource-type": resourceTypes,
                     "load-type": ["third-party"],
                 ],
                 "action": ["type": "block"],
             ]
         }
+        for (host, path) in paths {
+            rules.append([
+                "trigger": [
+                    "url-filter": "^[^:]+://+([^:/]+\\.)?" + ContentRules.literal(host) + "(:[0-9]+)?" + ContentRules.literal(path),
+                    "resource-type": resourceTypes,
+                    "load-type": ["third-party"],
+                ],
+                "action": ["type": "block"],
+            ])
+        }
         rules.append([
             "trigger": ["url-filter": ".*"],
-            "action": [
-                "type": "css-display-none",
-                "selector": "ins.adsbygoogle, iframe[src*=\"doubleclick.net\"], iframe[src*=\"googlesyndication.com\"]",
-            ],
+            "action": ["type": "css-display-none", "selector": hiddenSelectors.joined(separator: ", ")],
         ])
+        let sites = normalizedExceptions(exceptions)
+        if !sites.isEmpty {
+            rules.append([
+                "trigger": ["url-filter": ".*", "if-top-url": sites.map(filter(for:))],
+                "action": ["type": "ignore-previous-rules"],
+            ])
+        }
         return ContentRules.json(rules)
-    }()
+    }
+
+    /// The rule list's name for a set of exceptions. Each set is its own compiled list, and the
+    /// plain one keeps its old name so WebKit reuses it.
+    static func identifier(exceptions: [String]) -> String {
+        let sites = normalizedExceptions(exceptions)
+        guard !sites.isEmpty else { return ruleIdentifier }
+        var hash: UInt64 = 1469598103934665603
+        for byte in sites.joined(separator: ",").utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return ruleIdentifier + "." + String(hash, radix: 36)
+    }
+
+    /// Lowercased hosts without `www.`, sorted, no repeats.
+    static func normalizedExceptions(_ sites: [String]) -> [String] {
+        Array(Set(sites.compactMap { site -> String? in
+            var host = site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            return host.isEmpty ? nil : host
+        })).sorted()
+    }
+
+    /// The site key an exception is saved under for a page: its host without `www.`.
+    static func exceptionKey(for url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// True when `url` is on an allowed site or a subdomain of one.
+    static func isAllowed(_ url: URL?, exceptions: [String]) -> Bool {
+        guard let key = exceptionKey(for: url) else { return false }
+        return normalizedExceptions(exceptions).contains { key == $0 || key.hasSuffix("." + $0) }
+    }
 
     /// One host or any subdomain of it, anchored so `doubleclick.net` does not match
     /// `doubleclick.net.evil.com` or `notdoubleclick.net`. WebKit's content-blocker regex has no

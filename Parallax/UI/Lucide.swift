@@ -83,6 +83,8 @@ enum Lucide: String, CaseIterable, Sendable {
     case ban
     case wifiOff = "wifi-off"
     case unplug
+    case shield
+    case shieldCheck = "shield-check"
     case shieldAlert = "shield-alert"
     case shieldOff = "shield-off"
     case hand

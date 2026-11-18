@@ -47,7 +47,7 @@ struct PanelComposer: View {
                 notice
             }
             if panel.mode == .computer && !plusOpen {
-                PanelComputerBanner(local: settings.assistantBackend == "local")
+                PanelComputerBanner(local: settings.assistantBackend == "local", settings: settings)
                     .padding(.horizontal, Theme.Space.l)
                     .transition(.opacity)
             }

@@ -1735,6 +1735,11 @@ class Bridge:
         self.app_lock = threading.Lock()
         # Commands run for the column, by id, so Stop and shutdown can end them.
         self.commands = {}
+        # The command's turn, by command id, so stopping one task leaves another's commands running.
+        self.command_turns = {}
+        # Each turn's connection. Several column tasks can run at once, in one window or several,
+        # and a page tool call goes back to the window (and task) that started its turn.
+        self.turn_sends = {}
 
     def write_status(self, directory, port):
         body = {
@@ -1867,22 +1872,24 @@ class Bridge:
         }
         event.set()
 
-    def ask_app(self, name, arguments, timeout=None, stop_flag=None):
+    def ask_app(self, name, arguments, timeout=None, stop_flag=None, turn=""):
         if timeout is None:
             timeout = app_timeout(name)
         call_id = uuid.uuid4().hex
         event = threading.Event()
         box = {}
         with self.app_lock:
-            send = self.app_send
+            send = self.turn_sends.get(turn) if turn else None
+            send = send or self.app_send
             self.pending[call_id] = (event, box)
         if send is None:
             with self.app_lock:
                 self.pending.pop(call_id, None)
             return {"ok": False, "error": "The assistant column isn't connected."}
-        send({
-            "type": "tool_call", "id": call_id, "name": name, "arguments": arguments,
-        })
+        call = {"type": "tool_call", "id": call_id, "name": name, "arguments": arguments}
+        if turn:
+            call["turn"] = turn
+        send(call)
         deadline = time.time() + timeout
         while not event.wait(0.2):
             if stop_flag is not None and stop_flag():
@@ -1899,15 +1906,39 @@ class Bridge:
         call_id = str(msg.get("id") or "")
         name = msg.get("name") or ""
         arguments = msg.get("arguments") if isinstance(msg.get("arguments"), dict) else {}
+        turn = self.turn_for_caller(msg.get("pgid"), msg.get("pid"))
         if name == "run_command":
-            result = self.run_command(arguments)
+            result = self.run_command(arguments, turn=turn)
         else:
-            result = self.ask_app(name, arguments)
+            result = self.ask_app(name, arguments, **({"turn": turn} if turn else {}))
         reply({"type": "tool_result", "id": call_id, "result": result})
 
-    def run_command(self, arguments, popen=subprocess.Popen):
+    def turn_for_caller(self, pgid, pid, parent_of=None):
+        """The turn whose CLI started the MCP process that made this call. The CLI runs in its own
+        process group (start_new_session), and its MCP servers inherit it. If a CLI moved its MCP to
+        another group, walk up the MCP's parents instead. Empty when nothing matches."""
+        with self.lock:
+            by_pid = {proc.pid: turn for turn, proc in self.procs.items()}
+        if not by_pid:
+            return ""
+        if isinstance(pgid, int) and pgid in by_pid:
+            return by_pid[pgid]
+        if not isinstance(pid, int) or pid <= 1:
+            return ""
+        parent_of = parent_of or parent_pid
+        current = pid
+        for _ in range(8):
+            current = parent_of(current)
+            if not current or current <= 1:
+                return ""
+            if current in by_pid:
+                return by_pid[current]
+        return ""
+
+    def run_command(self, arguments, popen=subprocess.Popen, turn=""):
         """Asks Parallax first. Runs only what Parallax approved, echoed back in its answer."""
-        approval = self.ask_app("run_command", arguments, timeout=130)
+        extra = {"turn": turn} if turn else {}
+        approval = self.ask_app("run_command", arguments, timeout=130, **extra)
         if not isinstance(approval, dict) or approval.get("approved") is not True:
             return approval if isinstance(approval, dict) else {"ok": False, "error": "No result"}
         command = approval.get("command")
@@ -1929,6 +1960,7 @@ class Bridge:
         run_id = uuid.uuid4().hex
         with self.lock:
             self.commands[run_id] = proc
+            self.command_turns[run_id] = turn
         timed_out = False
         try:
             out, _ = proc.communicate(timeout=COMMAND_TIMEOUT)
@@ -1943,6 +1975,7 @@ class Bridge:
         finally:
             with self.lock:
                 self.commands.pop(run_id, None)
+                self.command_turns.pop(run_id, None)
         text = (out or b"").decode("utf-8", errors="replace") if isinstance(out, bytes) else (out or "")
         text, clipped = clip_output(text)
         stopped = getattr(proc, "stopped", False)
@@ -1970,9 +2003,11 @@ class Bridge:
             kill_proc(proc)
         if local:
             local.close()
-        # Stop also ends any command the column started. Commands aren't tied to a turn id.
+        # Stop also ends the commands this turn started (and any whose turn wasn't known),
+        # but not the commands of another task that is still running.
         with self.lock:
-            commands = list(self.commands.values())
+            commands = [proc for run_id, proc in self.commands.items()
+                        if self.command_turns.get(run_id, "") in ("", turn_id)]
         for command in commands:
             command.stopped = True
             kill_proc(command)
@@ -2218,7 +2253,7 @@ class Bridge:
                         emit({"type": "tool", "name": label, "detail": detail, "state": "running"})
                         result = self.ask_app(
                             call["name"], local_arguments(call["name"], call["arguments"]),
-                            stop_flag=lambda: holder.stopped,
+                            stop_flag=lambda: holder.stopped, **({"turn": turn_id} if turn_id else {}),
                         )
                         state = "denied" if is_denied(result) else "done"
                         if state == "denied":
@@ -2289,6 +2324,15 @@ class Bridge:
             event["id"] = turn_id
             send(event)
 
+        with self.app_lock:
+            self.turn_sends[turn_id] = send
+        try:
+            self.run_turn_body(msg, emit, turn_id, backend, session, text)
+        finally:
+            with self.app_lock:
+                self.turn_sends.pop(turn_id, None)
+
+    def run_turn_body(self, msg, emit, turn_id, backend, session, text):
         if backend == "local":
             self.run_local(msg, emit)
             return
@@ -2407,6 +2451,14 @@ class Bridge:
             return
         for event in parser.finish(code, "".join(stderr_parts), getattr(proc, "stopped", False)):
             emit(event)
+
+
+def parent_pid(pid):
+    try:
+        out = subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
+        return int(out.stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
 
 
 def kill_proc(proc):

@@ -4,6 +4,12 @@ import UniformTypeIdentifiers
 /// What the assistant may do on the Mac in Computer mode. Each action is approved by the person in
 /// a native panel that shows what will happen; the panel is also what grants the sandbox access.
 extension TabStore {
+    /// Auto mode for the call in progress: Computer mode with Settings → Assistant access ▸ Auto mode
+    /// on, in a reply that hasn't read a page that tries to instruct the assistant.
+    var agentAutoApproves: Bool {
+        settings.assistantComputerAuto && agentSession.mode == .computer && !agentSession.turnReadFlaggedPage
+    }
+
     /// How long the save panel waits before Parallax gives up and denies. Under the bridge's
     /// 120 s call timeout, so the model hears a denial rather than a dropped call.
     static let assistantFileWait: UInt64 = 100_000_000_000
@@ -11,10 +17,13 @@ extension TabStore {
     /// Shows a save panel for a file the assistant wrote. Cancel, or no answer in 100 s, denies.
     /// The person chooses the folder and name; macOS asks before replacing an existing file.
     func saveAssistantFile(_ draft: AssistantFileDraft) async -> [String: Any] {
+        if agentAutoApproves, let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            return saveAssistantFileAutomatically(draft, in: folder)
+        }
         let panel = NSSavePanel()
         panel.title = "Save File from Assistant"
         panel.message = "\(agentName(for: .panel)) wants to create this file (\(draft.sizeLabel)). Choose where to save it, or Cancel."
-        if assistant.turnReadFlaggedPage {
+        if agentSession.turnReadFlaggedPage {
             panel.message += " Careful: this reply read a page with text that tries to instruct the assistant."
         }
         panel.prompt = "Save"
@@ -63,16 +72,48 @@ extension TabStore {
         }
     }
 
+    /// Auto mode: the file goes to Downloads under its own name, never over an existing file.
+    func saveAssistantFileAutomatically(_ draft: AssistantFileDraft, in folder: URL) -> [String: Any] {
+        let url = Self.freeFileURL(draft.name, in: folder)
+        do {
+            try draft.content.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            return ["ok": false, "error": "Couldn’t save the file: \(error.localizedDescription)"]
+        }
+        AgentAudit.record(tool: "create_file", host: "", caller: .panel, decision: "auto: \(url.lastPathComponent)")
+        post(Notice(text: "Saved \(url.lastPathComponent) to Downloads", symbol: .fileText, kind: .success,
+                    actionTitle: "Show in Finder", action: { NSWorkspace.shared.activateFileViewerSelecting([url]) }))
+        return ["ok": true, "path": url.path, "name": url.lastPathComponent, "bytes": draft.content.utf8.count]
+    }
+
+    /// `notes.md`, or `notes 2.md`, `notes 3.md`… when that name is taken, as Finder does.
+    nonisolated static func freeFileURL(_ name: String, in folder: URL) -> URL {
+        let first = folder.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: first.path) else { return first }
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        for n in 2...999 {
+            let candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return folder.appendingPathComponent("\(base) \(UUID().uuidString.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)"))
+    }
+
     /// Asks before the bridge runs a shell command: Deny (the default button), Allow once, or Always
     /// allow its program and subcommand. No answer in 100 s denies. A command an always-allow covers
     /// runs without asking. Approval only says yes; the bridge runs the text it sent, the text shown here.
     func approveAssistantCommand(_ command: AssistantCommand) async -> [String: Any] {
         let approved: [String: Any] = ["ok": true, "approved": true, "command": command.command, "cwd": command.cwd]
         // After a page that tried to instruct the assistant, every command asks, even always-allowed ones.
-        let flagged = assistant.turnReadFlaggedPage
+        let flagged = agentSession.turnReadFlaggedPage
         if !flagged, command.isAllowed(by: settings.allowedCommands) {
             AgentAudit.record(tool: "run_command", host: "", caller: .panel,
                               decision: "always (\(command.allowKey ?? "")): \(command.command.prefix(200))")
+            return approved
+        }
+        // Auto mode runs it without asking. A command with a risk flag still asks, unless the person turned that off.
+        if agentAutoApproves, !settings.assistantAutoAsksRisky || command.warnings.isEmpty {
+            AgentAudit.record(tool: "run_command", host: "", caller: .panel, decision: "auto: \(command.command.prefix(200))")
             return approved
         }
         let title = "\(agentName(for: .panel)) wants to run a command"

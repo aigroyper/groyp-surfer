@@ -688,7 +688,7 @@ def test_run_command_runs_only_what_the_app_approved():
     bridge = panel.Bridge()
     asked = []
 
-    def deny(name, arguments, timeout=120, stop_flag=None):
+    def deny(name, arguments, timeout=120, stop_flag=None, turn=""):
         asked.append((name, dict(arguments)))
         return {"ok": False, "error": "You denied this action"}
 
@@ -868,7 +868,7 @@ def test_local_turn_acts_after_a_promise():
 
     bridge.complete_local = fake_complete
     called = []
-    bridge.ask_app = lambda name, args, timeout=120, stop_flag=None: called.append(name) or {"ok": True}
+    bridge.ask_app = lambda name, args, timeout=120, stop_flag=None, turn="": called.append(name) or {"ok": True}
     events = []
     bridge.run_local({"endpoint": "http://127.0.0.1:11434", "model": "m", "text": "find x", "id": "t", "session": ""}, events.append)
     assert called == ["navigate"]
@@ -908,3 +908,52 @@ def test_only_ollamas_port_is_startable():
         assert not panel.ollama_startable("http://127.0.0.1:1234/v1")
     finally:
         panel.os.path.isdir = real_isdir
+
+
+def test_tool_calls_go_back_to_the_turn_that_made_them():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    got = {"a": [], "b": []}
+    bridge.turn_sends = {"a": got["a"].append, "b": got["b"].append}
+    bridge.app_send = got["b"].append
+    result = bridge.ask_app("read_page", {}, timeout=0.3, turn="a")
+    assert result["ok"] is False
+    assert [m["turn"] for m in got["a"]] == ["a"] and got["b"] == []
+    bridge.ask_app("read_page", {}, timeout=0.3)
+    assert len(got["b"]) == 1 and "turn" not in got["b"][0]
+
+
+def test_turn_for_caller_matches_the_cli_process_group_or_a_parent():
+    panel = load_panel()
+    bridge = panel.Bridge()
+
+    class Proc:
+        def __init__(self, pid):
+            self.pid = pid
+
+    bridge.procs = {"a": Proc(100), "b": Proc(200)}
+    assert bridge.turn_for_caller(200, 5) == "b"
+    parents = {5: 7, 7: 100}
+    assert bridge.turn_for_caller(999, 5, parent_of=lambda p: parents.get(p, 0)) == "a"
+    assert bridge.turn_for_caller(999, 6, parent_of=lambda p: 1) == ""
+    bridge.procs = {}
+    assert bridge.turn_for_caller(200, 5) == ""
+
+
+def test_stopping_one_task_leaves_another_tasks_command_running():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "sleep 30", "cwd": "~"}
+    box = {}
+    worker = threading.Thread(target=lambda: box.update(bridge.run_command({}, turn="a")))
+    worker.start()
+    for _ in range(50):
+        if bridge.commands:
+            break
+        time.sleep(0.05)
+    bridge.stop("b")
+    time.sleep(0.3)
+    assert worker.is_alive(), "another task's Stop must not end this command"
+    bridge.stop("a")
+    worker.join(10)
+    assert not worker.is_alive() and box["error"] == "Stopped"

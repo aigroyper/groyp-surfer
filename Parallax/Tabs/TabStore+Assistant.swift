@@ -213,9 +213,13 @@ extension TabStore {
         }
         if offerTask { choices.append(("Allow for this task", .task)) }
         let options = choices.map(\.0)
-        let message = offerTask
+        var message = offerTask
             ? detail + "\n\n“Allow for this task” lets it read and use your tabs without asking again until this reply ends. Stop or Take back control ends it sooner."
             : detail
+        // A task running in the background says which one is asking.
+        if caller == .panel, agentSession !== assistant {
+            message = "Background task “\(agentSession.taskTitle)”\n\n" + message
+        }
         let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
             var finished = false
             let finish: (Int) -> Void = { choice in
@@ -280,7 +284,8 @@ extension TabStore {
         guard assistantPanelOpen != open else { return }
         assistantPanelOpen = open
         if !profile.isPrivate { settings.assistantPanelOpenAtLaunch = open }
-        if !open { assistant.newChat() }
+        // A reply still running keeps going as a background task; an idle chat ends, as New chat does.
+        if !open { newAssistantThread() }
         app?.windowStateChanged()  // the menu bar's Assistant / Collapse Assistant title
     }
 
@@ -321,13 +326,13 @@ extension TabStore {
             log("ignored (site on list)")
             return InjectionVerdict(proceed: true, note: note, reason: reason)
         }
-        if caller == .panel, duringTurn, assistant.continuedPast(host) {
+        if caller == .panel, duringTurn, agentSession.continuedPast(host) {
             return InjectionVerdict(proceed: true, note: note, reason: reason)
         }
         let choice: InjectionChoice
         if caller == .panel {
             openAssistantPanel()
-            choice = await assistant.askAboutInjection(InjectionAlert(site: site, url: url, findings: report.findings, duringTurn: duringTurn))
+            choice = await askAboutInjectionInTask(InjectionAlert(site: site, url: url, findings: report.findings, duringTurn: duringTurn))
         } else {
             choice = await injectionSheet(report, site: site)
         }
@@ -344,7 +349,7 @@ extension TabStore {
         }
         let proceed = choice == .proceed || choice == .ignoreSite
         if proceed, caller == .panel {
-            if duringTurn { assistant.markFlaggedTurn(site: host) } else { assistant.flagNextTurn = true }
+            if duringTurn { agentSession.markFlaggedTurn(site: host) } else { assistant.flagNextTurn = true }
         }
         return InjectionVerdict(proceed: proceed, note: note, reason: reason)
     }

@@ -77,6 +77,8 @@ struct SiteInfoPanel: View {
             Divider().overlay(Theme.stroke)
             connectionSection
             Divider().overlay(Theme.stroke)
+            adsSection
+            Divider().overlay(Theme.stroke)
             permissionsSection
             Divider().overlay(Theme.stroke)
             dataSection
@@ -150,6 +152,41 @@ struct SiteInfoPanel: View {
             Text(value).font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.text)
                 .lineLimit(2).textSelection(.enabled)
         }
+    }
+
+    // MARK: Ads and trackers
+
+    /// The built-in blocker on this site: a switch (on = blocking) and what it stopped on this page.
+    private var adsSection: some View {
+        let blocking = store.blocksAds(on: tab)
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("Ads and trackers")
+            if store.settings.blockTrackers {
+                rowLayout(symbol: blocking ? .shieldCheck : .shieldOff,
+                          title: blocking ? "Blocked on this site" : "Allowed on this site",
+                          detail: adsDetail(blocking)) {
+                    SquareSwitch(isOn: Binding(
+                        get: { store.blocksAds(on: tab) },
+                        set: { store.setAdsAllowed(!$0, for: tab) }
+                    ), label: "Block ads and trackers on \(host)")
+                }
+            } else {
+                rowLayout(symbol: .shieldOff, title: "Ad blocking is off",
+                          detail: "Turn on Block ads and trackers in Settings ▸ General.") {
+                    Button("Settings") { close(); store.showSettings(.general) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func adsDetail(_ blocking: Bool) -> String {
+        guard blocking else { return "Ads and trackers load on \(host). The page reloads when you switch." }
+        let count = tab.blockedCount
+        let hosts = tab.blockedHosts.count
+        if count == 0 { return "Nothing blocked on this page yet." }
+        return "\(count) blocked on this page, from \(hosts) \(hosts == 1 ? "server" : "servers")."
     }
 
     // MARK: Permissions

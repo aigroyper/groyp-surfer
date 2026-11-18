@@ -51,6 +51,8 @@ final class SecurityHardeningTests: XCTestCase {
         let google = WebSearch.url(for: "  cats & dogs  ", engine: .google)
         XCTAssertEqual(google?.host(), "www.google.com")
         XCTAssertTrue(google?.query?.contains("cats") == true)
+        let perplexity = WebSearch.url(for: "cats & dogs", engine: .perplexity)
+        XCTAssertEqual(perplexity?.absoluteString, "https://www.perplexity.ai/search?q=cats%20%26%20dogs")
         XCTAssertNil(WebSearch.url(for: "   "))
     }
 

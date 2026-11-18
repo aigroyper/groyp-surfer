@@ -47,13 +47,28 @@ final class TabStore: ObservableObject, TabHost {
     var paneFrames: [UUID: CGRect] = [:]
     var paneFocusMonitor: Any?
     /// The tab the assistant is working in during a column turn (TabStore+AgentTabs.swift). Tools
-    /// without a tab act on it, so the person can look at another tab meanwhile.
-    @Published var agentTabID: UUID?
+    /// without a tab act on it, so the person can look at another tab meanwhile. Each column task
+    /// has its own; this is the one of the task the current call belongs to (`agentSession`).
+    var agentTabID: UUID? {
+        get { agentSession.agentTabID }
+        set { objectWillChange.send(); agentSession.agentTabID = newValue }
+    }
     /// The tab the assistant last read or acted on. Kept in the window behind the page while it
     /// is not on screen, so WebKit keeps painting and running it at full speed.
-    @Published var agentStageID: UUID?
+    var agentStageID: UUID? {
+        get { agentSession.agentStageID }
+        set { objectWillChange.send(); agentSession.agentStageID = newValue }
+    }
     /// Tabs the current column turn opened, and which of them to keep when it ends.
-    var agentTurn: AgentTurnTabs?
+    var agentTurn: AgentTurnTabs? {
+        get { agentSession.agentTurnTabs }
+        set { agentSession.agentTurnTabs = newValue }
+    }
+    /// The column task the running agent call or turn change belongs to; the one on screen otherwise.
+    var agentSession: AssistantSession { AgentScope.session ?? assistant }
+    /// Column tasks moved out of the column that are still running, or finished and not opened yet
+    /// (TabStore+Tasks.swift). The column shows `assistant`.
+    @Published var backgroundTasks: [AssistantSession] = []
     /// The group whose editor bubble is open under its chip.
     @Published var editingGroupID: UUID?
     @Published var notice: Notice?
@@ -135,7 +150,8 @@ final class TabStore: ObservableObject, TabHost {
     /// it was opened from; every other window's is its own profile.
     let ownerProfile: BrowserProfile
     let dataStore: WKWebsiteDataStore
-    let assistant: AssistantSession
+    /// The column task on screen. Swapped when the person opens a background task.
+    @Published var assistant: AssistantSession
     let pageScripts: PageScriptHost
     let history: HistoryStore?
     let bookmarks: BookmarkStore?
@@ -296,15 +312,7 @@ final class TabStore: ObservableObject, TabHost {
             // without an app (tests, automation) saves itself here.
             MainActor.assumeIsolated { if self?.app == nil { self?.saveNow() } }
         }
-        assistant.onTurnChange = { [weak self] ended, started in
-            guard let self else { return }
-            if ended != nil { self.finishAgentTurn() }
-            if started != nil { self.startAgentTurn() }
-        }
-        assistant.performTool = { [weak self] name, args in
-            guard let self else { return ["ok": false, "error": "Browser window is gone"] }
-            return await AgentActions.perform(name, args, store: self, caller: .panel)
-        }
+        wireTask(assistant)
     }
 
     /// The address-bar matches for the text currently in the field.
@@ -1040,7 +1048,9 @@ final class TabStore: ObservableObject, TabHost {
     func mayAutoSleep(_ tab: BrowserTab) -> Bool {
         guard tab.canSleep, !tab.isHiddenFromStrip, !backgroundAudioIDs.contains(tab.id) else { return false }
         // The assistant's tabs stay loaded while it works in them.
-        if agentTurn != nil, tab.id == agentTabID || tab.id == agentStageID { return false }
+        if allTasks.contains(where: { $0.agentTurnTabs != nil && (tab.id == $0.agentTabID || tab.id == $0.agentStageID) }) {
+            return false
+        }
         if let host = SiteHost.key(for: tab.url ?? tab.displayURL),
            settings.keepAwakeSites.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return false }
         return true

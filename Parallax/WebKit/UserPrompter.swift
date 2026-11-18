@@ -190,9 +190,11 @@ final class ScriptedPrompter: UserPrompting {
     /// Runs while the question is "on screen", before the answer: a test can press Stop there.
     var whileAsking: (() -> Void)?
     private(set) var lastOptions: [String] = []
+    private(set) var lastMessage: String?
     func choose(title: String, message: String, options: [String], completion: @escaping (Int) -> Void) {
         asked.append(title)
         lastOptions = options
+        lastMessage = message
         whileAsking?()
         completion(choice)
     }

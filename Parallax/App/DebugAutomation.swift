@@ -319,6 +319,16 @@ enum DebugAutomation {
                 case "turnend": store.assistant.setActiveTurnForTesting(nil)
                 // What "Allow for this task" on the first sheet does, for unattended test turns. DEBUG builds only.
                 case "allowtask": store.assistant.grantTaskControl()
+                // Column tasks (TabStore+Tasks.swift): New thread, list, show the n-th background task (1-based).
+                case "newtask": store.newAssistantThread()
+                case "showtask":
+                    if let n = Int(arg), store.backgroundTasks.indices.contains(n - 1) { store.showTask(store.backgroundTasks[n - 1]) }
+                case "tasks":
+                    for (i, task) in store.allTasks.enumerated() {
+                        let tab = store.tabs.firstIndex { $0.id == task.agentTabID } ?? -1
+                        log("  task \(i)\(i == 0 ? " (column)" : "") busy=\(task.busy) done=\(task.finishedUnseen) tab=\(tab) title=\(task.taskTitle.debugDescription)"
+                            + " last=\(String(task.transcript.text.suffix(160)).debugDescription)")
+                    }
                 case "agenttool":
                     // agenttool:<name> <json args>, run as the column would run it (sheets still ask).
                     let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)

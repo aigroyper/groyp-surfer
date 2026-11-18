@@ -33,6 +33,13 @@ extension TabStore {
     /// The assistant's working tab during a turn. Nil outside a turn.
     var agentTab: BrowserTab? { agentTurn == nil ? nil : tab(withID: agentTabID) }
 
+    /// Every task's off-screen working tab, kept in the window behind the page.
+    var agentBackstageTabs: [BrowserTab] {
+        var seen = Set<UUID>()
+        return allTasks.compactMap { task in AgentScope.$session.withValue(task) { agentBackstageTab } }
+            .filter { seen.insert($0.id).inserted }
+    }
+
     /// The tab to keep in the window behind the page: the assistant's latest tab, while it is off screen.
     var agentBackstageTab: BrowserTab? {
         guard agentTurn != nil, let tab = tab(withID: agentStageID) ?? agentTab, !isShowing(tab),
@@ -56,15 +63,15 @@ extension TabStore {
 
     /// The assistant is working in this tab right now (marks it in the strip).
     func isAgentWorking(in tab: BrowserTab) -> Bool {
-        agentTurn != nil && assistant.busy && tab.id == (agentStageID ?? agentTabID)
+        allTasks.contains { $0.agentTurnTabs != nil && $0.busy && tab.id == ($0.agentStageID ?? $0.agentTabID) }
     }
 
     // MARK: Turn lifecycle
 
     func startAgentTurn() {
-        agentTurn = AgentTurnTabs(originID: selectedID, prompt: assistant.turnPrompt)
-        agentTabID = selectedID
+        agentTurn = AgentTurnTabs(originID: selectedID, prompt: agentSession.turnPrompt)
         agentStageID = nil
+        agentTabID = startingTabForTask()
     }
 
     /// Closes the research tabs the turn opened. Kept: tabs holding typed text, and, for a
