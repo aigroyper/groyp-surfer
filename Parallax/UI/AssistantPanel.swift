@@ -14,8 +14,6 @@ struct AssistantPanel: View {
 
     /// True while Settings covers the page. The column steps aside so Settings gets the full width.
     var hidden = false
-    /// The width when the drag on the left edge started.
-    @State private var dragStartWidth: Double?
     /// The history list replaces the thread while this is on.
     @State private var showingHistory = false
     /// Commands and files replace the thread while this is on (PanelActivityView).
@@ -31,20 +29,33 @@ struct AssistantPanel: View {
     private var open: Bool { store.assistantPanelOpen && !hidden }
     private var connected: Bool { !panel.connectedName.isEmpty }
 
-    /// The column's width. BrowserWindowView uses this to decide whether to dock or float.
+    /// Gap between the card and the page, the toolbar and the frame's edge. Matches the
+    /// window bezel around the frame, so the column reads as its own floating card.
+    static let inset: CGFloat = Theme.frameInset
+    /// How far the resize grab area reaches into the card past the gap.
+    private static let grabOverlap: CGFloat = 6
+
+    /// The space the column takes: the card plus its gaps. BrowserWindowView uses this to
+    /// decide whether to dock or float.
     static func outerWidth(_ settings: BrowserSettings) -> CGFloat {
-        CGFloat(settings.assistantPanelWidth)
+        CGFloat(settings.assistantPanelWidth) + inset * 2
     }
 
     private var cardWidth: CGFloat { CGFloat(store.settings.assistantPanelWidth) }
+    private var outerWidth: CGFloat { Self.outerWidth(store.settings) }
+
+    /// The pointer is over the resize edge, or a drag on it is running. Shows the grip.
+    @State private var edgeHovered = false
+    @State private var edgeDragging = false
 
     var body: some View {
         // Laid out at full size, then clipped. Only the visible width animates,
         // so the column slides in from the right instead of squashing its content.
-        column
-            .frame(width: cardWidth, alignment: .top)
+        card
+            .padding(Self.inset)
+            .frame(width: outerWidth, alignment: .top)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(width: open ? cardWidth : 0, alignment: .trailing)
+            .frame(width: open ? outerWidth : 0, alignment: .trailing)
             .clipped()
             .overlay(alignment: .leading) { if open { resizeHandle } }
             // The column is laid out at full width and only clipped when closed. On macOS that
@@ -57,26 +68,44 @@ struct AssistantPanel: View {
             .onChange(of: panel.composerFocusToken) { _, _ in showingHistory = false; showingActivity = false }
     }
 
-    /// A thin strip over the column's left edge. Dragging it resizes the column; the width is saved.
+    /// The column as a rounded card, following the theme's corner radius.
+    private var card: some View {
+        column
+            .clipShape(Theme.panelShape)
+            .overlay(Theme.panelShape.strokeBorder(edgeDragging ? Theme.strokeStrong : Theme.stroke)
+                .allowsHitTesting(false))
+    }
+
+    /// The whole gap left of the card plus a few points of the card's edge. Dragging it resizes the
+    /// column (the width is saved); double-clicking puts the default width back. AppKit handles the
+    /// events, so the cursor holds for the whole drag and the first click works in a background window.
     private var resizeHandle: some View {
-        Color.clear
-            .frame(width: 6)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        let start = dragStartWidth ?? store.settings.assistantPanelWidth
-                        dragStartWidth = start
-                        let range = BrowserSettings.assistantPanelWidths
-                        let next = start - Double(value.translation.width)
-                        store.settings.assistantPanelWidth = min(max(next, range.lowerBound), range.upperBound)
-                    }
-                    .onEnded { _ in dragStartWidth = nil }
-            )
-            .accessibilityHidden(true)
+        DividerHandle(
+            onHover: { edgeHovered = $0 },
+            onDrag: { delta in
+                edgeDragging = true
+                let range = BrowserSettings.assistantPanelWidths
+                let next = store.settings.assistantPanelWidth - Double(delta)
+                store.settings.assistantPanelWidth = min(max(next, range.lowerBound), range.upperBound)
+            },
+            onEnd: { edgeDragging = false },
+            onDoubleClick: { store.settings.assistantPanelWidth = BrowserSettings.defaultAssistantPanelWidth }
+        )
+        .frame(width: Self.inset + Self.grabOverlap)
+        .padding(.vertical, Self.inset)
+        .overlay(alignment: .leading) {
+            // A short grip centered in the gap, shown while the edge is hovered or dragged.
+            Capsule()
+                .fill(edgeDragging ? Theme.accentInk : Theme.textSecondary.opacity(0.55))
+                .frame(width: 4, height: 36)
+                .offset(x: (Self.inset - 4) / 2)
+                .opacity(edgeHovered || edgeDragging ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: edgeHovered || edgeDragging)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Assistant column edge")
+        .accessibilityHint("Drag to resize the assistant column. Double-click for the default width.")
     }
 
     private var column: some View {
@@ -102,7 +131,6 @@ struct AssistantPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.chrome)
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.stroke).frame(width: 1) }
         .onChange(of: showingHistory) { _, _ in panel.openMenu = nil }
         .onChange(of: open) { _, isOpen in if !isOpen { panel.openMenu = nil } }
     }

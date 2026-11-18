@@ -188,7 +188,8 @@ private struct SplitDivider: View {
 
 /// AppKit takes the divider's mouse events: it works on the first click in an inactive window,
 /// keeps the resize cursor for the whole drag, and keeps tracking over the web views beside it.
-private struct DividerHandle: NSViewRepresentable {
+/// The assistant column's resize edge uses it too.
+struct DividerHandle: NSViewRepresentable {
     let onHover: (Bool) -> Void
     let onDrag: (CGFloat) -> Void
     let onEnd: () -> Void

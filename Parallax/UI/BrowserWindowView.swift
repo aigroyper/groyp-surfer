@@ -37,6 +37,10 @@ struct BrowserWindowView: View {
                                     .allowsHitTesting(false)
                                 }
                                 .padding(.trailing, docked ? panelWidth : 0)
+                            // The docked card's gaps take the window's color, like the bezel around the frame.
+                            if docked {
+                                Theme.window.frame(width: panelWidth)
+                            }
                             AssistantPanel(store: store, tab: tab,
                                            hidden: store.isSettingsVisible || store.isAssistantPageVisible)
                                 // Each column task is its own session; showing another one rebuilds the column.
