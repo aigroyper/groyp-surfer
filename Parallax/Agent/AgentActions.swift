@@ -6,9 +6,13 @@ import WebKit
 @MainActor
 enum AgentActions {
     private static let world = WKContentWorld.world(name: "parallax.agent")
+    /// Blocked sites, for frames inside an allowed page: those frames are neither read nor acted on.
+    /// Set on every call; `brief` (which has no store) uses the last value.
+    private static var frameBlocklist: [String] = []
 
     static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
         if let rejected = rejectColumnTarget(name, args) { return rejected }
+        frameBlocklist = store.settings.assistantBlockedSites
         if let id = args["tab"] as? String, matchingTabs(id, store: store).count > 1 {
             return error("That tab id matches more than one tab. Use more of the id, or the index.")
         }
@@ -89,8 +93,8 @@ enum AgentActions {
         case "find":
             guard let surface = surface(args, store: store) else { return error("No tab") }
             guard let query = args["query"] as? String ?? args["text"] as? String, !query.isEmpty else { return error("Need query") }
-            let found = await jsonResult(AgentPageScript.find(query: query, maxChars: min(max(int(args["max_chars"]) ?? 4_000, 500), 20_000)),
-                                         webView: surface.webView, isolated: true)
+            let found = await AgentFrames.find(surface.webView, query: query, maxChars: min(max(int(args["max_chars"]) ?? 4_000, 500), 20_000),
+                                               blocked: frameBlocklist)
             return found["ok"] == nil ? error("Page had no document yet") : await screened(name, found, args, store: store, caller: caller)
         case "search_history":
             return searchHistory(args, store: store)
@@ -526,8 +530,8 @@ enum AgentActions {
         guard let surface else { return error("No tab") }
         let filter = ((args["filter"] as? String) ?? "all").lowercased()
         guard filter == "all" || filter == "interactive" else { return error("filter must be all or interactive") }
-        let js = AgentPageScript.tree(filter: filter, maxChars: limit(args, default: viewLimit), ref: args["ref"] as? String ?? "")
-        let result = await jsonResult(js, webView: surface.webView, isolated: true)
+        let result = await AgentFrames.tree(surface.webView, filter: filter, maxChars: limit(args, default: viewLimit),
+                                            ref: args["ref"] as? String ?? "", blocked: frameBlocklist)
         if result["ok"] == nil { return error("Page had no document yet") }
         return result
     }
@@ -536,8 +540,8 @@ enum AgentActions {
         guard let surface else { return error("No tab") }
         let all = bool(args["all"]) ?? false
         let links = bool(args["links"]) ?? false
-        let js = AgentPageScript.markdown(maxChars: limit(args, default: viewLimit), ref: args["ref"] as? String ?? "", all: all, links: links)
-        let result = await jsonResult(js, webView: surface.webView, isolated: true)
+        let result = await AgentFrames.markdown(surface.webView, maxChars: limit(args, default: viewLimit), ref: args["ref"] as? String ?? "",
+                                                all: all, links: links, blocked: frameBlocklist)
         if result["ok"] == nil { return error("Page had no document yet") }
         return result
     }
@@ -591,8 +595,18 @@ enum AgentActions {
         guard let surface else { return error("No tab") }
         guard let ref = args["ref"] as? String, !ref.isEmpty else { return error("Need ref, the dropdown's ref from read_page") }
         guard let value = args["value"] as? String, !value.isEmpty else { return error("Need value, the option's text") }
-        var result = await jsonResult(AgentPageScript.select(ref: ref, value: value), webView: surface.webView, isolated: true)
-        if result["ok"] as? Bool == true { result["ready"] = await settle(surface.tab) }
+        let target = await frameFor(ref, on: surface)
+        if let problem = target.error { return problem }
+        var result = await jsonResult(AgentPageScript.select(ref: target.ref, value: value), webView: surface.webView, isolated: true, frame: target.frame)
+        // A closed custom dropdown: open it as a person would, give it a moment to draw, and pick again.
+        if result["ok"] as? Bool != true, result["closed"] as? Bool == true {
+            _ = await jsonResult(AgentPageScript.click(ref: target.ref, selector: "", text: "", mode: "activate"),
+                                 webView: surface.webView, isolated: true, frame: target.frame)
+            try? await Task.sleep(for: .milliseconds(350))
+            result = await jsonResult(AgentPageScript.select(ref: target.ref, value: value), webView: surface.webView, isolated: true, frame: target.frame)
+        }
+        result.removeValue(forKey: "closed")
+        if result["ok"] as? Bool == true { result["ref"] = ref; result["ready"] = await settle(surface.tab) }
         return result
     }
 
@@ -607,8 +621,10 @@ enum AgentActions {
         guard to.isEmpty || to == "top" || to == "bottom" else { return error("to must be top or bottom") }
         if amount == "into_view" && ref.isEmpty { return error("into_view needs a ref") }
         let pixels = double(args["pixels"]) ?? 800
-        let js = AgentPageScript.scroll(direction: direction, amount: amount, pixels: pixels, ref: ref, to: to)
-        return await jsonResult(js, webView: surface.webView, isolated: true)
+        let target = await frameFor(ref, on: surface)
+        if let problem = target.error { return problem }
+        let js = AgentPageScript.scroll(direction: direction, amount: amount, pixels: pixels, ref: target.ref, to: to)
+        return await jsonResult(js, webView: surface.webView, isolated: true, frame: target.frame)
     }
 
     private static func click(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
@@ -621,8 +637,19 @@ enum AgentActions {
         guard ["activate", "focus", "scroll_into_view"].contains(mode) else {
             return error("mode must be activate, focus, or scroll_into_view")
         }
-        let js = AgentPageScript.click(ref: ref, selector: selector, text: text, mode: mode)
-        var result = await jsonResult(js, webView: surface.webView, isolated: true)
+        let target = await frameFor(ref, on: surface)
+        if let problem = target.error { return problem }
+        let js = AgentPageScript.click(ref: target.ref, selector: selector, text: text, mode: mode)
+        var result = await jsonResult(js, webView: surface.webView, isolated: true, frame: target.frame)
+        // Clicking by text: a button the page doesn't have may be in one of its frames.
+        if ref.isEmpty, !text.isEmpty, result["error"] as? String == "not found",
+           let frames = await AgentFrames.collect(surface.webView, blocked: frameBlocklist) {
+            for frame in frames.dropFirst() where frame.readable {
+                let tried = await jsonResult(js, webView: surface.webView, isolated: true, frame: frame.info)
+                if tried["ok"] as? Bool == true { result = tried; break }
+            }
+        }
+        if !ref.isEmpty, result["ok"] as? Bool == true { result["ref"] = ref }
         if mode == "activate" {
             result["ready"] = await settle(surface.tab)
         }
@@ -696,9 +723,15 @@ enum AgentActions {
         guard let text = args["text"] as? String else { return error("Need text") }
         let submit = bool(args["submit"]) ?? false
         let clear = bool(args["clear"]) ?? true
-        let js = AgentPageScript.type(ref: args["ref"] as? String ?? "", selector: args["selector"] as? String ?? "",
-                                      text: text, submit: submit, clear: clear)
-        var result = await jsonResult(js, webView: surface.webView, isolated: true)
+        let ref = args["ref"] as? String ?? ""
+        let selector = args["selector"] as? String ?? ""
+        var target = await frameFor(ref, on: surface)
+        if let problem = target.error { return problem }
+        // No ref or selector: the focused field, which may be in a frame (a card or chat box).
+        if ref.isEmpty, selector.isEmpty, let focused = await AgentFrames.focusedFrame(surface.webView) { target.frame = focused }
+        let js = AgentPageScript.type(ref: target.ref, selector: selector, text: text, submit: submit, clear: clear)
+        var result = await jsonResult(js, webView: surface.webView, isolated: true, frame: target.frame)
+        if !ref.isEmpty, result["ok"] as? Bool == true { result["ref"] = ref }
         if submit, result["ok"] as? Bool == true { result["ready"] = await settle(surface.tab) }
         return result
     }
@@ -712,8 +745,11 @@ enum AgentActions {
             return error("target must be page, focused, or ref")
         }
         let times = min(max(int(args["repeat"]) ?? 1, 1), 20)
-        let js = AgentPageScript.press(key: key, ref: ref, target: target, repeatCount: times)
-        return await jsonResult(js, webView: surface.webView, isolated: true)
+        var routed = await frameFor(ref, on: surface)
+        if let problem = routed.error { return problem }
+        if ref.isEmpty, target != "page", let focused = await AgentFrames.focusedFrame(surface.webView) { routed.frame = focused }
+        let js = AgentPageScript.press(key: key, ref: routed.ref, target: target, repeatCount: times)
+        return await jsonResult(js, webView: surface.webView, isolated: true, frame: routed.frame)
     }
 
     private static func wait(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
@@ -727,10 +763,15 @@ enum AgentActions {
         if kind == "ref" && ref.isEmpty { return error("Need ref") }
         if kind == "url" && url.isEmpty { return error("Need url") }
         let timeout = min(max(int(args["timeoutMs"]) ?? 10_000, 0), 20_000)
-        let js = AgentPageScript.waitProbe(kind: kind, text: text, ref: ref, url: url)
+        let target = await frameFor(ref, on: surface)
+        if let problem = target.error { return problem }
+        let js = AgentPageScript.waitProbe(kind: kind, text: text, ref: target.ref, url: url)
         let start = Date()
         while true {
-            if await evalRaw(js, webView: surface.webView, isolated: true) == "yes" {
+            let seen = kind == "text"
+                ? await AgentFrames.anyFrameHasText(surface.webView, probe: js, blocked: frameBlocklist)
+                : await evalRaw(js, webView: surface.webView, isolated: true, frame: target.frame) == "yes"
+            if seen {
                 return ["ok": true, "for": kind]
             }
             if Date().timeIntervalSince(start) * 1000 >= Double(timeout) {
@@ -747,8 +788,7 @@ enum AgentActions {
         let marks = bool(args["marks"]) ?? false
         var boxes: [[String: Any]] = []
         if marks {
-            let found = await jsonResult(AgentPageScript.boxes, webView: surface.webView, isolated: true)
-            boxes = found["boxes"] as? [[String: Any]] ?? []
+            boxes = await AgentFrames.boxes(surface.webView, blocked: frameBlocklist)
         }
         let config = WKSnapshotConfiguration()
         config.afterScreenUpdates = true
@@ -819,8 +859,18 @@ enum AgentActions {
         return out
     }
 
-    private static func jsonResult(_ js: String, webView: WKWebView, isolated: Bool) async -> [String: Any] {
-        guard let raw = await evalRaw(js, webView: webView, isolated: isolated),
+    /// The frame a ref lives in (nil = the top frame) and the ref that frame knows, or an error
+    /// when its frame is gone or comes from a blocked site.
+    private static func frameFor(_ ref: String, on surface: Surface) async -> (frame: WKFrameInfo?, ref: String, error: [String: Any]?) {
+        guard AgentFrames.split(ref) != nil else { return (nil, ref, nil) }
+        switch await AgentFrames.route(ref: ref, webView: surface.webView, blocked: frameBlocklist) {
+        case .success(let target): return (target.frame, target.ref, nil)
+        case .failure(let problem): return (nil, ref, error(problem.message))
+        }
+    }
+
+    private static func jsonResult(_ js: String, webView: WKWebView, isolated: Bool, frame: WKFrameInfo? = nil) async -> [String: Any] {
+        guard let raw = await evalRaw(js, webView: webView, isolated: isolated, frame: frame),
               let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return error("Script returned nothing")
@@ -828,7 +878,7 @@ enum AgentActions {
         return obj
     }
 
-    private static func evalRaw(_ js: String, webView: WKWebView, isolated: Bool) async -> String? {
+    private static func evalRaw(_ js: String, webView: WKWebView, isolated: Bool, frame: WKFrameInfo? = nil) async -> String? {
         await withCheckedContinuation { cont in
             let finish: (Any?) -> Void = { value in
                 if let s = value as? String { cont.resume(returning: s) }
@@ -836,7 +886,7 @@ enum AgentActions {
                 else { cont.resume(returning: nil) }
             }
             if isolated {
-                webView.evaluateJavaScript(js, in: nil, in: world) { result in
+                webView.evaluateJavaScript(js, in: frame, in: world) { result in
                     switch result {
                     case .success(let value): finish(value)
                     case .failure: finish(nil)

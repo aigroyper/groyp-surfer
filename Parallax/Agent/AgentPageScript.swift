@@ -27,13 +27,20 @@ enum AgentPageScript {
     }
 
     /// The accessibility tree. `filter` "interactive" keeps controls and headings only. `ref` reads one part.
-    static func tree(filter: String, maxChars: Int, ref: String) -> String {
-        viewCall("__pxAgent.tree({filter: \(jsString(filter)), maxChars: \(maxChars), ref: \(jsString(ref))})")
+    /// `prefix` ("f3_") marks refs read inside a child frame. `frames` is JSON from `AgentFrames`: what each
+    /// child frame held, keyed by its <iframe>'s ref. `raw` returns nodes for a parent frame instead of text.
+    static func tree(filter: String, maxChars: Int, ref: String, prefix: String = "", frames: String = "null", raw: Bool = false) -> String {
+        viewCall("__pxAgent.tree({filter: \(jsString(filter)), maxChars: \(maxChars), ref: \(jsString(ref)), prefix: \(jsString(prefix)), frames: \(frames), raw: \(raw)})")
     }
 
     /// Tree lines that mention `query`, each with the lines just after it, from the whole page.
-    static func find(query: String, maxChars: Int) -> String {
-        viewCall("__pxAgent.find({query: \(jsString(query)), maxChars: \(maxChars)})")
+    static func find(query: String, maxChars: Int, prefix: String = "") -> String {
+        viewCall("__pxAgent.find({query: \(jsString(query)), maxChars: \(maxChars), prefix: \(jsString(prefix))})")
+    }
+
+    /// The frame's <iframe> elements: ref, index in `window.frames`, address, box, and whether it is hidden.
+    static var frameSlots: String {
+        viewCall("__pxAgent.frameSlots()")
     }
 
     /// The page's text as Markdown: the main content, or everything with `all`.
@@ -107,7 +114,7 @@ enum AgentPageScript {
         const target = describe(el);
         if (isHumanCheck(el)) return JSON.stringify({ok:false, error:"That is a human check (CAPTCHA). Ask the person to solve it, then read the page again."});
         flash(el);
-        el.click();
+        pointerClick(el);
         return JSON.stringify({ok:true, mode:"activate", ref: ref ? normalizeRef(ref) : "", target});
         })()
         """
@@ -160,9 +167,9 @@ enum AgentPageScript {
           const s = score(o.innerText || o.textContent, o.getAttribute("data-value") || o.getAttribute("value"));
           if (s > bestScore && visible(o)) { best = o; bestScore = s; }
         }
-        if (!best) return JSON.stringify({ok:false, error:"No visible option matches. Click the control to open it, read_page, then click the option's ref."});
+        if (!best) return JSON.stringify({ok:false, closed: el.getAttribute("aria-expanded") === "false", error:"No visible option matches. Click the control to open it, read_page, then click the option's ref."});
         best.scrollIntoView({block:"nearest"});
-        best.click();
+        pointerClick(best);
         return JSON.stringify({ok:true, ref: normalizeRef(\(jsString(ref))), selected: clean(best.innerText || best.textContent).slice(0, 80)});
         })()
         """
@@ -183,34 +190,39 @@ enum AgentPageScript {
           if (found.error) return JSON.stringify({ok:false, error: found.error});
           el = found.el;
         }
-        if (!el) el = selector ? document.querySelector(selector) : document.activeElement;
+        if (!el) el = selector ? document.querySelector(selector) : deepActive();
         if (!el || el === document.body) return JSON.stringify({ok:false, error:"No field. Pass the ref of a textbox from read_page."});
         // Passwords, card details and one-time codes are typed by the person, never the assistant.
-        const kind = String(el.type || "").toLowerCase();
-        const ac = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
-        if (kind === "password" || /password|one-time-code|cc-/.test(ac)) {
+        if (el.getAttribute && isSecret(el)) {
           return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
         }
         if (el.tagName === "SELECT") return JSON.stringify({ok:false, error:"That is a dropdown. Use select_option with its ref."});
         if (isHumanCheck(el)) return JSON.stringify({ok:false, error:"That is a human check (CAPTCHA). Ask the person to solve it, then read the page again."});
         // A wrapper (role=combobox div) holds the real input.
         if (!("value" in el) && !el.isContentEditable) {
-          const inner = el.querySelector && el.querySelector("input, textarea, [contenteditable=true]");
+          const pick = "input, textarea, [contenteditable=true], [contenteditable=plaintext-only]";
+          const inner = (el.querySelector && el.querySelector(pick)) || (el.shadowRoot && el.shadowRoot.querySelector(pick));
           if (inner) el = inner;
+          if (isSecret(el)) return JSON.stringify({ok:false, error:"This field takes a password, card detail or one-time code. Ask the person to type it."});
         }
         el.focus();
         flash(el);
         const target = describe(el);
+        const doc = el.ownerDocument || document;
+        const win = doc.defaultView || window;
         if (el.isContentEditable) {
-          if (clear) el.textContent = "";
-          const sel = window.getSelection();
-          if (sel) { sel.selectAllChildren(el); sel.collapseToEnd(); }
-          if (!document.execCommand || !document.execCommand("insertText", false, text)) {
+          // Select what is there and insert over it, so editors (ProseMirror, Lexical, Draft) see a
+          // normal edit through beforeinput instead of their DOM being swapped under them.
+          const sel = win.getSelection();
+          if (sel) { sel.selectAllChildren(el); if (!clear) sel.collapseToEnd(); }
+          let done = false;
+          try { done = text ? doc.execCommand("insertText", false, text) : (clear ? doc.execCommand("delete") : true); } catch (e) { done = false; }
+          if (!done) {
             el.textContent = (clear ? "" : el.textContent) + text;
+            el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text, inputType: "insertText"}));
           }
-          el.dispatchEvent(new InputEvent("input", {bubbles:true, data: text}));
         } else {
-          const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const proto = el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
           const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
           const next = clear ? text : String(el.value || "") + text;
           if (setter && ("value" in el)) setter.call(el, next);
@@ -261,7 +273,7 @@ enum AgentPageScript {
             const moved = scrollForKey(key, refNode);
             if (moved) last = moved;
           } else {
-            let el = refNode || document.activeElement || document.body;
+            let el = refNode || deepActive() || document.body;
             if (el && el.focus) el.focus();
             dispatchKey(el, key);
           }
@@ -303,12 +315,34 @@ enum AgentPageScript {
     }
 
     // Shared by every page script. `labelOf` keeps password values out of the snapshot.
-    private static let prelude = """
+    static let prelude = """
+    // Passwords, one-time codes and card details: the person types those, and their values stay in the page.
     function isSecret(el) {
       const type = (el.getAttribute("type") || "").toLowerCase();
       if (type === "password") return true;
       const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-      return ac.indexOf("password") !== -1;
+      if (/password|one-time-code|cc-/.test(ac)) return true;
+      const id = ((el.getAttribute("name") || "") + " " + (el.id || "")).toLowerCase();
+      return /card.?num|cc.?num|\\bcvc|\\bcvv|\\bcsc\\b|security.?code|card.?code|exp.?date|cc.?exp/.test(id);
+    }
+    // The focused element, inside shadow roots too.
+    function deepActive() {
+      let el = document.activeElement;
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+      return el;
+    }
+    // What a person's click sends: pointer and mouse down/up at the middle of the element, then click.
+    // Custom dropdowns (React Select, MUI) open on mousedown and never see a bare click().
+    function pointerClick(el) {
+      const r = el.getBoundingClientRect();
+      const init = {bubbles:true, cancelable:true, composed:true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button:0};
+      try {
+        el.dispatchEvent(new PointerEvent("pointerdown", Object.assign({pointerId:1, pointerType:"mouse", isPrimary:true, buttons:1}, init)));
+        el.dispatchEvent(new MouseEvent("mousedown", Object.assign({buttons:1}, init)));
+        el.dispatchEvent(new PointerEvent("pointerup", Object.assign({pointerId:1, pointerType:"mouse", isPrimary:true, buttons:0}, init)));
+        el.dispatchEvent(new MouseEvent("mouseup", Object.assign({buttons:0}, init)));
+      } catch (e) { /* the click below still runs */ }
+      if (el.isConnected) el.click();
     }
     function clean(value) {
       return String(value || "").replace(/\\s+/g, " ").trim();
@@ -500,6 +534,8 @@ enum AgentPageScript {
     function isHumanCheck(el) {
       const text = (describe(el) + " " + (el.id || "") + " " + (typeof el.className === "string" ? el.className : "")).toLowerCase();
       if (/captcha|not a robot|i am human|i'm human|verify (that )?you are (a )?human|are you a robot|cf-turnstile|hcaptcha/.test(text)) return true;
+      // Inside a challenge's own frame (reCAPTCHA, hCaptcha, Turnstile), every control is the check.
+      if (/captcha|turnstile|challenges\\.cloudflare\\.com/.test(String(location.href).toLowerCase())) return true;
       const frame = el.closest && el.closest("iframe[src*='captcha'], [class*='captcha'], [id*='captcha']");
       return !!frame;
     }
