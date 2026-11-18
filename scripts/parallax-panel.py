@@ -88,6 +88,8 @@ _B64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
 CLAUDE_ARGV_FLAGS = ["--output-format", "stream-json"]
 # Aliases `claude --model` accepts on 2.1.319, and its --effort values. "default" omits the flag.
 CLAUDE_MODELS = {"fable", "opus", "sonnet", "haiku"}
+# Backends that run a CLI. "local" talks to a model server over HTTP instead.
+CLI_BACKENDS = ("grok", "claude", "codex", "cursor")
 CLAUDE_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
 
@@ -148,6 +150,8 @@ def discover_grok_models(binary, timeout=10):
 
 # Ids the running Grok CLI listed. Empty until discovery finishes; GROK_MODELS is the fallback.
 DISCOVERED_GROK_MODELS = []
+# [{id, label}] from `cursor-agent models`. Empty until discovery finishes.
+DISCOVERED_CURSOR_MODELS = []
 
 
 def grok_model_ok(model):
@@ -897,6 +901,310 @@ def claude_command(binary, prompt, session, mcp_config, cwd, model="", effort=""
     return argv, env, (claude_stdin(prompt, images) if images else None)
 
 
+# ---- Codex CLI (OpenAI) ----
+# `codex exec --json` prints JSONL items. CODEX_HOME is a directory of the column's own, whose
+# config.toml names only parallax-panel and turns the shell, patch and web search tools off.
+# auth.json there is a symlink to ~/.codex/auth.json, so the person's ChatGPT sign-in is used and
+# a token refresh writes through to the real file. Every item the CLI reports is checked: anything
+# but a reply, reasoning, a plan, or a parallax-panel MCP call stops the turn.
+CODEX_SERVER = "parallax-panel"
+CODEX_ITEMS_OK = {"agent_message", "assistant_message", "reasoning", "todo_list", "error"}
+CODEX_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+_CLI_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+# Features that add tools of their own (shell, browser, computer use, apps, plugins, subagents,
+# image generation) or load the person's hooks and skills. The bridge's item check is the backstop.
+CODEX_FEATURES_OFF = (
+    "shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external", "computer_use",
+    "in_app_browser", "image_generation", "multi_agent", "plugins", "remote_plugin", "skill_search",
+    "skill_mcp_dependency_install", "tool_suggest", "goals", "hooks", "code_mode_host", "sleep_tool",
+    "memories", "view_image",
+)
+# run_command may wait 10 minutes for the person and the command; the wrapper allows 780 s.
+CODEX_TOOL_TIMEOUT = 800
+
+
+def cli_model_ok(model):
+    return isinstance(model, str) and bool(_CLI_MODEL_ID.match(model)) and model != "default"
+
+
+def nvm_bins(name):
+    root = Path.home() / ".nvm" / "versions" / "node"
+    try:
+        versions = sorted(root.iterdir(), reverse=True)
+    except OSError:
+        return []
+    return [str(v / "bin" / name) for v in versions]
+
+
+def codex_bin():
+    return discover("PARALLAX_PANEL_CODEX_BIN", ["codex"],
+                    ["~/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
+                     "~/.npm-global/bin/codex", "~/.bun/bin/codex", *nvm_bins("codex"),
+                     "/Applications/Codex.app/Contents/Resources/codex"])
+
+
+def user_codex_home():
+    override = os.environ.get("CODEX_HOME")
+    return Path(override) if override else Path(account_home()) / ".codex"
+
+
+def ensure_codex_home(root):
+    home = root / "codex-home"
+    home.mkdir(parents=True, exist_ok=True)
+    cwd = root / "cwd"
+    cwd.mkdir(parents=True, exist_ok=True)
+    (root / "home").mkdir(parents=True, exist_ok=True)
+    auth = user_codex_home() / "auth.json"
+    link = home / "auth.json"
+    if not os.environ.get("PARALLAX_PANEL_DIR"):
+        try:
+            if link.is_symlink() and os.readlink(link) != str(auth):
+                link.unlink()
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(auth)
+        except OSError:
+            pass
+    (home / "config.toml").write_text("\n".join([
+        'approval_policy = "never"',
+        'sandbox_mode = "read-only"',
+        'web_search = "disabled"',
+        'check_for_update_on_startup = false',
+        "",
+        "[features]",
+        *[f"{name} = false" for name in CODEX_FEATURES_OFF],
+        "",
+        f"[mcp_servers.{CODEX_SERVER}]",
+        'command = "/usr/bin/python3"',
+        f"args = [{toml_string(WRAPPER)}]",
+        "startup_timeout_sec = 30",
+        f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}",
+        "",
+    ]))
+    return home, cwd
+
+
+def codex_models(paths=None):
+    """Models the person's Codex lists (models_cache.json), as [{id, label, efforts, default}]."""
+    if paths is None:
+        paths = [cli_root() / "codex-home" / "models_cache.json", user_codex_home() / "models_cache.json"]
+    best, stamp = [], ""
+    for path in paths:
+        try:
+            data = json.loads(Path(path).read_text())
+        except (OSError, json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            continue
+        found = []
+        for item in data["models"]:
+            if not isinstance(item, dict) or item.get("visibility") not in (None, "list"):
+                continue
+            slug = item.get("slug")
+            if not cli_model_ok(slug):
+                continue
+            efforts = []
+            for level in item.get("supported_reasoning_levels") or []:
+                effort = level.get("effort") if isinstance(level, dict) else level
+                if effort in CODEX_EFFORTS and effort not in efforts:
+                    efforts.append(effort)
+            label = item.get("display_name") if isinstance(item.get("display_name"), str) else slug
+            default = item.get("default_reasoning_level")
+            found.append({"id": slug, "label": label[:40], "efforts": efforts,
+                          "default": default if default in efforts else ""})
+        fetched = str(data.get("fetched_at") or "")
+        if found and fetched >= stamp:
+            best, stamp = found, fetched
+    return best
+
+
+def codex_command(binary, prompt, session, home, cwd, model="", effort="", image_paths=()):
+    argv = [binary, "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
+            "--cd", str(cwd), "-c", 'approval_policy="never"']
+    if cli_model_ok(model):
+        argv.extend(["--model", model])
+    if effort in CODEX_EFFORTS:
+        argv.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
+    if session:
+        argv.extend(["resume", session])
+    # After `resume`, --image belongs to the resumed prompt. The = form keeps a multi-value flag
+    # from swallowing the prompt.
+    argv.extend(f"--image={path}" for path in image_paths)
+    argv.extend(["--", prompt])
+    env = os.environ.copy()
+    env["CODEX_HOME"] = str(home)
+    # Skills and AGENTS.md under the real home stay out; auth comes from CODEX_HOME.
+    env["HOME"] = str(Path(home).parent / "home")
+    env["PATH"] = cli_path(binary, env.get("PATH", ""))
+    env.pop("PARALLAX_VIA", None)
+    env.pop("OPENAI_API_KEY", None)
+    return argv, env
+
+
+def cli_path(binary, path):
+    """npm installs Codex as a node script: its own directory (where node is) goes first on PATH."""
+    directory = str(Path(binary).parent)
+    parts = [p for p in (path or "/usr/bin:/bin:/usr/sbin:/sbin").split(":") if p]
+    extra = [directory, "/opt/homebrew/bin", "/usr/local/bin"]
+    return ":".join([d for d in extra if d not in parts] + parts)
+
+
+def write_turn_images(root, turn_id, images):
+    """JPEG files for `codex --image`. Removed when the turn ends."""
+    images = image_list(images)
+    if not images:
+        return None, []
+    import base64
+    folder = root / "images" / re.sub(r"[^A-Za-z0-9-]", "", turn_id or uuid.uuid4().hex)[:64]
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for index, image in enumerate(images):
+        path = folder / f"{index}.jpg"
+        try:
+            path.write_bytes(base64.b64decode(image))
+        except (OSError, ValueError):
+            continue
+        paths.append(str(path))
+    return folder, paths
+
+
+def codex_unexpected(line):
+    """A Codex item outside the allow-list, or None. Checked on item.started, before it runs."""
+    try:
+        obj = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(obj, dict) or not str(obj.get("type") or "").startswith("item."):
+        return None
+    item = obj.get("item")
+    if not isinstance(item, dict):
+        return None
+    kind = item.get("type") or item.get("item_type") or ""
+    if kind in CODEX_ITEMS_OK:
+        return None
+    if kind == "mcp_tool_call" and item.get("server") == CODEX_SERVER:
+        return None
+    if kind == "mcp_tool_call":
+        return [f"{item.get('server')}__{item.get('tool')}"]
+    return [str(kind or "unknown item")]
+
+
+# ---- Cursor CLI ----
+# `cursor-agent -p --output-format stream-json`. Its MCP servers come from <workspace>/.cursor/mcp.json
+# and ~/.cursor/mcp.json; ~/.cursor/mcp.json holds the terminal server `parallax`, which skips the
+# column's confirmation. The workspace's cli.json denies the shell, file tools, web fetch and that
+# server, and the bridge stops a turn on any tool call that is not a parallax-panel MCP call.
+CURSOR_SERVER = "parallax-panel"
+CURSOR_TOOLS_OK = {"mcpToolCall", "updateTodosToolCall", "todoToolCall", "readTodosToolCall"}
+
+
+def cursor_bin():
+    return discover("PARALLAX_PANEL_CURSOR_BIN", ["cursor-agent"],
+                    ["~/.local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent"])
+
+
+def ensure_cursor_workspace(root):
+    cwd = root / "cursor-cwd"
+    config = cwd / ".cursor"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "mcp.json").write_text(json.dumps({
+        "mcpServers": {CURSOR_SERVER: {"command": "/usr/bin/python3", "args": [str(WRAPPER)]}}
+    }, indent=2))
+    (config / "cli.json").write_text(json.dumps({
+        "permissions": {
+            "allow": [f"Mcp({CURSOR_SERVER}:*)"],
+            "deny": ["Shell(*)", "Read(**)", "Read(/**)", "Read(~/**)", "Write(**)", "Write(/**)",
+                     "Write(~/**)", "WebFetch(*)", "Mcp(parallax:*)"],
+        }
+    }, indent=2))
+    return cwd
+
+
+_CURSOR_MODEL_LINE = re.compile(r"^\s*(?:[*-]\s+)?([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\s+-\s+(.+?)\s*$")
+
+
+def parse_cursor_models(text):
+    """`cursor-agent models` lines like "gpt-5 - GPT-5" or "auto - Auto  (current)"."""
+    found, seen = [], set()
+    for line in (text or "").splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        match = _CURSOR_MODEL_LINE.match(line)
+        if not match or match.group(1) in seen:
+            continue
+        label = re.sub(r"\s*\((current|default)\)\s*$", "", match.group(2), flags=re.I).strip()
+        seen.add(match.group(1))
+        found.append({"id": match.group(1), "label": label[:40] or match.group(1)})
+    return found
+
+
+def discover_cursor_models(binary, timeout=20):
+    if not binary:
+        return []
+    for args in (["models"], ["--list-models"]):
+        try:
+            out = subprocess.run([binary, *args], capture_output=True, text=True, timeout=timeout,
+                                 stdin=subprocess.DEVNULL, env=dict(os.environ, NO_COLOR="1"))
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        found = parse_cursor_models(out.stdout)
+        if found:
+            return found
+    return []
+
+
+def cursor_command(binary, prompt, session, cwd, model=""):
+    argv = [binary, "-p", "--output-format", "stream-json", "--stream-partial-output",
+            "--approve-mcps", "--trust", "--workspace", str(cwd)]
+    if cli_model_ok(model):
+        argv.extend(["--model", model])
+    if session:
+        argv.extend(["--resume", session])
+    argv.append(prompt)
+    env = os.environ.copy()
+    env["PATH"] = cli_path(binary, env.get("PATH", ""))
+    env["NO_COLOR"] = "1"
+    env.pop("PARALLAX_VIA", None)
+    env.pop("CURSOR_API_KEY", None)
+    return argv, env
+
+
+def cursor_tool_kind(tool_call):
+    if not isinstance(tool_call, dict):
+        return "", {}
+    for key, value in tool_call.items():
+        if key.endswith("ToolCall") or key.endswith("Call"):
+            return key, value if isinstance(value, dict) else {}
+    return (next(iter(tool_call), "") or ""), {}
+
+
+def cursor_mcp_parts(body):
+    """(server, tool, args) of an mcpToolCall."""
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    server = args.get("providerIdentifier") or args.get("serverName") or args.get("server") or ""
+    tool = args.get("toolName") or args.get("name") or ""
+    if not server and isinstance(tool, str) and "-" in tool and tool.startswith(CURSOR_SERVER + "-"):
+        server, tool = CURSOR_SERVER, tool[len(CURSOR_SERVER) + 1:]
+    inner = args.get("args") if isinstance(args.get("args"), dict) else {}
+    return str(server), str(tool), inner
+
+
+def cursor_unexpected(line):
+    try:
+        obj = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "tool_call":
+        return None
+    kind, body = cursor_tool_kind(obj.get("tool_call"))
+    if kind in CURSOR_TOOLS_OK and kind != "mcpToolCall":
+        return None
+    if kind == "mcpToolCall":
+        server, tool, _ = cursor_mcp_parts(body)
+        if server == CURSOR_SERVER:
+            return None
+        return [f"{server or 'mcp'}__{tool}"]
+    return [kind or "unknown tool"]
+
+
 def unexpected_tools(backend, line):
     """Tools in the CLI's startup manifest that the allow-list should have removed.
 
@@ -1161,6 +1469,197 @@ class StreamParser:
         return [{"type": "error", "text": text[:500]}]
 
 
+def mcp_result_payload(result):
+    """The text of an MCP result, for the step line's target and the denied check."""
+    if isinstance(result, dict):
+        content = result.get("content")
+        if isinstance(content, list):
+            texts = [c.get("text") for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)]
+            if texts:
+                return "\n".join(texts)
+        if "structured_content" in result:
+            return result.get("structured_content")
+    return result
+
+
+class CodexParser(StreamParser):
+    """`codex exec --json`: thread.started, item.started/updated/completed, turn.completed/failed."""
+
+    def __init__(self):
+        super().__init__()
+        self.last_error = ""
+        self.item_text = {}
+        self.messages = set()
+
+    def item_delta(self, item_id, channel, text):
+        if not isinstance(text, str) or not text:
+            return ""
+        key = (item_id, channel)
+        seen = self.item_text.get(key, "")
+        self.item_text[key] = text
+        if text.startswith(seen):
+            return text[len(seen):]
+        return text if not seen else ""
+
+    def feed(self, line):
+        line = line.strip()
+        if not line:
+            return []
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(obj, dict):
+            return []
+        kind = obj.get("type") or ""
+        events = []
+        if kind == "thread.started":
+            self.session = obj.get("thread_id") or self.session
+        elif kind in ("item.started", "item.updated", "item.completed"):
+            item = obj.get("item") if isinstance(obj.get("item"), dict) else {}
+            item_kind = item.get("type") or item.get("item_type") or ""
+            item_id = item.get("id") or ""
+            if item_kind in ("agent_message", "assistant_message"):
+                delta = self.item_delta(item_id, "text", item.get("text"))
+                if delta:
+                    # A second reply in one turn (after more tool calls) starts a new paragraph.
+                    if self.acc["text"] and item_id not in self.messages and not self.acc["text"].endswith("\n"):
+                        delta = "\n\n" + delta
+                    self.messages.add(item_id)
+                    self.acc["text"] += delta
+                    events.append({"type": "text", "delta": delta})
+            elif item_kind == "reasoning":
+                delta = self.item_delta(item_id, "thought", item.get("text"))
+                if delta:
+                    events.append({"type": "thought", "delta": delta})
+            elif item_kind == "mcp_tool_call":
+                label, detail = tool_parts(item.get("tool"), item.get("arguments"))
+                if kind == "item.started":
+                    events.append({"type": "tool", "name": label, "detail": detail, "state": "running"})
+                elif kind == "item.completed":
+                    error = item.get("error")
+                    payload = mcp_result_payload(item.get("result"))
+                    if error and not payload:
+                        payload = error.get("message") if isinstance(error, dict) else error
+                    state = map_state("completed", payload)
+                    if state == "done":
+                        detail = result_target(payload, detail)
+                    events.append({"type": "tool", "name": label, "detail": detail, "state": state})
+            elif item_kind == "error" and kind == "item.completed":
+                self.last_error = str(item.get("message") or "")[:500]
+        elif kind == "turn.completed":
+            self.saw_terminal = True
+            events.append({"type": "done", "session": self.session})
+        elif kind == "turn.failed":
+            self.saw_terminal = True
+            error = obj.get("error")
+            text = error.get("message") if isinstance(error, dict) else error
+            events.append({"type": "error", "text": codex_error_text(text or self.last_error)})
+        elif kind == "error":
+            # Codex reports retries ("Reconnecting… 1/5") as errors and keeps going.
+            self.last_error = str(obj.get("message") or "")[:500]
+        return events
+
+    def finish(self, code, stderr, stopped):
+        if self.saw_terminal:
+            return []
+        if not stopped and code != 0 and self.last_error:
+            self.saw_terminal = True
+            return [{"type": "error", "text": codex_error_text(self.last_error)}]
+        events = super().finish(code, stderr, stopped)
+        for event in events:
+            if event.get("type") == "error":
+                event["text"] = codex_error_text(event["text"])
+        return events
+
+
+def codex_error_text(text):
+    text = str(text or "Codex stopped")
+    lowered = text.lower()
+    if "login" in lowered or "401" in lowered or "unauthorized" in lowered or "not logged in" in lowered:
+        return "Codex isn't signed in. Run codex login in Terminal and sign in with ChatGPT, then send again."
+    return text[:500]
+
+
+class CursorParser(StreamParser):
+    """`cursor-agent --output-format stream-json`: system init, assistant chunks, thinking, tool_call, result."""
+
+    def feed(self, line):
+        stripped = line.strip()
+        try:
+            obj = json.loads(stripped) if stripped else None
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(obj, dict):
+            return []
+        kind = obj.get("type")
+        if obj.get("session_id"):
+            self.session = obj.get("session_id")
+        if kind == "thinking":
+            delta = obj.get("text") or obj.get("delta") or ""
+            return [{"type": "thought", "delta": delta}] if isinstance(delta, str) and delta else []
+        if kind == "tool_call":
+            self.reset_text()
+            call_id = obj.get("call_id") or obj.get("id") or ""
+            tool_kind, body = cursor_tool_kind(obj.get("tool_call"))
+            if tool_kind != "mcpToolCall":
+                return []
+            _, tool, args = cursor_mcp_parts(body)
+            label, detail = tool_parts(tool, args)
+            if obj.get("subtype") == "started":
+                self.tools[call_id] = (label, detail)
+                return [{"type": "tool", "name": label, "detail": detail, "state": "running"}]
+            result = body.get("result") if isinstance(body.get("result"), dict) else {}
+            if "rejected" in result or "permissionDenied" in result:
+                return [{"type": "tool", "name": label, "detail": detail, "state": "denied"}]
+            payload = result.get("success") if "success" in result else result.get("error", result)
+            if isinstance(payload, dict):
+                payload = mcp_result_payload(payload) if "content" in payload else payload
+            state = map_state("completed", payload)
+            if state == "done":
+                detail = result_target(payload, detail)
+            return [{"type": "tool", "name": label, "detail": detail, "state": state}]
+        if kind == "assistant":
+            # With --stream-partial-output each event is a new chunk; the closing event repeats the whole message.
+            message = obj.get("message") or {}
+            content = message.get("content")
+            text = content if isinstance(content, str) else "".join(
+                b.get("text") or "" for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+            if not text:
+                return []
+            if self.acc["text"] and text == self.acc["text"]:
+                return []
+            if self.acc["text"] and text.startswith(self.acc["text"]):
+                delta = text[len(self.acc["text"]):]
+            else:
+                delta = text
+            self.acc["text"] += delta
+            return [{"type": "text", "delta": delta}] if delta else []
+        if kind == "user":
+            return []
+        if kind == "result":
+            self.saw_terminal = True
+            if obj.get("is_error") or obj.get("subtype") not in (None, "success"):
+                return [{"type": "error", "text": cursor_error_text(obj.get("result") or obj.get("error"))}]
+            return [{"type": "done", "session": self.session}]
+        return []
+
+    def finish(self, code, stderr, stopped):
+        events = super().finish(code, stderr, stopped)
+        for event in events:
+            if event.get("type") == "error":
+                event["text"] = cursor_error_text(event["text"])
+        return events
+
+
+def cursor_error_text(text):
+    text = str(text or "Cursor stopped")
+    lowered = text.lower()
+    if "login" in lowered or "not authenticated" in lowered or "unauthorized" in lowered or "sign in" in lowered:
+        return "Cursor isn't signed in. Run cursor-agent login in Terminal, then send again."
+    return text[:500]
+
+
 def stream_event_piece(event):
     """Claude partial messages: reply text, or a thinking_delta for the reasoning row."""
     if not isinstance(event, dict):
@@ -1235,7 +1734,11 @@ class Bridge:
             "token": self.token,
             "grok": grok_bin(),
             "claude": claude_bin(),
+            "codex": codex_bin(),
+            "cursor": cursor_bin(),
             "grok_models": list(DISCOVERED_GROK_MODELS),
+            "codex_models": codex_models(),
+            "cursor_models": list(DISCOVERED_CURSOR_MODELS),
         }
         path = directory / "panel.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1250,7 +1753,11 @@ class Bridge:
         found = discover_grok_models(grok_bin())
         if found:
             DISCOVERED_GROK_MODELS[:] = found
-            self.write_status(directory, port)
+        cursor = discover_cursor_models(cursor_bin())
+        if cursor:
+            DISCOVERED_CURSOR_MODELS[:] = cursor
+        # Rewritten even with nothing new: Codex's model list and the CLI paths may have changed.
+        self.write_status(directory, port)
 
     def _stop_children(self):
         try:
@@ -1775,8 +2282,8 @@ class Bridge:
         if backend == "local":
             self.run_local(msg, emit)
             return
-        if backend not in ("grok", "claude"):
-            emit({"type": "error", "text": "Choose Grok or Claude in the column."})
+        if backend not in CLI_BACKENDS:
+            emit({"type": "error", "text": "Choose an assistant in the column."})
             return
         if not text.strip():
             emit({"type": "error", "text": "Need prompt"})
@@ -1785,8 +2292,27 @@ class Bridge:
         root.mkdir(parents=True, exist_ok=True)
         stdin_text = None
         images = turn_images(msg)
+        image_folder = None
+        model = msg.get("model") if isinstance(msg.get("model"), str) else ""
+        effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
         try:
-            if backend == "grok":
+            if backend == "codex":
+                binary = codex_bin()
+                if not binary:
+                    emit({"type": "error", "text": "Codex was not found. Install it with npm install -g @openai/codex."})
+                    return
+                home, cwd = ensure_codex_home(root)
+                image_folder, image_paths = write_turn_images(root, turn_id, images)
+                argv, env = codex_command(binary, text, session, home, cwd, model, effort, image_paths)
+            elif backend == "cursor":
+                binary = cursor_bin()
+                if not binary:
+                    emit({"type": "error", "text": "Cursor CLI was not found. Install it from cursor.com/cli."})
+                    return
+                cwd = ensure_cursor_workspace(root)
+                # cursor-agent has no image input in print mode; the model can call screenshot itself.
+                argv, env = cursor_command(binary, text, session, cwd, model)
+            elif backend == "grok":
                 binary = grok_bin()
                 if not binary:
                     emit({"type": "error", "text": "Grok Build was not found."})
@@ -1843,11 +2369,16 @@ class Bridge:
                 except (OSError, ValueError):
                     pass
             threading.Thread(target=write_stdin, daemon=True).start()
-        parser = StreamParser()
+        parser = {"codex": CodexParser, "cursor": CursorParser}.get(backend, StreamParser)()
         refused = None
         if proc.stdout:
             for line in proc.stdout:
-                extra = unexpected_tools(backend, line)
+                if backend == "codex":
+                    extra = codex_unexpected(line)
+                elif backend == "cursor":
+                    extra = cursor_unexpected(line)
+                else:
+                    extra = unexpected_tools(backend, line)
                 if extra:
                     refused = extra
                     kill_proc(proc)
@@ -1858,6 +2389,8 @@ class Bridge:
         stderr_thread.join(timeout=2)
         with self.lock:
             self.procs.pop(turn_id, None)
+        if image_folder is not None:
+            subprocess.run(["/bin/rm", "-rf", str(image_folder)], check=False)
         if refused:
             names = ", ".join(refused[:8]) + (" …" if len(refused) > 8 else "")
             emit({"type": "error", "text": f"Stopped: the CLI exposed tools outside the column's allow-list ({names})."})

@@ -200,7 +200,7 @@ final class BrowserSettings: ObservableObject {
     }
     static let assistantPanelWidths: ClosedRange<Double> = 320...560
     static let defaultAssistantPanelWidth: Double = 400
-    /// `grok`, `claude`, `local`, or empty when the column has not connected.
+    /// `grok`, `claude`, `codex`, `cursor`, `local`, or empty when the column has not connected.
     @Published var assistantBackend: String { didSet { shared.set(assistantBackend, forKey: Keys.assistantBackend); sync(\.assistantBackend) } }
     /// Grok Build model id. One of `GrokLaunch.models`.
     @Published var assistantGrokModel: String { didSet { shared.set(assistantGrokModel, forKey: Keys.assistantGrokModel); sync(\.assistantGrokModel) } }
@@ -210,6 +210,12 @@ final class BrowserSettings: ObservableObject {
     @Published var assistantClaudeModel: String { didSet { shared.set(assistantClaudeModel, forKey: Keys.assistantClaudeModel); sync(\.assistantClaudeModel) } }
     /// Claude Code effort. Empty leaves Claude Code's own default. One of `ClaudeLaunch.efforts`.
     @Published var assistantClaudeEffort: String { didSet { shared.set(assistantClaudeEffort, forKey: Keys.assistantClaudeEffort); sync(\.assistantClaudeEffort) } }
+    /// Codex model id from its model cache; `default` omits the flag.
+    @Published var assistantCodexModel: String { didSet { shared.set(assistantCodexModel, forKey: Keys.assistantCodexModel); sync(\.assistantCodexModel) } }
+    /// Codex reasoning effort. Empty leaves the model's own default. One of `CodexLaunch.allEfforts`.
+    @Published var assistantCodexEffort: String { didSet { shared.set(assistantCodexEffort, forKey: Keys.assistantCodexEffort); sync(\.assistantCodexEffort) } }
+    /// Cursor CLI model id from `cursor-agent models`; `default` omits the flag.
+    @Published var assistantCursorModel: String { didSet { shared.set(assistantCursorModel, forKey: Keys.assistantCursorModel); sync(\.assistantCursorModel) } }
     /// OpenAI-compatible base URL on this Mac. The bridge refuses any other host.
     @Published var assistantLocalURL: String { didSet { shared.set(assistantLocalURL, forKey: Keys.assistantLocalURL); sync(\.assistantLocalURL) } }
     /// Unload the local model from memory as soon as a reply finishes, instead of Ollama's 5 minutes.
@@ -252,6 +258,9 @@ final class BrowserSettings: ObservableObject {
         static let assistantGrokEffort = "settings.assistant.grokEffort"
         static let assistantClaudeModel = "settings.assistant.claudeModel"
         static let assistantClaudeEffort = "settings.assistant.claudeEffort"
+        static let assistantCodexModel = "settings.assistant.codexModel"
+        static let assistantCodexEffort = "settings.assistant.codexEffort"
+        static let assistantCursorModel = "settings.assistant.cursorModel"
         static let assistantLocalURL = "settings.assistant.localURL"
         static let assistantLocalModel = "settings.assistant.localModel"
         static let assistantLocalUnload = "settings.assistant.localUnload"
@@ -319,6 +328,9 @@ final class BrowserSettings: ObservableObject {
         assistantGrokEffort = GrokLaunch.effort(shared.string(forKey: Keys.assistantGrokEffort) ?? "") ?? ""
         assistantClaudeModel = ClaudeLaunch.model(shared.string(forKey: Keys.assistantClaudeModel) ?? "") ?? ClaudeLaunch.defaultModel
         assistantClaudeEffort = ClaudeLaunch.effort(shared.string(forKey: Keys.assistantClaudeEffort) ?? "") ?? ""
+        assistantCodexModel = CodexLaunch.model(shared.string(forKey: Keys.assistantCodexModel) ?? "") ?? CodexLaunch.defaultModel
+        assistantCodexEffort = CodexLaunch.effort(shared.string(forKey: Keys.assistantCodexEffort) ?? "") ?? ""
+        assistantCursorModel = CursorLaunch.model(shared.string(forKey: Keys.assistantCursorModel) ?? "") ?? CursorLaunch.defaultModel
         assistantLocalURL = shared.string(forKey: Keys.assistantLocalURL) ?? Self.defaultLocalEndpoint
         assistantLocalModel = shared.string(forKey: Keys.assistantLocalModel) ?? ""
         assistantLocalUnload = shared.object(forKey: Keys.assistantLocalUnload) as? Bool ?? true

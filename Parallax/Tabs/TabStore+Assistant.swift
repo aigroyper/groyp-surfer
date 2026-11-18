@@ -218,12 +218,8 @@ extension TabStore {
     /// Who is asking, by the backend actually connected. A loopback MCP client is not the column.
     func agentName(for caller: AgentCaller) -> String {
         guard caller == .panel else { return "A terminal assistant" }
-        switch settings.assistantBackend {
-        case "grok": return "Grok Build"
-        case "claude": return "Claude Code"
-        case "local": return "The local model"
-        default: return "The assistant"
-        }
+        if settings.assistantBackend == "local" { return "The local model" }
+        return AssistantCLI.info(settings.assistantBackend)?.name ?? "The assistant"
     }
 
     private func verb(_ tool: String) -> String {

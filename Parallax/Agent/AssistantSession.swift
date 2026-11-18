@@ -59,10 +59,12 @@ struct PanelTranscript: Equatable {
         var hasActions: Bool { !tools.isEmpty }
         var hasThoughts: Bool { !thoughtText.isEmpty }
 
-        /// "4.7 · Low" or "Opus · High" when this question recorded a Grok or Claude model.
-        var launchLabel: String? {
+        /// "4.7 · Low" or "Opus · High" when this question recorded a CLI model.
+        var launchLabel: String? { launchLabel(backend: "") }
+
+        func launchLabel(backend: String) -> String? {
             guard let model = user?.model, !model.isEmpty else { return nil }
-            return PanelLaunch.label(model: model, effort: user?.effort ?? "")
+            return PanelLaunch.label(backend: backend, model: model, effort: user?.effort ?? "")
         }
     }
 
@@ -290,7 +292,7 @@ struct AssistantChat: Codable, Identifiable, Equatable {
         effort: String,
         transcript: PanelTranscript
     ) -> AssistantChat? {
-        guard backend == "grok" || backend == "claude" || backend == "local" else { return nil }
+        guard AssistantCLI.isCLI(backend) || backend == "local" else { return nil }
         let turns = transcript.turns().compactMap { turn -> Turn? in
             guard let question = turn.user?.text.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
                 return nil
@@ -427,6 +429,141 @@ enum ClaudeLaunch {
     }
 }
 
+/// Models and efforts the column may pass to `codex exec --model` and `model_reasoning_effort`.
+/// The list is the one the person's Codex keeps in ~/.codex/models_cache.json, read by the bridge.
+enum CodexLaunch {
+    typealias Choice = GrokLaunch.Choice
+
+    struct Model: Equatable {
+        var id: String
+        var label: String
+        var efforts: [String]
+        var defaultEffort: String
+    }
+
+    /// Omits `--model`, so Codex uses its own default for the signed-in plan.
+    static let defaultModel = "default"
+    /// What the bridge read from Codex's model cache. Empty until it reports.
+    static var discovered: [Model] = []
+
+    static var models: [Choice] {
+        [Choice(id: defaultModel, label: "Default")] + discovered.map { Choice(id: $0.id, label: $0.label) }
+    }
+
+    /// Every effort Codex knows, in order. Empty id omits the setting.
+    static let allEfforts: [Choice] = [
+        Choice(id: "", label: "Default"),
+        Choice(id: "minimal", label: "Minimal"),
+        Choice(id: "low", label: "Low"),
+        Choice(id: "medium", label: "Medium"),
+        Choice(id: "high", label: "High"),
+        Choice(id: "xhigh", label: "Extra high"),
+        Choice(id: "max", label: "Max"),
+        Choice(id: "ultra", label: "Ultra"),
+    ]
+
+    /// Default plus what this model supports. A model the cache doesn't describe gets low to high.
+    static func efforts(model: String) -> [Choice] {
+        let supported = discovered.first { $0.id == model }?.efforts ?? ["low", "medium", "high"]
+        return allEfforts.filter { $0.id.isEmpty || supported.contains($0.id) }
+    }
+
+    static func isWellFormed(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64
+            && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" || $0 == ":" }
+    }
+
+    /// The bridge checks the id again before passing `--model`. A saved id survives a launch before the bridge reports.
+    static func model(_ id: String) -> String? { isWellFormed(id) ? id : nil }
+
+    static func effort(_ id: String) -> String? {
+        allEfforts.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    static func modelLabel(_ id: String) -> String {
+        models.first { $0.id == id }?.label ?? (isWellFormed(id) && id != defaultModel ? id : "Default")
+    }
+
+    static func effortLabel(_ id: String) -> String {
+        allEfforts.first { $0.id == id }?.label ?? "Default"
+    }
+
+    /// panel.json's `codex_models`: [{id, label, efforts, default}].
+    static func parse(_ raw: Any?) -> [Model] {
+        guard let list = raw as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let id = item["id"] as? String, isWellFormed(id), id != defaultModel, seen.insert(id).inserted else { return nil }
+            let efforts = (item["efforts"] as? [String] ?? []).filter { effort($0) != nil && !$0.isEmpty }
+            let label = (item["label"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) } ?? id
+            return Model(id: id, label: label, efforts: efforts, defaultEffort: item["default"] as? String ?? "")
+        }
+    }
+}
+
+/// Models the column may pass to `cursor-agent --model`. Cursor has no separate reasoning setting:
+/// thinking variants are their own model ids, so the picker shows no Reasoning row for it.
+enum CursorLaunch {
+    typealias Choice = GrokLaunch.Choice
+
+    /// Omits `--model`, so Cursor uses the model chosen for the account.
+    static let defaultModel = "default"
+    /// What `cursor-agent models` listed on this Mac, from panel.json. Empty until the bridge has asked.
+    static var discovered: [Choice] = []
+    /// The picker shows this many of Cursor's models, plus the selected one, so the menu fits the window.
+    static let menuLimit = 10
+
+    static var models: [Choice] {
+        [Choice(id: defaultModel, label: "Default")] + discovered
+    }
+
+    static func model(_ id: String) -> String? { CodexLaunch.isWellFormed(id) ? id : nil }
+
+    static func modelLabel(_ id: String) -> String {
+        models.first { $0.id == id }?.label ?? (CodexLaunch.isWellFormed(id) && id != defaultModel ? id : "Default")
+    }
+
+    /// panel.json's `cursor_models`: [{id, label}].
+    static func parse(_ raw: Any?) -> [Choice] {
+        guard let list = raw as? [[String: Any]] else { return [] }
+        var seen = Set<String>()
+        return list.compactMap { item in
+            guard let id = item["id"] as? String, CodexLaunch.isWellFormed(id), id != defaultModel,
+                  seen.insert(id).inserted else { return nil }
+            let label = (item["label"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) } ?? id
+            return Choice(id: id, label: label)
+        }
+    }
+}
+
+/// The cloud CLIs the column can run, with what Settings and the picker say about each.
+enum AssistantCLI {
+    struct Info {
+        var id: String
+        /// Settings, the picker cards, and permission sheets: "Codex".
+        var name: String
+        /// The column header: "Codex".
+        var short: String
+        /// "Cloud: OpenAI".
+        var destination: String
+        /// How to install it, shown when it isn't found.
+        var install: String
+    }
+
+    static let all: [Info] = [
+        Info(id: "grok", name: "Grok Build", short: "Grok", destination: "Cloud: xAI", install: "Install Grok Build from x.ai."),
+        Info(id: "claude", name: "Claude Code", short: "Claude", destination: "Cloud: Anthropic",
+             install: "Install Claude Code from claude.com/code."),
+        Info(id: "codex", name: "Codex", short: "Codex", destination: "Cloud: OpenAI",
+             install: "npm install -g @openai/codex, then codex login (ChatGPT)."),
+        Info(id: "cursor", name: "Cursor CLI", short: "Cursor", destination: "Cloud: Cursor",
+             install: "curl https://cursor.com/install -fsS | bash, then cursor-agent login."),
+    ]
+
+    static func info(_ id: String) -> Info? { all.first { $0.id == id } }
+    static func isCLI(_ id: String) -> Bool { info(id) != nil }
+}
+
 /// Model and effort menus for whichever CLI the column is connected to.
 /// Thinking for a local model, sent to Ollama as `reasoning_effort`. "none" turns thinking off.
 /// Most models (Qwen, DeepSeek) only know on or off; gpt-oss also takes low, medium and high.
@@ -452,30 +589,61 @@ enum LocalLaunch {
 }
 
 enum PanelLaunch {
-    static func hasMenus(_ backend: String) -> Bool { backend == "grok" || backend == "claude" }
-    /// The picker's Reasoning row. Local models get one too, without the model menus.
-    static func hasEffort(_ backend: String) -> Bool { hasMenus(backend) || backend == "local" }
-
-    static func models(_ backend: String) -> [GrokLaunch.Choice] {
-        backend == "claude" ? ClaudeLaunch.models : GrokLaunch.models
+    static func hasMenus(_ backend: String) -> Bool { AssistantCLI.isCLI(backend) }
+    /// The picker's Reasoning row. Local models get one too, without the model menus. Cursor has none.
+    static func hasEffort(_ backend: String) -> Bool {
+        backend == "grok" || backend == "claude" || backend == "codex" || backend == "local"
     }
 
-    static func efforts(_ backend: String, localModel: String = "") -> [GrokLaunch.Choice] {
-        if backend == "local" { return LocalLaunch.efforts(model: localModel) }
-        return backend == "claude" ? ClaudeLaunch.efforts : GrokLaunch.efforts
+    static func models(_ backend: String) -> [GrokLaunch.Choice] {
+        switch backend {
+        case "claude": ClaudeLaunch.models
+        case "codex": CodexLaunch.models
+        case "cursor": CursorLaunch.models
+        default: GrokLaunch.models
+        }
+    }
+
+    /// `model` is the backend's current model: the local model's name, or Codex's model, whose efforts vary.
+    static func efforts(_ backend: String, model: String = "") -> [GrokLaunch.Choice] {
+        switch backend {
+        case "local": LocalLaunch.efforts(model: model)
+        case "claude": ClaudeLaunch.efforts
+        case "codex": CodexLaunch.efforts(model: model)
+        case "cursor": []
+        default: GrokLaunch.efforts
+        }
     }
 
     static func modelLabel(_ backend: String, _ id: String) -> String {
-        backend == "claude" ? ClaudeLaunch.modelLabel(id) : GrokLaunch.modelLabel(id)
+        switch backend {
+        case "claude": ClaudeLaunch.modelLabel(id)
+        case "codex": CodexLaunch.modelLabel(id)
+        case "cursor": CursorLaunch.modelLabel(id)
+        default: GrokLaunch.modelLabel(id)
+        }
     }
 
-    static func effortLabel(_ backend: String, _ id: String, localModel: String = "") -> String {
-        if backend == "local" { return LocalLaunch.effortLabel(id, model: localModel) }
-        return backend == "claude" ? ClaudeLaunch.effortLabel(id) : GrokLaunch.effortLabel(id)
+    static func effortLabel(_ backend: String, _ id: String, model: String = "") -> String {
+        switch backend {
+        case "local": LocalLaunch.effortLabel(id, model: model)
+        case "claude": ClaudeLaunch.effortLabel(id)
+        case "codex": CodexLaunch.effortLabel(id)
+        case "cursor": "Default"
+        default: GrokLaunch.effortLabel(id)
+        }
     }
 
-    /// Grok ids all start with `grok-`, so a recorded model says which CLI ran it.
-    static func label(model: String, effort: String) -> String {
+    /// "4.7 · Low" for the backend that ran the turn. Cursor has no effort, so its label is the model alone.
+    /// Without a backend, Grok ids (all `grok-`) say which CLI ran it, and anything else reads as Claude.
+    static func label(backend: String = "", model: String, effort: String) -> String {
+        switch backend {
+        case "codex": return "\(CodexLaunch.modelLabel(model)) · \(CodexLaunch.effortLabel(effort))"
+        case "cursor": return CursorLaunch.modelLabel(model)
+        case "claude": return "\(ClaudeLaunch.modelLabel(model)) · \(ClaudeLaunch.effortLabel(effort))"
+        case "grok": return "\(GrokLaunch.modelLabel(model)) · \(GrokLaunch.effortLabel(effort))"
+        default: break
+        }
         if GrokLaunch.model(model) != nil {
             return "\(GrokLaunch.modelLabel(model)) · \(GrokLaunch.effortLabel(effort))"
         }
@@ -487,6 +655,8 @@ struct PanelLinkStatus: Equatable {
     var hookMissing = false
     var grokPath = ""
     var claudePath = ""
+    var codexPath = ""
+    var cursorPath = ""
     var detail = ""
     var localOK = false
     var localDidCheck = false
@@ -499,6 +669,17 @@ struct PanelLinkStatus: Equatable {
     /// The server isn't answering, but Ollama is installed for this address, so Parallax can start it.
     var localStartable = false
     var localCheckedAt: Date?
+
+    /// Where the bridge found this CLI. Empty when it isn't installed.
+    func path(_ backend: String) -> String {
+        switch backend {
+        case "grok": grokPath
+        case "claude": claudePath
+        case "codex": codexPath
+        case "cursor": cursorPath
+        default: ""
+        }
+    }
 }
 
 /// The column's floating menus. Held here so only one is open and automation can open them.
@@ -581,22 +762,14 @@ final class AssistantSession: ObservableObject {
     }
 
     var connectedName: String {
-        switch settings.assistantBackend {
-        case "grok": "Grok"
-        case "claude": "Claude"
-        case "local": "Local"
-        default: ""
-        }
+        if settings.assistantBackend == "local" { return "Local" }
+        return AssistantCLI.info(settings.assistantBackend)?.short ?? ""
     }
 
     /// Where messages go for the connected backend. Local is held to a loopback address by the bridge.
     var destination: (label: String, onDevice: Bool)? {
-        switch settings.assistantBackend {
-        case "grok": ("Cloud: xAI", false)
-        case "claude": ("Cloud: Anthropic", false)
-        case "local": ("On-device", true)
-        default: nil
-        }
+        if settings.assistantBackend == "local" { return ("On-device", true) }
+        return AssistantCLI.info(settings.assistantBackend).map { ($0.destination, false) }
     }
 
     static func shareKey(for tab: BrowserTab) -> String? {
@@ -728,15 +901,10 @@ final class AssistantSession: ObservableObject {
     }
 
     func connect(_ backend: String) {
-        switch backend {
-        case "grok":
-            guard !status.grokPath.isEmpty else { return }
-        case "claude":
-            guard !status.claudePath.isEmpty else { return }
-        case "local":
+        if backend == "local" {
             guard localReady else { return }
-        default:
-            return
+        } else {
+            guard AssistantCLI.isCLI(backend), !status.path(backend).isEmpty else { return }
         }
         if settings.assistantBackend != backend {
             sessionID = ""
@@ -763,7 +931,7 @@ final class AssistantSession: ObservableObject {
             connect(backend)
             guard settings.assistantBackend == backend else { return }
         }
-        if backend == "claude" { setClaudeModel(model) } else if backend == "grok" { setGrokModel(model) }
+        setModel(model, backend: backend)
     }
 
     /// Picks one of the models the local server lists. A different model ends the current chat; the draft stays.
@@ -837,18 +1005,51 @@ final class AssistantSession: ObservableObject {
         settings.assistantClaudeEffort = effort
     }
 
+    /// Picks a Codex model for the next turn. `codex exec resume` takes any model, so the chat stays.
+    /// An effort the new model doesn't offer goes back to Default.
+    func setCodexModel(_ id: String) {
+        guard let model = CodexLaunch.model(id) else { return }
+        settings.assistantCodexModel = model
+        if !CodexLaunch.efforts(model: model).contains(where: { $0.id == settings.assistantCodexEffort }) {
+            settings.assistantCodexEffort = ""
+        }
+    }
+
+    func setCodexEffort(_ id: String) {
+        guard let effort = CodexLaunch.effort(id) else { return }
+        settings.assistantCodexEffort = effort
+    }
+
+    /// Picks a Cursor model for the next turn. `--resume` takes any model, so the chat stays.
+    func setCursorModel(_ id: String) {
+        guard let model = CursorLaunch.model(id) else { return }
+        settings.assistantCursorModel = model
+    }
+
     /// Model chosen for the connected CLI. Grok's value for any other backend.
     var launchModel: String {
-        settings.assistantBackend == "claude" ? settings.assistantClaudeModel : settings.assistantGrokModel
+        switch settings.assistantBackend {
+        case "claude": settings.assistantClaudeModel
+        case "codex": settings.assistantCodexModel
+        case "cursor": settings.assistantCursorModel
+        default: settings.assistantGrokModel
+        }
     }
 
     /// Effort chosen for the connected CLI. Grok's value for any other backend.
     var launchEffort: String {
         switch settings.assistantBackend {
         case "claude": settings.assistantClaudeEffort
+        case "codex": settings.assistantCodexEffort
+        case "cursor": ""
         case "local": localEffort
         default: settings.assistantGrokEffort
         }
+    }
+
+    /// The model whose efforts the Reasoning row lists: the local model's name, or the CLI's model.
+    var effortModel: String {
+        settings.assistantBackend == "local" ? settings.assistantLocalModel : launchModel
     }
 
     /// Thinking for the selected local model, held to what that model offers.
@@ -857,15 +1058,27 @@ final class AssistantSession: ObservableObject {
     }
 
     func setModel(_ id: String) {
-        if settings.assistantBackend == "claude" { setClaudeModel(id) } else { setGrokModel(id) }
+        setModel(id, backend: settings.assistantBackend)
+    }
+
+    private func setModel(_ id: String, backend: String) {
+        switch backend {
+        case "claude": setClaudeModel(id)
+        case "codex": setCodexModel(id)
+        case "cursor": setCursorModel(id)
+        case "grok": setGrokModel(id)
+        default: break
+        }
     }
 
     func setEffort(_ id: String) {
-        if settings.assistantBackend == "local" {
-            settings.assistantLocalEffort = id
-            return
+        switch settings.assistantBackend {
+        case "local": settings.assistantLocalEffort = id
+        case "claude": setClaudeEffort(id)
+        case "codex": setCodexEffort(id)
+        case "cursor": break
+        default: setGrokEffort(id)
         }
-        if settings.assistantBackend == "claude" { setClaudeEffort(id) } else { setGrokEffort(id) }
     }
 
     /// The question to send again, after the model and effort are applied.
@@ -878,6 +1091,16 @@ final class AssistantSession: ObservableObject {
         if settings.assistantBackend == "claude" {
             settings.assistantClaudeModel = ClaudeLaunch.model(model) ?? settings.assistantClaudeModel
             settings.assistantClaudeEffort = ClaudeLaunch.effort(effort) ?? settings.assistantClaudeEffort
+            return (user.text, user.verbatim)
+        }
+        // Codex and Cursor resume a session on any model.
+        if settings.assistantBackend == "codex" {
+            setCodexModel(model)
+            setCodexEffort(effort)
+            return (user.text, user.verbatim)
+        }
+        if settings.assistantBackend == "cursor" {
+            setCursorModel(model)
             return (user.text, user.verbatim)
         }
         let nextModel = GrokLaunch.model(model) ?? settings.assistantGrokModel
@@ -908,6 +1131,11 @@ final class AssistantSession: ObservableObject {
         } else if chat.backend == "claude" {
             if let model = ClaudeLaunch.model(chat.model) { settings.assistantClaudeModel = model }
             if let effort = ClaudeLaunch.effort(chat.effort) { settings.assistantClaudeEffort = effort }
+        } else if chat.backend == "codex" {
+            if let model = CodexLaunch.model(chat.model) { settings.assistantCodexModel = model }
+            if let effort = CodexLaunch.effort(chat.effort) { settings.assistantCodexEffort = effort }
+        } else if chat.backend == "cursor" {
+            if let model = CursorLaunch.model(chat.model) { settings.assistantCursorModel = model }
         }
         sessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
@@ -978,7 +1206,7 @@ final class AssistantSession: ObservableObject {
     func beginTurn(display: String, outbound: String, verbatim: Bool = false, images: [String] = [],
                    attachmentNames: [String] = [], thumbnails: [PanelTranscript.SentImage] = []) {
         let backend = settings.assistantBackend
-        guard backend == "grok" || backend == "claude" || backend == "local" else { return }
+        guard AssistantCLI.isCLI(backend) || backend == "local" else { return }
         let id = UUID().uuidString
         let model = PanelLaunch.hasMenus(backend) ? launchModel : ""
         let effort = PanelLaunch.hasMenus(backend) ? launchEffort : ""
@@ -1006,6 +1234,11 @@ final class AssistantSession: ObservableObject {
         } else if backend == "claude" {
             message["model"] = settings.assistantClaudeModel
             message["effort"] = settings.assistantClaudeEffort
+        } else if backend == "codex" {
+            message["model"] = settings.assistantCodexModel
+            message["effort"] = settings.assistantCodexEffort
+        } else if backend == "cursor" {
+            message["model"] = settings.assistantCursorModel
         } else if backend == "local" {
             message["endpoint"] = settings.assistantLocalURL
             message["model"] = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1157,6 +1390,8 @@ final class AssistantSession: ObservableObject {
         status.hookMissing = false
         status.grokPath = json["grok"] as? String ?? ""
         status.claudePath = json["claude"] as? String ?? ""
+        status.codexPath = json["codex"] as? String ?? ""
+        status.cursorPath = json["cursor"] as? String ?? ""
         status.detail = ""
         let newPort = json["port"] as? Int
         let newToken = json["token"] as? String ?? ""
@@ -1170,6 +1405,16 @@ final class AssistantSession: ObservableObject {
         let listed = GrokLaunch.choices(fromIDs: json["grok_models"] as? [String] ?? [])
         if !listed.isEmpty, listed != GrokLaunch.discovered {
             GrokLaunch.discovered = listed
+            objectWillChange.send()
+        }
+        let codex = CodexLaunch.parse(json["codex_models"])
+        if !codex.isEmpty, codex != CodexLaunch.discovered {
+            CodexLaunch.discovered = codex
+            objectWillChange.send()
+        }
+        let cursor = CursorLaunch.parse(json["cursor_models"])
+        if !cursor.isEmpty, cursor != CursorLaunch.discovered {
+            CursorLaunch.discovered = cursor
             objectWillChange.send()
         }
     }

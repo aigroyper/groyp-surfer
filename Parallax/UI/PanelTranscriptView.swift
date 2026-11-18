@@ -364,10 +364,13 @@ struct PanelTranscriptView: View {
                             }
                         }
                     }
-                    Section("Effort") {
-                        ForEach(PanelLaunch.efforts(store.settings.assistantBackend)) { choice in
-                            Button(choice.label) {
-                                store.rerunPanel(turn.id, model: panel.launchModel, effort: choice.id)
+                    let efforts = PanelLaunch.efforts(store.settings.assistantBackend, model: panel.effortModel)
+                    if !efforts.isEmpty {
+                        Section("Effort") {
+                            ForEach(efforts) { choice in
+                                Button(choice.label) {
+                                    store.rerunPanel(turn.id, model: panel.launchModel, effort: choice.id)
+                                }
                             }
                         }
                     }
@@ -387,7 +390,8 @@ struct PanelTranscriptView: View {
                 .accessibilityLabel("Run again")
             }
             Spacer(minLength: Theme.Space.s)
-            if PanelLaunch.hasMenus(store.settings.assistantBackend), let label = turn.launchLabel {
+            if PanelLaunch.hasMenus(store.settings.assistantBackend),
+               let label = turn.launchLabel(backend: store.settings.assistantBackend) {
                 Text(label.uppercased())
                     .font(.dataMono(9.5))
                     .tracking(0.8)

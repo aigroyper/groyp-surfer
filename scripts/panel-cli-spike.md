@@ -36,3 +36,22 @@ claude -p <prompt> --verbose --output-format stream-json --include-partial-messa
 `--verbose` is required: without it, `--output-format=stream-json` exits with "requires --verbose". `--strict-mcp-config` keeps the user's other MCP servers out. `--tools ""` removes every built-in tool. `dontAsk` denies anything that `mcp__parallax-panel` does not cover. `--setting-sources ""` and `--disable-slash-commands` drop the user's settings hooks, plugins and skills. The init event lists only the 21 `mcp__parallax-panel__*` tools, and a live turn called `status` with no permission denial. Under the old deny-list, the init event also listed Task, WebSearch, Skill, Workflow, Artifact, SendMessage and others. A separate `CLAUDE_CONFIG_DIR` was not used, because it reports "Not logged in": the OAuth credential is tied to the default config home. The process working directory is the panel cwd. Claude has no `--cwd` flag.
 
 The mcp config's only server is `parallax-panel` → `parallax-panel-mcp.py`. A live start connected that server (`mcp_servers: parallax-panel connected`) and the wrapper stamp was written. The model turn did not run: Claude Code reported that the subscription can't be used because a payment is past due. There was no tool call and no second turn.
+
+## Codex 0.169.1 and Cursor CLI 2026.11.13 (flags checked, no live turn yet)
+
+Both were installed but not signed in, so no model turn ran. Checked against the binaries' `--help`, `codex features list`, and `cursor-agent mcp list`.
+
+```
+codex exec --json --skip-git-repo-check --sandbox read-only --cd <panel cwd> \
+  -c approval_policy="never" [--model <id>] [-c model_reasoning_effort="<effort>"] \
+  [resume <thread_id>] [--image=<jpg> …] -- <prompt>
+```
+
+Environment: `CODEX_HOME=<panel-cli/codex-home>` (config.toml names only `parallax-panel` and turns off shell_tool, apps, browser_use, computer_use, plugins, hooks and similar features; `auth.json` is a symlink to `~/.codex/auth.json`), `HOME=<panel-cli/home>`. `codex mcp list` there shows only `parallax-panel`. `unified_exec` stays on even with `features.unified_exec=false`, so the bridge stops a turn at any item other than a reply, reasoning, a plan, or a `parallax-panel` MCP call. Models and their efforts come from `models_cache.json`.
+
+```
+cursor-agent -p --output-format stream-json --stream-partial-output \
+  --approve-mcps --trust --workspace <panel-cli/cursor-cwd> [--model <id>] [--resume <chatId>] <prompt>
+```
+
+With the real HOME, `cursor-agent mcp list` in the workspace showed the terminal server `parallax: ready` next to `parallax-panel`. With an empty HOME it showed only `parallax-panel`. Whether the Cursor sign-in survives an empty HOME is not checked yet, so the bridge keeps the real HOME, denies `Mcp(parallax:*)`, Shell, Read, Write and WebFetch in the workspace `.cursor/cli.json`, and stops a turn on any tool call that is not a `parallax-panel` MCP call. Still to do once signed in: a live turn with each, a resumed turn, Stop, and a check that the allow-list stops a shell call.

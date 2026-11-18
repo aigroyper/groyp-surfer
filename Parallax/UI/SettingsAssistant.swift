@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Grok Build, Claude Code, or a local model for the assistant column.
+/// Grok Build, Claude Code, Codex, Cursor, or a local model for the assistant column.
 struct AssistantSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
@@ -31,11 +31,11 @@ struct AssistantSettings: View {
 
     var body: some View {
         SettingsCard(title: "Assistant",
-                     footer: "The column chats with Grok Build (cloud: xAI), Claude Code (cloud: Anthropic), or an OpenAI-compatible model server on this Mac (on-device). The two CLIs run here but send your messages, and any tab you share, to their company's servers. Connect is available when that program is installed, or after Check reaches the local server. Run scripts/install.sh once if the column asks for it.") {
-            backendRow(name: "Grok Build", backend: "grok", path: panel.status.grokPath)
-            RowDivider()
-            backendRow(name: "Claude Code", backend: "claude", path: panel.status.claudePath)
-            RowDivider()
+                     footer: "The column chats with Grok Build (cloud: xAI), Claude Code (cloud: Anthropic), Codex (cloud: OpenAI), Cursor CLI (cloud: Cursor), or an OpenAI-compatible model server on this Mac (on-device). The CLIs run here, signed in with your own plan, but send your messages, and any tab you share, to their company's servers. Connect is available when that program is installed, or after Check reaches the local server. Run scripts/install.sh once if the column asks for it.") {
+            ForEach(AssistantCLI.all, id: \.id) { cli in
+                backendRow(cli)
+                RowDivider()
+            }
             localBackend
             if panel.status.hookMissing {
                 Text(panel.status.detail)
@@ -216,8 +216,10 @@ struct AssistantSettings: View {
         }
     }
 
-    private func backendRow(name: String, backend: String, path: String) -> some View {
-        SettingsRow(title: name, detail: path.isEmpty ? "Not found" : shortPath(path)) {
+    private func backendRow(_ cli: AssistantCLI.Info) -> some View {
+        let backend = cli.id
+        let path = panel.status.path(backend)
+        return SettingsRow(title: cli.name, detail: path.isEmpty ? "Not found. \(cli.install)" : shortPath(path)) {
             HStack(spacing: 8) {
                 Text(path.isEmpty ? "Not found" : "Found")
                     .font(.ui(TypeScale.caption, .semibold))

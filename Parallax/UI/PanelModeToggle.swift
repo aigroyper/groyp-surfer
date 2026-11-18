@@ -54,7 +54,7 @@ struct PanelComputerBanner: View {
             Icon(.laptop, size: 13)
                 .foregroundStyle(Theme.text)
             Text(local
-                 ? "Computer mode needs Grok or Claude. Local models can't create files or run commands."
+                 ? "Computer mode needs a cloud assistant. Local models can't create files or run commands."
                  : "Computer mode: the assistant can create files and run commands. You approve each one.")
                 .font(.ui(TypeScale.footnote))
                 .foregroundStyle(Theme.textSecondary)

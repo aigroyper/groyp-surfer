@@ -75,6 +75,8 @@ enum PanelMenuIcon {
         switch id {
         case "grok": .grok
         case "claude": .lucide(.asterisk)
+        case "codex": .lucide(.code)
+        case "cursor": .lucide(.terminal)
         default: .lucide(.laptop)
         }
     }
@@ -214,6 +216,23 @@ struct PanelModelList: View {
                   badge: choice.id == ClaudeLaunch.defaultModel ? "Default" : nil, available: claudeFound,
                   selected: backend == "claude" && settings.assistantClaudeModel == choice.id)
         }
+        let codexFound = !panel.status.codexPath.isEmpty
+        list += CodexLaunch.models.map { choice in
+            let isDefault = choice.id == CodexLaunch.defaultModel
+            return Entry(backend: "codex", model: choice.id, title: isDefault ? "Codex" : choice.label,
+                         badge: isDefault ? "Default" : nil, available: codexFound,
+                         selected: backend == "codex" && settings.assistantCodexModel == choice.id)
+        }
+        let cursorFound = !panel.status.cursorPath.isEmpty
+        let cursorModels = CursorLaunch.models
+        let shown = cursorModels.prefix(CursorLaunch.menuLimit + 1)
+            + cursorModels.dropFirst(CursorLaunch.menuLimit + 1).filter { $0.id == settings.assistantCursorModel }
+        list += shown.map { choice in
+            let isDefault = choice.id == CursorLaunch.defaultModel
+            return Entry(backend: "cursor", model: choice.id, title: isDefault ? "Cursor" : "Cursor \(choice.label)",
+                         badge: isDefault ? "Default" : nil, available: cursorFound,
+                         selected: backend == "cursor" && settings.assistantCursorModel == choice.id)
+        }
         list += localEntries(panel: panel, settings: settings)
         return list
     }
@@ -327,7 +346,7 @@ struct PanelModelList: View {
                 .foregroundStyle(Theme.text)
             Spacer(minLength: Theme.Space.s)
             Menu {
-                ForEach(PanelLaunch.efforts(backend, localModel: settings.assistantLocalModel)) { choice in
+                ForEach(PanelLaunch.efforts(backend, model: panel.effortModel)) { choice in
                     Button {
                         panel.setEffort(choice.id)
                     } label: {
@@ -340,7 +359,7 @@ struct PanelModelList: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort, localModel: settings.assistantLocalModel))
+                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort, model: panel.effortModel))
                     Icon(.chevronDown, size: 10)
                 }
                 .font(.ui(TypeScale.footnote, .medium))

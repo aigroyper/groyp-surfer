@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// Shown in the assistant column until a backend is connected: Grok Build, Claude Code, or a local server.
+/// Shown in the assistant column until a backend is connected: a cloud CLI, or a local server.
 /// Each card says where messages would go, so the cloud/local difference is visible before connecting.
 struct PanelBackendPicker: View {
     @ObservedObject var panel: AssistantSession
     @ObservedObject var settings: BrowserSettings
 
     /// The backends the column can connect to, in the order the picker shows them.
-    static let backends: [(id: String, name: String)] = [
-        ("grok", "Grok Build"), ("claude", "Claude Code"), ("local", "Local model"),
-    ]
+    static let backends: [(id: String, name: String)] =
+        AssistantCLI.all.map { ($0.id, $0.name) } + [("local", "Local model")]
 
     var body: some View {
         ScrollView {
@@ -33,8 +32,10 @@ struct PanelBackendPicker: View {
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                backendCard(name: "Grok Build", where: "Cloud: xAI", backend: "grok", path: panel.status.grokPath)
-                backendCard(name: "Claude Code", where: "Cloud: Anthropic", backend: "claude", path: panel.status.claudePath)
+                ForEach(AssistantCLI.all, id: \.id) { cli in
+                    backendCard(name: cli.name, where: cli.destination, backend: cli.id, path: panel.status.path(cli.id),
+                                install: cli.install)
+                }
                 localCard
             }
             .padding(Theme.Space.l)
@@ -43,7 +44,8 @@ struct PanelBackendPicker: View {
         .onAppear { panel.refreshLocal() }
     }
 
-    private func backendCard(name: String, where destination: String, backend: String, path: String) -> some View {
+    private func backendCard(name: String, where destination: String, backend: String, path: String,
+                             install: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -69,6 +71,12 @@ struct PanelBackendPicker: View {
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            } else {
+                Text(install)
+                    .font(.dataMono(TypeScale.caption))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
         .padding(14)
