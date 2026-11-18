@@ -771,7 +771,8 @@ final class AssistantSession: ObservableObject {
 
     #if DEBUG
     /// Tests: a turn in progress without a bridge. Nil ends it, as Stop would.
-    func setActiveTurnForTesting(_ id: String?) {
+    func setActiveTurnForTesting(_ id: String?, prompt: String = "") {
+        if id != nil { turnPrompt = prompt }
         activeTurn = id
         if id == nil { controlTurn = nil }
     }
@@ -793,7 +794,13 @@ final class AssistantSession: ObservableObject {
     var briefedSelection = ""
 
     private let settings: BrowserSettings
-    private(set) var activeTurn: String?
+    private(set) var activeTurn: String? {
+        didSet { if oldValue != activeTurn { onTurnChange?(oldValue, activeTurn) } }
+    }
+    /// Called when a turn starts (old nil) or ends (new nil). The window tracks the tabs a turn opens.
+    var onTurnChange: ((_ ended: String?, _ started: String?) -> Void)?
+    /// What the person asked in the current turn, as shown in the chat.
+    private(set) var turnPrompt = ""
     private var probeID = ""
     private var probeStartedAt = Date.distantPast
     private var linkPort: Int?
@@ -1272,6 +1279,7 @@ final class AssistantSession: ObservableObject {
         transcript.appendUser(display, turn: id, model: model, effort: effort, verbatim: verbatim,
                               attachments: attachmentNames, thumbnails: thumbnails)
         busy = true
+        turnPrompt = display
         activeTurn = id
         if flagNextTurn {
             flaggedTurn = id

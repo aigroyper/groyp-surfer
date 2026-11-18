@@ -22,6 +22,14 @@ struct SessionSnapshot: Codable, Equatable {
         var group: TabGroup?
         /// Hidden from the strip. It comes back hidden, and loads when it is shown again.
         var hidden: Bool
+        /// The split view the tab is a pane of, repeated on each pane. Nil outside a split.
+        var split: Split?
+
+        struct Split: Codable, Equatable {
+            var id: UUID
+            /// This pane's share of the width.
+            var width: Double
+        }
 
         init(url: URL, title: String, pinned: Bool = false, trail: [Entry] = [], trailIndex: Int = 0,
              interaction: Data? = nil, hidden: Bool = false) {
@@ -35,7 +43,7 @@ struct SessionSnapshot: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case url, title, pinned, trail, trailIndex, interaction, group, hidden
+            case url, title, pinned, trail, trailIndex, interaction, group, hidden, split
         }
 
         init(from decoder: Decoder) throws {
@@ -48,6 +56,7 @@ struct SessionSnapshot: Codable, Equatable {
             interaction = try c.decodeIfPresent(Data.self, forKey: .interaction)
             group = try? c.decodeIfPresent(TabGroup.self, forKey: .group)
             hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+            split = try? c.decodeIfPresent(Split.self, forKey: .split)
         }
 
         func encode(to encoder: Encoder) throws {
@@ -60,6 +69,7 @@ struct SessionSnapshot: Codable, Equatable {
             try c.encodeIfPresent(interaction, forKey: .interaction)
             try c.encodeIfPresent(group, forKey: .group)
             if hidden { try c.encode(hidden, forKey: .hidden) }
+            try c.encodeIfPresent(split, forKey: .split)
         }
     }
 
@@ -115,6 +125,7 @@ struct SessionStore {
                                         trailIndex: trail.isEmpty ? 0 : index, interaction: tab.interaction,
                                         hidden: tab.hidden)
         clean.group = tab.pinned ? nil : tab.group
+        clean.split = tab.hidden ? nil : tab.split
         return clean
     }
 

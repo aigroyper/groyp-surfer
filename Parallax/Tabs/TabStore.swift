@@ -41,6 +41,19 @@ final class TabStore: ObservableObject, TabHost {
     @Published private(set) var closedTabs: [ClosedTab] = []
     /// Tab groups in this window, in no particular order. Tabs point at them by `groupID`.
     @Published var groups: [TabGroup] = []
+    /// Split views in this window (TabStore+Split.swift). A tab is in at most one.
+    @Published var splits: [TabSplit] = []
+    /// Each shown pane's frame in window coordinates (top-left origin), for click-to-focus.
+    var paneFrames: [UUID: CGRect] = [:]
+    var paneFocusMonitor: Any?
+    /// The tab the assistant is working in during a column turn (TabStore+AgentTabs.swift). Tools
+    /// without a tab act on it, so the person can look at another tab meanwhile.
+    @Published var agentTabID: UUID?
+    /// The tab the assistant last read or acted on. Kept in the window behind the page while it
+    /// is not on screen, so WebKit keeps painting and running it at full speed.
+    @Published var agentStageID: UUID?
+    /// Tabs the current column turn opened, and which of them to keep when it ends.
+    var agentTurn: AgentTurnTabs?
     /// The group whose editor bubble is open under its chip.
     @Published var editingGroupID: UUID?
     @Published var notice: Notice?
@@ -257,7 +270,9 @@ final class TabStore: ObservableObject, TabHost {
                 }
                 tab.isHiddenFromStrip = saved.hidden
                 append(tab, at: tabs.count)
+                if let split = saved.split, !saved.hidden { restoreSplitMember(tab, from: split) }
             }
+            pruneSplits()
             let index = min(max(0, snap.selectedIndex), tabs.count - 1)
             // Hidden tabs are never selected. A session of only hidden tabs gets a new tab to show.
             if !tabs[index].isHiddenFromStrip {
@@ -280,6 +295,11 @@ final class TabStore: ObservableObject, TabHost {
             // In the app, AppDelegate saves every window once through AppModel. Only a store
             // without an app (tests, automation) saves itself here.
             MainActor.assumeIsolated { if self?.app == nil { self?.saveNow() } }
+        }
+        assistant.onTurnChange = { [weak self] ended, started in
+            guard let self else { return }
+            if ended != nil { self.finishAgentTurn() }
+            if started != nil { self.startAgentTurn() }
         }
         assistant.performTool = { [weak self] name, args in
             guard let self else { return ["ok": false, "error": "Browser window is gone"] }
@@ -544,15 +564,24 @@ final class TabStore: ObservableObject, TabHost {
             groups[i].collapsed = false
         }
         if selectedID != tab.id {
-            printJob = nil // the preview belongs to the page it was opened on
-            let previous = selectedTab
-            if let previous {
-                previous.lastActiveAt = Date()
-                capturePreview(of: previous)
+            // Moving between the panes of one split view leaves every pane on screen.
+            let before = visiblePanes
+            let after = panes(showing: tab)
+            let leaving = before.filter { old in !after.contains { $0.id == old.id } }
+            if !leaving.isEmpty { printJob = nil } // the preview belongs to the page it was opened on
+            for old in leaving {
+                old.lastActiveAt = Date()
+                capturePreview(of: old)
             }
             selectedID = tab.id
             scheduleSave()
-            if let previous { park(previous) }
+            for old in leaving { park(old) }
+            for pane in after where pane.id != tab.id && !before.contains(where: { $0.id == pane.id }) {
+                backgroundAudioIDs.remove(pane.id)
+                pane.resumeFromHidden()
+                pane.activate()
+            }
+            focusPaneWebView(tab, among: after)
         }
         backgroundAudioIDs.remove(tab.id)
         tab.resumeFromHidden()
@@ -799,6 +828,8 @@ final class TabStore: ObservableObject, TabHost {
             if closedTabs.count > Self.maxClosedTabs { closedTabs.removeFirst(closedTabs.count - Self.maxClosedTabs) }
         }
         let wasSelected = tab.id == selectedID
+        // Closing the focused pane of a split view focuses the pane beside it, as in Arc.
+        let partner = wasSelected ? splitPartner(of: tab) : nil
         tabs.remove(at: index)
         tab.tearDown()
         pruneGroups()
@@ -811,7 +842,11 @@ final class TabStore: ObservableObject, TabHost {
             // Keep the window with a new tab instead of closing them too.
             newTab(select: true)
         } else if wasSelected {
-            selectNeighbor(of: index)
+            if let partner, tabs.contains(where: { $0.id == partner.id }) {
+                select(partner)
+            } else {
+                selectNeighbor(of: index)
+            }
         }
         scheduleSave()
     }
@@ -950,10 +985,11 @@ final class TabStore: ObservableObject, TabHost {
     /// A background player that goes quiet is not suspended: the gap between songs, a buffer,
     /// or a pause from the media keys would otherwise stop it for good.
     func sampleVisibleAudio() {
-        if let selected = selectedTab, !selected.isStartPage {
-            selected.refreshAudible()
+        let shown = visiblePanes
+        for pane in shown where !pane.isStartPage {
+            pane.refreshAudible()
         }
-        for tab in tabs where (backgroundAudioIDs.contains(tab.id) || tab.isHiddenFromStrip) && tab.id != selectedID {
+        for tab in tabs where (backgroundAudioIDs.contains(tab.id) || tab.isHiddenFromStrip) && !shown.contains(where: { $0.id == tab.id }) {
             tab.refreshAudible()
         }
     }
@@ -967,7 +1003,7 @@ final class TabStore: ObservableObject, TabHost {
             return
         }
         tab.refreshAudible { [weak self] playing in
-            guard let self, self.selectedID != tab.id, self.tabs.contains(where: { $0.id == tab.id }) else { return }
+            guard let self, !self.isShowing(tab), self.tabs.contains(where: { $0.id == tab.id }) else { return }
             if tab.isHiddenFromStrip { return tab.resumeFromHidden() }
             if playing {
                 self.backgroundAudioIDs.insert(tab.id)
@@ -975,7 +1011,7 @@ final class TabStore: ObservableObject, TabHost {
             } else if recheck {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                     MainActor.assumeIsolated {
-                        guard let self, self.selectedID != tab.id, !tab.isHiddenFromStrip else { return }
+                        guard let self, !self.isShowing(tab), !tab.isHiddenFromStrip else { return }
                         self.park(tab, recheck: false)
                     }
                 }
@@ -994,7 +1030,7 @@ final class TabStore: ObservableObject, TabHost {
         guard force || minutes > 0 else { return }
         let cutoff = now.addingTimeInterval(-Double(minutes) * 60)
         var slept = false
-        for tab in tabs where tab.id != selectedID && (force || tab.lastActiveAt < cutoff) && mayAutoSleep(tab) {
+        for tab in tabs where !isShowing(tab) && (force || tab.lastActiveAt < cutoff) && mayAutoSleep(tab) {
             if tab.sleep() { slept = true }
         }
         if slept { scheduleSave() }
@@ -1003,6 +1039,8 @@ final class TabStore: ObservableObject, TabHost {
     /// Playing tabs, hidden tabs and sites on the keep-awake list stay loaded.
     func mayAutoSleep(_ tab: BrowserTab) -> Bool {
         guard tab.canSleep, !tab.isHiddenFromStrip, !backgroundAudioIDs.contains(tab.id) else { return false }
+        // The assistant's tabs stay loaded while it works in them.
+        if agentTurn != nil, tab.id == agentTabID || tab.id == agentStageID { return false }
         if let host = SiteHost.key(for: tab.url ?? tab.displayURL),
            settings.keepAwakeSites.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return false }
         return true
@@ -1389,6 +1427,7 @@ final class TabStore: ObservableObject, TabHost {
         for tab in tabs {
             guard var record = tab.sessionRecord() else { continue }
             record.group = group(of: tab)
+            record.split = splitRecord(for: tab)
             if tab.id == selectedID { selected = saved.count }
             saved.append(record)
         }
@@ -1573,5 +1612,6 @@ extension TabStore {
             groups.removeAll { !used.contains($0.id) }
         }
         if let editing = editingGroupID, !used.contains(editing) { editingGroupID = nil }
+        pruneSplits()
     }
 }

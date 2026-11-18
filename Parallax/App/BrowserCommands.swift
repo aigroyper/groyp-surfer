@@ -151,6 +151,20 @@ struct BrowserCommands: Commands {
             .disabled(tab?.isStartPage ?? true)
             Button("Picture in Picture") { store?.togglePictureInPicture() }
                 .disabled(tab?.isStartPage ?? true)
+            Divider()
+            // Split View, with Arc's shortcuts.
+            Button("New Split View") { store?.addSplitPane() }
+                .keyboardShortcut("=", modifiers: [.control, .shift])
+                .disabled(store == nil)
+            Button("Separate Split View") { store?.separateSplit() }
+                .keyboardShortcut("-", modifiers: [.control, .shift])
+                .disabled(store == nil)
+            Button("Focus Previous Pane") { store?.focusAdjacentPane(-1) }
+                .keyboardShortcut("[", modifiers: [.control, .shift])
+                .disabled(store == nil)
+            Button("Focus Next Pane") { store?.focusAdjacentPane(1) }
+                .keyboardShortcut("]", modifiers: [.control, .shift])
+                .disabled(store == nil)
         }
 
         CommandMenu("History") {

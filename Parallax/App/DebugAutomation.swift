@@ -38,6 +38,11 @@ import WebKit
 ///   draft:<text>       – focus the address bar and type text (logs suggestions)
 ///   pick:<n>[,cmd|,cmdshift] – real click on suggestion row n
 ///   transcript         – log the assistant column's items (role, tool, state, text)
+///   split | splitwith:<n> | unsplit | unsplitpane | panefocus:<±1> | splitstate – Split View
+///   drag:<x1>,<y1>,<x2>,<y2> – real press, drag and release between window points
+///   allowtask – "Allow for this task" for the running turn
+///   turn:<prompt> | turnend | agentopen:<url> | agentstate | agentshot:<name> | agentjs:<code> | agenttool:<name> <json>
+///                      – an assistant turn without a model: the tabs it opens, works in, and closes
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -296,6 +301,58 @@ enum DebugAutomation {
                 case "tabs":
                     log("  selected=\(store.selectedIndex ?? -1) " + store.tabs.map { $0.displayURL?.absoluteString ?? "-" }.joined(separator: " , "))
                 case "pick": await clickSuggestion(arg, store: store)
+                case "split": store.addSplitPane()
+                case "splitwith": if store.tabs.indices.contains(Int(arg) ?? -1) { store.openInSplit(store.tabs[Int(arg)!]) }
+                case "unsplit": store.separateSplit()
+                case "unsplitpane": store.selectedTab.map { store.removeFromSplit($0) }
+                case "panefocus": store.focusAdjacentPane(Int(arg) ?? 1)
+                case "splitstate":
+                    let panes = store.visiblePanes
+                    log("  splits=\(store.splits.map { s in s.tabIDs.compactMap { id in store.tabs.firstIndex { $0.id == id } } })"
+                        + " selected=\(store.selectedIndex ?? -1)"
+                        + " panes=\(panes.map { p in store.tabs.firstIndex { $0.id == p.id } ?? -1 })"
+                        + " frames=\(panes.map { store.paneFrames[$0.id].map { "\(Int($0.minX))+\(Int($0.width))" } ?? "?" })"
+                        + " webFrames=\(panes.map { "\(Int($0.webView.frame.width))x\(Int($0.webView.frame.height)) inWindow=\($0.webView.window != nil)" })")
+                case "drag": await drag(arg, store: store)
+                // Assistant turn without a model: what the window does with the tabs a turn opens.
+                case "turn": store.assistant.setActiveTurnForTesting(UUID().uuidString, prompt: arg)
+                case "turnend": store.assistant.setActiveTurnForTesting(nil)
+                // What "Allow for this task" on the first sheet does, for unattended test turns. DEBUG builds only.
+                case "allowtask": store.assistant.grantTaskControl()
+                case "agenttool":
+                    // agenttool:<name> <json args>, run as the column would run it (sheets still ask).
+                    let parts = arg.split(separator: " ", maxSplits: 1).map(String.init)
+                    let json = parts.count > 1 ? (try? JSONSerialization.jsonObject(with: Data(parts[1].utf8))) as? [String: Any] : nil
+                    let result = await AgentActions.perform(parts.first ?? "", json ?? [:], store: store, caller: .panel)
+                    log("  result=\(result.filter { $0.key != "image_png_base64" && $0.key != "tree" })")
+                case "agentopen":
+                    let follow = store.personFollowsAgent
+                    let tab = store.newTab(url: URL(string: arg), select: false, focusAddressBar: false)
+                    store.noteAgentOpened(tab)
+                    if follow { store.agentSelect(tab) }
+                case "agentstate":
+                    let agent = store.agentTab
+                    log("  agentTab=\(store.tabs.firstIndex { $0.id == agent?.id } ?? -1) selected=\(store.selectedIndex ?? -1)"
+                        + " follows=\(store.personFollowsAgent) backstage=\(store.agentBackstageTab.flatMap { b in store.tabs.firstIndex { $0.id == b.id } } ?? -1)"
+                        + " inWindow=\(agent?.webView.window != nil) painted=\(agent?.mainFramePainted ?? false)"
+                        + " url=\(agent?.displayURL?.absoluteString ?? "-") notice=\(store.notice?.text ?? "nil")"
+                        + " backend=\(store.settings.assistantBackend) busy=\(store.assistant.busy) canSend=\(store.assistant.canSendDraft) status=\(store.assistant.status)")
+                case "agentshot":
+                    if let agent = store.agentTab {
+                        let config = WKSnapshotConfiguration()
+                        config.afterScreenUpdates = true
+                        let image = try? await agent.webView.takeSnapshot(configuration: config)
+                        if let image, let tiff = image.tiffRepresentation,
+                           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                            try? png.write(to: outputDir.appendingPathComponent("\(arg).png"))
+                            log("  agent snapshot \(image.size)")
+                        } else {
+                            log("  agent snapshot failed")
+                        }
+                    }
+                case "agentjs":
+                    let r = try? await store.agentTab?.webView.evaluateJavaScript(arg)
+                    log("  agentjs -> \(String(describing: r))")
                 case "quit": NSApp.terminate(nil)
                 default: log("unknown command \(cmd)")
                 }
@@ -384,6 +441,30 @@ enum DebugAutomation {
         }
         try? await Task.sleep(for: .seconds(0.8))
         log("  after: tabs=\(store.tabs.count) selected=\(store.selectedTab?.displayURL?.absoluteString ?? "start page") urls=\(store.tabs.map { $0.displayURL?.host() ?? "new" })")
+    }
+
+    /// A real press-drag-release from one window point to another (top-left origin), in steps.
+    private static func drag(_ arg: String, store: TabStore) async {
+        let n = arg.split(separator: ",").compactMap { Double($0) }
+        guard n.count == 4, let window = store.window, let frameView = window.contentView?.superview else { log("  bad drag"); return }
+        func post(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
+            let point = CGPoint(x: x, y: frameView.bounds.height - y)
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        post(.mouseMoved, n[0], n[1]); try? await Task.sleep(for: .milliseconds(100))
+        post(.leftMouseDown, n[0], n[1]); try? await Task.sleep(for: .milliseconds(100))
+        for step in 1...10 {
+            let t = Double(step) / 10
+            post(.leftMouseDragged, n[0] + (n[2] - n[0]) * t, n[1] + (n[3] - n[1]) * t)
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        post(.leftMouseUp, n[2], n[3])
+        try? await Task.sleep(for: .milliseconds(300))
     }
 
     /// A real mouse down/up on the hidden-tabs button, through the window as a click would arrive.

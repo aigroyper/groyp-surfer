@@ -64,6 +64,12 @@ final class WebHostView: NSView {
                 pullBack.remove(ObjectIdentifier(webView))
                 return
             }
+            // Another pane of this window (a split view, or the assistant's backstage) took it, and
+            // now it is shown here again. Fullscreen is ruled out above, so take it back at once.
+            if let other = webView.superview as? WebHostView, other !== self {
+                adopt(webView)
+                return
+            }
             let key = ObjectIdentifier(webView)
             // Nil superview: WebKit is between parents, or the restore never happened.
             // Another superview: only take the view back after fullscreen has ended.

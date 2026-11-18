@@ -158,7 +158,9 @@ struct TabBarView: View {
                                     tab: tab,
                                     width: TabMetrics.width(pinned: tab.isPinned, open: openWidth),
                                     isSelected: tab.id == store.selectedID,
-                                    isDragging: dragged
+                                    isDragging: dragged,
+                                    inSplit: store.split(of: tab) != nil,
+                                    splitShown: tab.id != store.selectedID && store.isShowing(tab)
                                 )
                                 .offset(x: store.dragOffset(for: tab.id))
                                 // A tab carried out of the window leaves its slot empty until it comes back.
@@ -261,6 +263,10 @@ private struct TabPill: View {
     let width: CGFloat
     let isSelected: Bool
     let isDragging: Bool
+    /// A pane of a split view: marked with the split glyph.
+    var inSplit = false
+    /// On screen as an unfocused pane of the split beside the selected tab.
+    var splitShown = false
     @State private var hovering = false
     /// Tracked apart from `hovering`: the title's drag handle reports an exit when the pointer
     /// moves onto the close button, and the tab should still count as hovered there.
@@ -276,10 +282,22 @@ private struct TabPill: View {
                     if showsIcon {
                         TabIcon(tab: tab)
                     }
+                    if store.isAgentWorking(in: tab) {
+                        Icon(.sparkles, size: 12)
+                            .foregroundStyle(Theme.accentInk)
+                            .help("The assistant is working in this tab")
+                            .accessibilityLabel("The assistant is working in this tab")
+                    }
+                    if inSplit && !tab.isPinned {
+                        Icon(.columns2, size: 12)
+                            .foregroundStyle(isSelected || splitShown ? Theme.text : Theme.textTertiary)
+                            .help("In a split view")
+                            .accessibilityLabel("In a split view")
+                    }
                     if !tab.isPinned {
                         Text(tab.displayTitle)
                             .font(.ui(TypeScale.body, .regular))
-                            .foregroundStyle(isSelected || tabHovered ? Theme.text : Theme.textSecondary)
+                            .foregroundStyle(isSelected || splitShown || tabHovered ? Theme.text : Theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -318,6 +336,7 @@ private struct TabPill: View {
                             }
                             menu.addItem(.separator())
                         }
+                        for item in splitMenuItems() { menu.addItem(item) }
                         menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
                         menu.addItem(menuItem("Hide Tab") { store.hideTab(tab) })
                         let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
@@ -358,9 +377,10 @@ private struct TabPill: View {
         .frame(width: width, height: TabMetrics.tabHeight)
         // Selected: a raised, softly outlined pill. Others are bare text that lifts on hover.
         .background(
-            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised : (tabHovered ? Theme.surfaceHover : .clear))
+            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised
+                                 : (splitShown ? Theme.surfaceRaised.opacity(0.55) : (tabHovered ? Theme.surfaceHover : .clear)))
         )
-        .overlay(Theme.cardShape.strokeBorder(isSelected ? Theme.stroke : .clear))
+        .overlay(Theme.cardShape.strokeBorder(isSelected ? Theme.stroke : (splitShown ? Theme.stroke.opacity(0.6) : .clear)))
         // A grouped tab carries its group's color along the bottom edge, as Chrome's group line.
         .overlay(alignment: .bottom) {
             if let group = store.group(of: tab) {
@@ -373,6 +393,13 @@ private struct TabPill: View {
         .onChange(of: tabHovered) { _, now in store.hoverTab(now ? tab : nil, frame: frame) }
         .onChange(of: isDragging) { _, dragging in if dragging { store.hoverTab(nil, frame: frame) } }
         .contextMenu {
+            if store.canOpenInSplit(tab) && !(store.isShowing(tab) && store.visibleSplit != nil) {
+                Button(tab.id == store.selectedID ? "New Split View" : "Open in Split View") { store.openInSplit(tab) }
+            }
+            if store.split(of: tab) != nil {
+                Button("Remove from Split View") { store.removeFromSplit(tab) }
+                Button("Separate Split View") { store.separateSplit(containing: tab) }
+            }
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
             Button("Hide Tab") { store.hideTab(tab) }
             Button("Duplicate Tab") { store.duplicateTab(tab) }
@@ -385,6 +412,26 @@ private struct TabPill: View {
         }
         .shadow(color: isDragging ? Theme.shadowSmall.color : .clear, radius: isDragging ? 5 : 0, y: 1)
         .animation(.easeOut(duration: 0.12), value: tabHovered)
+    }
+
+    /// Split View entries for the tab's right-click menu, then a separator.
+    private func splitMenuItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        // "Open in Split View" puts this tab beside the selected one, as Arc does. On the selected
+        // tab (or a pane already on screen) it starts or grows the split with a new tab.
+        if store.canOpenInSplit(tab) {
+            let shownPane = store.isShowing(tab) && store.visibleSplit != nil
+            let title = tab.id == store.selectedID || shownPane ? "Add New Tab to Split View" : "Open in Split View"
+            let item = menuItem(title) { shownPane ? store.addSplitPane() : store.openInSplit(tab) }
+            item.image = Lucide.columns2.nsImage(size: 14)
+            items.append(item)
+        }
+        if store.split(of: tab) != nil {
+            items.append(menuItem("Remove from Split View") { store.removeFromSplit(tab) })
+            items.append(menuItem("Separate Split View") { store.separateSplit(containing: tab) })
+        }
+        if !items.isEmpty { items.append(.separator()) }
+        return items
     }
 
     /// Close shows only while the pointer is on the tab. A narrow inactive tab leaves it out

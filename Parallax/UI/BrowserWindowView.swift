@@ -26,14 +26,14 @@ struct BrowserWindowView: View {
                         let panelWidth = AssistantPanel.outerWidth(store.settings)
                         let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
                         ZStack(alignment: .trailing) {
-                            ContentArea(store: store, tab: tab)
+                            SplitPageArea(store: store, focused: tab)
                                 .overlay {
                                     ZStack {
-                                        if store.agentAttention {
+                                        if store.agentGlowVisible {
                                             AgentWindowGlow()
                                         }
                                     }
-                                    .animation(.easeInOut(duration: 0.3), value: store.agentAttention)
+                                    .animation(.easeInOut(duration: 0.3), value: store.agentGlowVisible)
                                     .allowsHitTesting(false)
                                 }
                                 .padding(.trailing, docked ? panelWidth : 0)
@@ -131,10 +131,12 @@ private struct AgentWindowGlow: View {
     }
 }
 
-/// The page itself plus whatever overlays the tab currently needs.
-private struct ContentArea: View {
+/// The page itself plus whatever overlays the tab currently needs. In a split view there is
+/// one per pane, and only the focused pane (`focused`) carries the window-wide overlays.
+struct ContentArea: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
+    var focused: Bool = true
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -158,7 +160,7 @@ private struct ContentArea: View {
             }
 
             VStack(alignment: .trailing, spacing: 10) {
-                if store.isFindBarVisible && !tab.isStartPage {
+                if focused && store.isFindBarVisible && !tab.isStartPage {
                     FindBarView(store: store, tab: tab)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -190,19 +192,19 @@ private struct ContentArea: View {
                 EmptyView()
             }
 
-            if store.addressFocused && !store.historySuggestions().isEmpty && !store.isSettingsVisible {
+            if focused && store.addressFocused && !store.historySuggestions().isEmpty && !store.isSettingsVisible {
                 HistorySuggestions(store: store)
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
 
-            if let job = store.printJob {
+            if focused, let job = store.printJob {
                 PrintPreviewView(store: store, job: job)
                     .transition(.opacity)
             }
 
-            if store.isTabSearchVisible {
+            if focused && store.isTabSearchVisible {
                 TabSearchOverlay(store: store)
             }
 

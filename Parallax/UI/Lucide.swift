@@ -26,6 +26,8 @@ enum Lucide: String, CaseIterable, Sendable {
     case panelTop = "panel-top"
     case layers
     case layoutGrid = "layout-grid"
+    case columns2 = "columns-2"
+    case columns3 = "columns-3"
     case pictureInPicture = "picture-in-picture-2"
 
     // Actions

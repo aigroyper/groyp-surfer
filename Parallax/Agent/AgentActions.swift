@@ -28,34 +28,40 @@ enum AgentActions {
                 "ok": true,
                 "assistantPanelOpen": store.assistantPanelOpen,
                 "tabs": store.tabs.count,
-                "selected": store.selectedTab?.id.uuidString ?? "",
+                "selected": (store.agentTab ?? store.selectedTab)?.id.uuidString ?? "",
             ]
         case "list_tabs":
-            return ["ok": true, "tabs": store.tabs.enumerated().map { i, tab in tabJSON(tab, index: i + 1, selected: tab.id == store.selectedID) }]
+            // "selected" is the tab the assistant works in, which tools without a tab act on.
+            let working = store.agentTab?.id ?? store.selectedID
+            return ["ok": true, "tabs": store.tabs.enumerated().map { i, tab in tabJSON(tab, index: i + 1, selected: tab.id == working) }]
         case "new_tab":
             let url = (args["url"] as? String).flatMap(httpURL)
-            let tab = store.newTab(url: url, focusAddressBar: false)
+            // Opens on screen only while the person watches the assistant's tab; otherwise in the background.
+            let follow = store.personFollowsAgent
+            let tab = store.newTab(url: url, select: false, focusAddressBar: false)
+            store.noteAgentOpened(tab)
+            if follow { store.agentSelect(tab) }
             let ready = url != nil ? await settle(tab) : true
             if let url, var failed = loadFailure(tab, url) {
                 failed["tab"] = tab.id.uuidString
                 return failed
             }
-            var body = tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)
+            var body = tabJSON(tab, index: (store.tabs.firstIndex { $0.id == tab.id } ?? 0) + 1, selected: true)
             body["ready"] = ready
             return ["ok": true, "tab": body, "ready": ready]
         case "select_tab":
             guard let tab = resolve(args, store: store, fallbackSelected: false) else { return error("No tab matches that id or index") }
-            store.select(tab)
+            store.agentFocus(tab)
             return ["ok": true, "tab": tab.id.uuidString]
         case "close_tab":
             guard let tab = resolve(args, store: store, fallbackSelected: true) else { return error("No tab") }
-            store.closeTab(tab)
+            store.agentClose(tab)
             return ["ok": true]
         case "navigate":
             guard let raw = args["url"] as? String, let url = httpURL(raw) else { return error("Need an http(s) url") }
             let tab = resolve(args, store: store, fallbackSelected: true) ?? store.selectedTab
             guard let tab else { return error("No tab") }
-            store.select(tab)
+            store.agentFocus(tab)
             tab.load(url)
             let ready = await settle(tab)
             if let failed = loadFailure(tab, url) { return failed }
@@ -91,15 +97,25 @@ enum AgentActions {
         case "group_tabs":
             return groupTabs(args, store: store)
         case "select_option":
-            return await selectOption(args, on: surface(args, store: store))
+            let target = surface(args, store: store)
+            let chosen = await selectOption(args, on: target)
+            if chosen["ok"] as? Bool == true, let target { store.noteAgentEdited(target.tab) }
+            return chosen
         case "batch":
-            return await screened(name, await batch(args, on: surface(args, store: store), store: store, turn: turn), args, store: store, caller: caller)
+            let target = surface(args, store: store)
+            let done = await batch(args, on: target, store: store, turn: turn)
+            if let target, leavesFormInput(args) { store.noteAgentEdited(target.tab) }
+            return await screened(name, done, args, store: store, caller: caller)
         case "scroll":
             return await scroll(args, on: surface(args, store: store))
         case "click":
             return await click(args, on: surface(args, store: store))
         case "type_text":
-            return await type(args, on: surface(args, store: store))
+            let target = surface(args, store: store)
+            let typed = await type(args, on: target)
+            // Text typed and not sent (a draft, a form) is work the person would lose if the tab closed.
+            if typed["ok"] as? Bool == true, !(bool(args["submit"]) ?? false), let target { store.noteAgentEdited(target.tab) }
+            return typed
         case "press_key":
             return await press(args, on: surface(args, store: store))
         case "wait":
@@ -367,11 +383,24 @@ enum AgentActions {
     /// A tab id, 1-based index, or the selected tab. The assistant column is not a surface.
     private static func surface(_ args: [String: Any], store: TabStore) -> Surface? {
         guard let tab = resolve(args, store: store, fallbackSelected: true) else { return nil }
+        store.noteAgentTouched(tab)
         return .tab(tab)
     }
 
     private static func page(_ args: [String: Any], store: TabStore) -> BrowserTab? {
-        resolve(args, store: store, fallbackSelected: true)
+        guard let tab = resolve(args, store: store, fallbackSelected: true) else { return nil }
+        store.noteAgentTouched(tab)
+        return tab
+    }
+
+    /// A batch that types without submitting or picks an option leaves input in the page.
+    nonisolated static func leavesFormInput(_ args: [String: Any]) -> Bool {
+        let steps = args["actions"] as? [[String: Any]] ?? []
+        return steps.contains { step in
+            let action = (step["action"] as? String ?? "").lowercased()
+            let submits = (step["submit"] as? Bool) ?? ((step["submit"] as? String)?.lowercased() == "true")
+            return action == "select" || (action == "type" && !submits)
+        }
     }
 
     /// Tabs whose id is `id` or starts with it. An exact id wins over prefixes.
@@ -390,6 +419,7 @@ enum AgentActions {
 
     /// A tab id (or a prefix that names exactly one tab), a 1-based index, or the selected tab.
     /// Small models fill optional fields with "this tab" or index 0; those mean the selected tab.
+    /// During a column turn "the selected tab" is the assistant's working tab, not the one the person is reading.
     static func resolve(_ args: [String: Any], store: TabStore, fallbackSelected: Bool) -> BrowserTab? {
         if let id = args["tab"] as? String, looksLikeTabID(id) {
             let found = matchingTabs(id, store: store)
@@ -399,7 +429,7 @@ enum AgentActions {
             let i = index - 1
             return store.tabs.indices.contains(i) ? store.tabs[i] : nil
         }
-        return fallbackSelected ? store.selectedTab : nil
+        return fallbackSelected ? (store.agentTab ?? store.selectedTab) : nil
     }
 
     /// A tab id or a prefix of one: hex digits and dashes.
