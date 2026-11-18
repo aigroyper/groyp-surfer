@@ -31,6 +31,11 @@ enum AgentPageScript {
         viewCall("__pxAgent.tree({filter: \(jsString(filter)), maxChars: \(maxChars), ref: \(jsString(ref))})")
     }
 
+    /// Tree lines that mention `query`, each with the lines just after it, from the whole page.
+    static func find(query: String, maxChars: Int) -> String {
+        viewCall("__pxAgent.find({query: \(jsString(query)), maxChars: \(maxChars)})")
+    }
+
     /// The page's text as Markdown: the main content, or everything with `all`.
     static func markdown(maxChars: Int, ref: String, all: Bool, links: Bool) -> String {
         viewCall("__pxAgent.markdown({maxChars: \(maxChars), ref: \(jsString(ref)), all: \(all), links: \(links)})")
@@ -124,6 +129,11 @@ enum AgentPageScript {
           return 0;
         };
         flash(el);
+        // A radio button or checkbox: choosing it means checking it.
+        if (el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox")) {
+          if (!el.checked) el.click();
+          return JSON.stringify({ok:true, ref: normalizeRef(\(jsString(ref))), target: describe(el), selected: describe(el), checked: el.checked});
+        }
         if (el.tagName === "SELECT") {
           let best = null, bestScore = 0;
           for (const o of el.options) {

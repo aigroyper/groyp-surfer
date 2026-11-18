@@ -726,7 +726,8 @@ def test_page_views_reach_models_as_plain_text():
 def test_local_models_get_small_page_views_and_only_the_latest_one():
     panel = load_panel()
     assert panel.local_arguments("read_page", {})["max_chars"] == panel.LOCAL_VIEW_CHARS
-    assert panel.local_arguments("read_page", {"max_chars": 9000})["max_chars"] == 9000
+    assert panel.local_arguments("read_page", {"max_chars": 9000})["max_chars"] == panel.LOCAL_VIEW_CHARS
+    assert panel.local_arguments("find", {"max_chars": 500})["max_chars"] == 2500
     assert "max_chars" not in panel.local_arguments("click", {"ref": "ref_1"})
     call = lambda i, name: {"role": "assistant", "content": "", "tool_calls": [
         {"id": i, "type": "function", "function": {"name": name, "arguments": "{}"}}]}
@@ -765,8 +766,25 @@ def test_step_lines_name_what_was_clicked():
 def test_local_page_views_end_with_a_next_step_nudge():
     panel = load_panel()
     assert "batch" in panel.LOCAL_PAGE_VIEWS and "call that tool now" in panel.LOCAL_NEXT_STEP
+    assert panel.LOCAL_NEXT_STEP.strip().startswith("[Parallax, not the page")
     names = [t["function"]["name"] for t in panel.local_tools()]
     assert "batch" in names and "select_option" in names
+
+
+def test_column_tools_never_mention_the_column_as_a_target():
+    spec = importlib.util.spec_from_file_location("panel_mcp_t", Path(__file__).with_name("parallax-panel-mcp.py"))
+    wrapper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wrapper)
+    tools = wrapper.column_tools(wrapper.load_mcp().TOOLS)
+    for name, description, props in tools:
+        assert "grok" not in description.lower(), name
+        if name == "press_key":
+            assert props["target"]["enum"] == ["page", "focused", "ref"]
+        else:
+            assert "target" not in props, name
+    names = [t[0] for t in tools]
+    assert {"find", "search_history", "group_tabs", "batch"} <= set(names)
+    assert not {"grok_panel", "ask_grok", "read_grok"} & set(names)
 
 
 if __name__ == "__main__":

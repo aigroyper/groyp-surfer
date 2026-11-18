@@ -15,7 +15,20 @@ final class AssistantPreambleTests: XCTestCase {
         XCTAssertTrue(text.contains("{{tab_title}}"))
         XCTAssertTrue(text.contains("{{tab_url}}"))
         XCTAssertTrue(text.contains("{{start_page}}"))
-        XCTAssertTrue(text.contains("target grok"))
+        XCTAssertTrue(text.contains("{{details}}"))
+        XCTAssertFalse(text.contains("grok"), "the note is the same for every model")
+    }
+
+    func testCloudModelsGetTheDetailsAndLocalModelsTheCore() {
+        var cloud = page
+        cloud.details = AssistantPreamble.details
+        let full = AssistantPreamble.fill(AssistantPreamble.defaultText, cloud)
+        let core = AssistantPreamble.fill(AssistantPreamble.defaultText, page)
+        XCTAssertTrue(full.contains("More guidance:"))
+        XCTAssertFalse(core.contains("More guidance:"))
+        XCTAssertFalse(core.contains("{{details}}"))
+        // The core stays small enough for a 4k-context local model next to the tools and a page view.
+        XCTAssertLessThan(core.count, 3_600, "core is \(core.count) characters")
     }
 
     func testFirstTurnFillsTheSharedTabAndStaysAheadOfTheMessage() {
@@ -25,7 +38,7 @@ final class AssistantPreambleTests: XCTestCase {
             first: true,
             context: page
         )
-        XCTAssertTrue(text.hasPrefix("You are the assistant built into Parallax"))
+        XCTAssertTrue(text.hasPrefix("You are the assistant inside Parallax"))
         XCTAssertTrue(text.contains("Title: Shop"))
         XCTAssertTrue(text.contains("URL: https://shop.example/item"))
         XCTAssertTrue(text.contains("Start page: no"))
@@ -114,7 +127,7 @@ final class AssistantPreambleTests: XCTestCase {
     func testTheDefaultTellsTheModelHowToSearch() {
         let text = AssistantPreamble.defaultText
         XCTAssertTrue(text.contains("https://www.google.com/search?q="))
-        XCTAssertTrue(text.contains("Never make up a domain"))
+        XCTAssertTrue(text.contains("never make up a domain"))
         XCTAssertFalse(AssistantPreamble.previousDefaults.contains(text))
     }
 }

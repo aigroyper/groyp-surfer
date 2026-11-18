@@ -200,6 +200,12 @@ final class AgentScrollTests: XCTestCase {
         let after = await AgentActions.perform("read_page", [:], store: store, caller: .panel)
         XCTAssertTrue(line(after["view"] as? String ?? "", ref(icon)).contains("expanded"))
 
+        let found = await AgentActions.perform("find", ["query": "medium bristles"], store: store, caller: .panel)
+        let hits = found["view"] as? String ?? ""
+        XCTAssertEqual(int(found["matches"]), 1, hits)
+        XCTAssertTrue(hits.contains("Medium bristles $5.99"), hits)
+        XCTAssertTrue(hits.contains("Soft bristles"), "the line before a match comes along: \(hits)")
+
         let text = await AgentActions.perform("get_page_text", [:], store: store, caller: .panel)
         let markdown = text["view"] as? String ?? ""
         XCTAssertTrue(markdown.contains("# Toothbrushes"), markdown)

@@ -32,6 +32,8 @@ struct AgentTool: Equatable {
     static let all: [AgentTool] = [
         AgentTool(name: "status", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "list_tabs", access: .listing, pageTool: false, watchesWindow: false),
+        AgentTool(name: "search_history", access: .listing, pageTool: false, watchesWindow: false),
+        AgentTool(name: "group_tabs", access: .act, pageTool: false, watchesWindow: true),
         AgentTool(name: "select_tab", access: .info, pageTool: false, watchesWindow: true),
         AgentTool(name: "stop", access: .info, pageTool: false, watchesWindow: true),
         AgentTool(name: "new_tab", access: .act, pageTool: false, watchesWindow: true),
@@ -42,6 +44,7 @@ struct AgentTool: Equatable {
         AgentTool(name: "reload", access: .act, pageTool: false, watchesWindow: true),
         AgentTool(name: "read_page", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "get_page_text", access: .read, pageTool: true, watchesWindow: true),
+        AgentTool(name: "find", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "wait", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "screenshot", access: .read, pageTool: true, watchesWindow: true),
         AgentTool(name: "scroll", access: .act, pageTool: true, watchesWindow: true),
@@ -65,7 +68,7 @@ struct AgentTool: Equatable {
 
 /// What "Always allow" granted for one site.
 enum AgentGrantKind: String, Codable, Equatable {
-    /// Read the page (read_page, get_page_text, wait, screenshot) without asking.
+    /// Read the page (read_page, get_page_text, find, wait, screenshot) without asking.
     case read
     /// Read and change the page without asking.
     case act

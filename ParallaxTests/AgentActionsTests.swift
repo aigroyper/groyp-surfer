@@ -313,6 +313,21 @@ final class AgentActionsTests: XCTestCase {
         XCTAssertEqual(AgentBatch.summary(list[1]), "click ref_9")
     }
 
+    func testGroupTabsAndHistorySearch() async {
+        let prompter = ScriptedPrompter()
+        prompter.choice = 1
+        let store = TabStore(session: nil, prompter: prompter, restore: false)
+        _ = store.newTab(url: nil, focusAddressBar: false)
+        _ = store.newTab(url: nil, focusAddressBar: false)
+        let grouped = await AgentActions.perform("group_tabs", ["tabs": ["2", store.tabs[2].id.uuidString], "title": "Toothbrushes"],
+                                                 store: store, caller: .panel)
+        XCTAssertEqual(grouped["grouped"] as? Int, 2, "\(grouped)")
+        XCTAssertEqual(store.groups.last?.title, "Toothbrushes")
+        XCTAssertEqual(store.tabs.filter { $0.groupID == store.groups.last?.id }.count, 2)
+        let history = await AgentActions.perform("search_history", ["query": "anything"], store: store, caller: .panel)
+        XCTAssertNotNil(history["view"] ?? history["error"])
+    }
+
     func testThisTabAndIndexZeroMeanTheSelectedTab() {
         let store = store()
         _ = store.newTab(url: nil, focusAddressBar: false)

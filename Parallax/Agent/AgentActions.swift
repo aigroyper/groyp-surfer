@@ -36,6 +36,10 @@ enum AgentActions {
             let url = (args["url"] as? String).flatMap(httpURL)
             let tab = store.newTab(url: url, focusAddressBar: false)
             let ready = url != nil ? await settle(tab) : true
+            if let url, var failed = loadFailure(tab, url) {
+                failed["tab"] = tab.id.uuidString
+                return failed
+            }
             var body = tabJSON(tab, index: (store.selectedIndex ?? 0) + 1, selected: true)
             body["ready"] = ready
             return ["ok": true, "tab": body, "ready": ready]
@@ -54,6 +58,7 @@ enum AgentActions {
             store.select(tab)
             tab.load(url)
             let ready = await settle(tab)
+            if let failed = loadFailure(tab, url) { return failed }
             return ["ok": true, "url": url.absoluteString, "tab": tab.id.uuidString, "ready": ready]
         case "back":
             guard let tab = page(args, store: store) else { return error("No tab") }
@@ -75,6 +80,16 @@ enum AgentActions {
             return await read(args, on: surface(args, store: store))
         case "get_page_text":
             return await pageText(args, on: surface(args, store: store))
+        case "find":
+            guard let surface = surface(args, store: store) else { return error("No tab") }
+            guard let query = args["query"] as? String ?? args["text"] as? String, !query.isEmpty else { return error("Need query") }
+            let found = await jsonResult(AgentPageScript.find(query: query, maxChars: min(max(int(args["max_chars"]) ?? 4_000, 500), 20_000)),
+                                         webView: surface.webView, isolated: true)
+            return found["ok"] == nil ? error("Page had no document yet") : found
+        case "search_history":
+            return searchHistory(args, store: store)
+        case "group_tabs":
+            return groupTabs(args, store: store)
         case "select_option":
             return await selectOption(args, on: surface(args, store: store))
         case "batch":
@@ -241,7 +256,8 @@ enum AgentActions {
     }
 
     private static func actionHost(_ name: String, _ args: [String: Any], store: TabStore) -> String {
-        // Listing tabs and the chat are not about one site, so there is nothing to always-allow.
+        // Listing tabs, history, groups and the chat are not about one site, so there is nothing to always-allow.
+        if name == "group_tabs" { return "" }
         if let access = AgentTool.named(name)?.access, access == .listing || access == .column || access == .computer { return "" }
         if name == "navigate" || name == "new_tab" {
             if let raw = args["url"] as? String, let url = httpURL(raw) { return AgentPermission.host(of: url) }
@@ -277,6 +293,9 @@ enum AgentActions {
         case "scroll": return "Scroll \(site)"
         case "wait": return "Wait on \(site)"
         case "list_tabs": return "See the title and address of every tab in this window"
+        case "search_history": return "Search your browsing history for “\(args["query"] as? String ?? "")”"
+        case "group_tabs": return "Group \(AgentActions.tabRefs(args).count) tabs as “\(args["title"] as? String ?? "Assistant")”"
+        case "find": return "Search \(site) for “\(args["query"] as? String ?? "")”"
         case "read_grok": return "Read the assistant chat"
         case "ask_grok": return "Put a message in the assistant chat"
         default: return "Change \(site)"
@@ -341,6 +360,15 @@ enum AgentActions {
     static func httpURL(_ raw: String) -> URL? {
         if case .navigate(let url) = InputClassifier.classify(raw) { return url }
         return nil
+    }
+
+    /// A page that didn't load (no such site, offline, certificate) is an error the model can act on,
+    /// not an "ok" on a blank tab. Small models invent domains; this tells them to search instead.
+    private static func loadFailure(_ tab: BrowserTab, _ url: URL) -> [String: Any]? {
+        guard let failure = tab.loadError else { return nil }
+        let host = url.host() ?? url.absoluteString
+        return ["ok": false, "url": url.absoluteString,
+                "error": "Couldn't open \(host): \(failure.title). The address may not exist; search https://www.google.com/search?q=... instead of guessing."]
     }
 
     private static func tabJSON(_ tab: BrowserTab, index: Int, selected: Bool) -> [String: Any] {
@@ -427,6 +455,51 @@ enum AgentActions {
         let result = await jsonResult(js, webView: surface.webView, isolated: true)
         if result["ok"] == nil { return error("Page had no document yet") }
         return result
+    }
+
+    /// Visited pages that match words in their title or address, newest first among equals.
+    private static func searchHistory(_ args: [String: Any], store: TabStore) -> [String: Any] {
+        guard let history = store.history else { return error("This window keeps no history (private or history off).") }
+        let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = min(max(int(args["limit"]) ?? 15, 1), 50)
+        // Every word must appear in the title or address; newest visits first.
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        let found = history.entries.sorted { $0.lastVisit > $1.lastVisit }.filter { entry in
+            let hay = (entry.title + " " + entry.url.absoluteString).lowercased()
+            return words.allSatisfy { hay.contains($0) }
+        }.prefix(limit)
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd HH:mm"
+        let lines = found.map { "- \($0.title.isEmpty ? $0.url.host() ?? "" : $0.title) -> \($0.url.absoluteString) (last \(stamp.string(from: $0.lastVisit)), \($0.visitCount)x)" }
+        let view = lines.isEmpty ? "Nothing in history matches “\(query)”." : "History matching “\(query)”:\n" + lines.joined(separator: "\n")
+        return ["ok": true, "view": view, "count": lines.count]
+    }
+
+    /// Tab ids or 1-based indexes from `tabs`.
+    nonisolated static func tabRefs(_ args: [String: Any]) -> [Any] {
+        if let list = args["tabs"] as? [Any] { return list }
+        if let text = args["tabs"] as? String { return text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
+        return []
+    }
+
+    /// Puts tabs in a new group, as a person would for a research task.
+    private static func groupTabs(_ args: [String: Any], store: TabStore) -> [String: Any] {
+        let picked = tabRefs(args).compactMap { item -> BrowserTab? in
+            if let n = int(item), String(describing: item).allSatisfy(\.isNumber) {
+                return store.tabs.indices.contains(n - 1) ? store.tabs[n - 1] : nil
+            }
+            return (item as? String).flatMap { id in
+                let found = matchingTabs(id, store: store)
+                return found.count == 1 ? found[0] : nil
+            }
+        }
+        guard let first = picked.first else { return error("Need tabs: tab ids or indexes from list_tabs") }
+        guard let group = store.addToNewGroup(first) else { return error("That tab can't be grouped (pinned?)") }
+        for tab in picked.dropFirst() { store.addTab(tab, to: group.id) }
+        let title = (args["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { store.updateGroup(group.id) { $0.title = String(title.prefix(40)) } }
+        store.editingGroupID = nil
+        return ["ok": true, "grouped": picked.count, "title": title]
     }
 
     private static func selectOption(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {

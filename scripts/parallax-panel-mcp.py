@@ -8,6 +8,7 @@ and does not open a public port. The terminal server named parallax is unchanged
 
 import importlib.util
 import json
+import re
 import os
 import pwd
 import socket
@@ -85,10 +86,32 @@ PANEL_TOOLS = [
 ]
 
 
+def column_tools(tools):
+    """The terminal server's tools without the column as a target. Inside the column there is
+    nothing to target but tabs, so no model needs to hear about it. press_key keeps its own
+    target (focused, page, ref) minus grok."""
+    out = []
+    for name, description, props in tools:
+        # Tools about the column itself (open it, draft in it, read it) are for terminal clients.
+        if name in ("grok_panel", "ask_grok", "read_grok", "status"):
+            continue
+        text = re.sub(r"\s*(The assistant column is not a page; target grok returns an error\.|"
+                      r"target grok returns an error(: the assistant column is not a web page)?\.)", "", description)
+        kept = {}
+        for key, value in props.items():
+            if key == "target" and name != "press_key":
+                continue
+            if key == "target":
+                value = dict(value, enum=[v for v in value.get("enum", []) if v != "grok"])
+            kept[key] = value
+        out.append((name, text.strip(), kept))
+    return out
+
+
 def main():
     mcp = load_mcp()
     mcp.call = call
-    mcp.TOOLS = list(mcp.TOOLS) + PANEL_TOOLS
+    mcp.TOOLS = column_tools(mcp.TOOLS) + PANEL_TOOLS
     mcp.main()
 
 

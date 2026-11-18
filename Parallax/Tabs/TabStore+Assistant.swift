@@ -103,12 +103,14 @@ extension TabStore {
         let template = settings.assistantPreamble
         let tab = selectedTab
         let shared = tab.map { assistant.isSharing($0) } ?? false
-        let context = shared
+        var context = shared
             ? AssistantPreamble.Context(
                 tabTitle: tab?.displayTitle ?? "New Tab",
                 tabURL: tab?.displayURL?.absoluteString ?? "",
                 startPage: false)
             : AssistantPreamble.Context(tabTitle: "Not shared", tabURL: "", startPage: tab?.isStartPage ?? true)
+        // Small local models get the core note only.
+        context.details = settings.assistantBackend == "local" ? "" : AssistantPreamble.details
         if first {
             assistant.briefedTabKey = ""
             assistant.briefedSelection = ""
@@ -229,7 +231,9 @@ extension TabStore {
         case "close_tab": "close a tab"
         case "back", "forward": "move through history"
         case "reload": "reload a page"
-        case "read_page", "get_page_text": "read a page"
+        case "read_page", "get_page_text", "find": "read a page"
+        case "search_history": "search your history"
+        case "group_tabs": "group tabs"
         case "screenshot": "take a screenshot"
         case "list_tabs": "see your tabs"
         case "read_grok": "read the assistant chat"

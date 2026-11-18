@@ -331,23 +331,25 @@ LOCAL_EFFORTS = {"none", "low", "medium", "high"}
 LOCAL_RESULT_LIMIT = 6000
 # Page views for a local model: about 1,000 tokens, so a 4k context holds the note, tools and one view.
 LOCAL_VIEW_CHARS = 4000
-LOCAL_PAGE_VIEWS = ("read_page", "get_page_text", "batch")
+LOCAL_PAGE_VIEWS = ("read_page", "get_page_text", "batch", "find")
 # Small models read a page and then answer instead of acting; this line after each view keeps the loop going.
-LOCAL_NEXT_STEP = ("\n\nNext: if the task needs a click or typing, call that tool now with a [ref_N] from above. "
-                   "Answer only when the task is done or you need the person.")
+LOCAL_NEXT_STEP = ("\n\n[Parallax, not the page: if the task needs a click or typing, call that tool now with a "
+                   "[ref_N] from above. Answer only when the task is done or you need the person.]")
 LOCAL_OLD_VIEW = "(An older page view, removed to save room. The latest read_page is current.)"
 # Small local models do better with fewer, plainer tools. The column tools (grok_panel, ask_grok,
 # read_grok) and the "target" option made qwen treat the chat column as a web page.
 LOCAL_TOOL_NAMES = (
-    "list_tabs", "select_tab", "new_tab", "navigate", "back", "read_page", "scroll",
+    "list_tabs", "select_tab", "new_tab", "navigate", "back", "read_page", "find", "scroll",
     "click", "type_text", "select_option", "press_key", "wait", "screenshot", "batch",
 )
 LOCAL_TOOL_DESCRIPTIONS = {
     "read_page": "Read the page: one line per element, like - button \"Search\" [ref_5]. "
                  "Pass a [ref_N] to click, type_text, select_option, press_key, or scroll.",
     "click": "Click a control. Pass ref, such as ref_5, from read_page.",
-    "type_text": "Type into a textbox. Pass ref from read_page. submit true presses Enter.",
+    "type_text": "Type into a textbox. Pass ref from read_page. submit true presses Enter and sends the form: "
+                 "use it only in a search box, or when the person asked to send.",
     "select_option": "Choose an option in a dropdown. Pass ref from read_page and value, the option's text.",
+    "find": "Find lines on the page that mention some words, with their refs. query is the words.",
     "batch": "Several actions in one call, then the new page. actions is a list like "
              "[{\"action\": \"type\", \"ref\": \"ref_4\", \"text\": \"blue shoes\", \"submit\": true}].",
     "press_key": "Press a key, such as Enter or PageDown, on the page.",
@@ -456,8 +458,10 @@ def local_tools():
         name = tool["function"]["name"]
         if name not in LOCAL_TOOL_NAMES:
             continue
+        # Small models fill every optional field; a stray ref or tab sends read_page nowhere.
+        drop = {"target", "ref"} if name == "read_page" else {"target"}
         props = {key: value for key, value in tool["function"]["parameters"]["properties"].items()
-                 if key != "target"}
+                 if key not in drop}
         built.append({
             "type": "function",
             "function": {
@@ -524,8 +528,13 @@ def tool_result_text(result):
 def local_arguments(name, arguments):
     """Small models get small page views unless the model asked for a size."""
     args = dict(arguments) if isinstance(arguments, dict) else {}
-    if name in LOCAL_PAGE_VIEWS and "max_chars" not in args:
-        args["max_chars"] = LOCAL_VIEW_CHARS
+    if name in LOCAL_PAGE_VIEWS:
+        # Small models pick odd sizes (500 shows nothing useful); keep views between 2,500 and 4,000.
+        try:
+            asked = int(args.get("max_chars") or LOCAL_VIEW_CHARS)
+        except (TypeError, ValueError):
+            asked = LOCAL_VIEW_CHARS
+        args["max_chars"] = min(max(asked, 2500), LOCAL_VIEW_CHARS)
     return args
 
 
@@ -816,6 +825,9 @@ def tool_parts(tool_name, raw):
     labels = {
         "read_page": "Read page",
         "get_page_text": "Read text",
+        "find": "Find",
+        "search_history": "History",
+        "group_tabs": "Group tabs",
         "select_option": "Choose",
         "batch": "Steps",
         "click": "Click",
@@ -846,7 +858,7 @@ def tool_parts(tool_name, raw):
         count = len(raw["actions"])
         detail = f"{count} action" + ("" if count == 1 else "s")
     elif isinstance(raw, dict):
-        for key in ("ref", "url", "key", "text", "value", "selector", "name", "command"):
+        for key in ("ref", "url", "query", "key", "text", "value", "title", "selector", "name", "command"):
             value = raw.get(key)
             if isinstance(value, str) and value.strip():
                 detail = value.strip()[:80]
@@ -1493,6 +1505,7 @@ class Bridge:
         notice = ""
         allow = True
         rounds = 0
+        failures = {}
         effort = msg.get("effort") if isinstance(msg.get("effort"), str) else ""
         try:
             while True:
@@ -1542,6 +1555,7 @@ class Bridge:
                     } for call in use_calls]
                     messages.append(entry)
                     denied = ""
+                    stuck = ""
                     for call in use_calls:
                         if holder.stopped or denied:
                             if not holder.stopped:
@@ -1561,6 +1575,13 @@ class Bridge:
                         state = "denied" if is_denied(result) else "done"
                         if state == "denied":
                             denied = label
+                        elif isinstance(result, dict) and result.get("ok") is False:
+                            # The same call failing again means the model is stuck; the prompt's
+                            # "stop after two failures" is not enough for a small model.
+                            signature = json.dumps([call["name"], call["arguments"]], sort_keys=True, default=str)
+                            failures[signature] = failures.get(signature, 0) + 1
+                            if failures[signature] >= 2:
+                                stuck = f"{label} failed twice: {str(result.get('error') or 'no result')[:160]}"
                         if state == "done":
                             detail = result_target(result, detail)
                         emit({"type": "tool", "name": label, "detail": detail, "state": state})
@@ -1582,6 +1603,12 @@ class Bridge:
                                     "role": "tool", "tool_call_id": call["id"],
                                     "content": json.dumps({"ok": False, "error": "Stopped"}),
                                 })
+                        emit({"type": "done", "session": session})
+                        return
+                    if stuck and not denied:
+                        note = f"Stopped because {stuck}"
+                        emit({"type": "text", "delta": ("\n\n" if content else "") + note})
+                        messages.append({"role": "assistant", "content": note})
                         emit({"type": "done", "session": session})
                         return
                     if denied:
