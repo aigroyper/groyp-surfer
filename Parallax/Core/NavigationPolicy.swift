@@ -17,6 +17,9 @@ enum NavigationPolicy {
     /// `javascript:` is not loaded. The address bar already rejects it, and so does a page.
     static let inWebViewSchemes: Set<String> = ["http", "https", "about", "data", "blob"]
 
+    /// WebKit's scheme for extension pages (`webkit-extension://<id>/options.html`).
+    static let extensionScheme = "webkit-extension"
+
     /// Schemes that must never be opened, either in-page or externally.
     static let blockedSchemes: Set<String> = ["file", "filesystem", "vbscript", "javascript", "x-apple-data-detectors"]
 
@@ -26,6 +29,9 @@ enum NavigationPolicy {
     static func decide(for url: URL) -> Decision {
         guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return .block }
         if inWebViewSchemes.contains(scheme) { return .allow }
+        // Extension pages (options, popups, new-tab pages). WebKit only lets a site load the
+        // files an extension marks web-accessible.
+        if scheme == extensionScheme { return .allow }
         if blockedSchemes.contains(scheme) { return .block }
         return .askToOpenExternally(url)
     }

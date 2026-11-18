@@ -194,6 +194,7 @@ struct BrowserMenuPanel: View {
             item("Name Window…", .appWindow, nil) { store.nameWindow() }
             item("Performance", .gauge, nil) { store.showSettings(.performance) }
             item("Task Manager", .panelTop, nil) { store.showTaskManager() }
+            item("Extensions", .puzzle, nil) { store.open(.extensions) }
         }
         section {
             item("Passwords", .key, "⌥⇧⌘P") { store.openPasswords() }

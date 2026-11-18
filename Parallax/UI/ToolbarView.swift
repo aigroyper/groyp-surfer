@@ -31,6 +31,7 @@ struct ToolbarView: View {
                 BookmarkButton(store: store, tab: tab, bookmarks: bookmarks)
             }
             DownloadsButton(store: store, downloads: downloads)
+            ExtensionToolbarItems(store: store, tab: tab)
             ToolbarDivider()
             if onPage, tab.readerAvailable || tab.readerArticle != nil {
                 ChromeButton(symbol: tab.readerArticle != nil ? .bookOpenCheck : .bookOpenText,

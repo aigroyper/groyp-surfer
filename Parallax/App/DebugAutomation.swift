@@ -43,6 +43,8 @@ import WebKit
 ///   allowtask – "Allow for this task" for the running turn
 ///   turn:<prompt> | turnend | agentopen:<url> | agentstate | agentshot:<name> | agentjs:<code> | agenttool:<name> <json>
 ///                      – an assistant turn without a model: the tabs it opens, works in, and closes
+///   extload:<path> | extlist | extaction:<n> | extpopup | extoptions:<n> | extremove:<n> | extenable:<n>,<on|off> | extscan
+///                      – web extensions (scripted runs keep their own extension list)
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -380,6 +382,8 @@ enum DebugAutomation {
                     let r = try? await store.agentTab?.webView.evaluateJavaScript(arg)
                     log("  agentjs -> \(String(describing: r))")
                 case "quit": NSApp.terminate(nil)
+                case "extload", "extlist", "extaction", "extpopup", "extoptions", "extremove", "extenable", "extscan":
+                    if #available(macOS 15.4, *) { await extensionCommand(cmd, arg, store: store) }
                 default: log("unknown command \(cmd)")
                 }
             }
@@ -574,6 +578,49 @@ enum DebugAutomation {
         log("  tabs=\(store.tabs.count) selected=\(store.selectedTab?.displayURL?.absoluteString ?? "nil") focused=\(store.addressFocused)")
     }
 
+    /// Web extensions: extload:<folder or zip> | extlist | extaction:<n> | extpopup | extoptions:<n>
+    /// | extremove:<n> | extenable:<n>,<on|off> | extscan. Scripted runs keep their own extension list.
+    @available(macOS 15.4, *)
+    private static func extensionCommand(_ cmd: String, _ arg: String, store: TabStore) async {
+        guard let manager = ExtensionHub.shared.manager(for: store.profile) else { return log("  no extension manager") }
+        func record(_ text: String) -> ExtensionRecord? {
+            let n = Int(text.split(separator: ",").first ?? "") ?? 0
+            return manager.records.indices.contains(n) ? manager.records[n] : nil
+        }
+        switch cmd {
+        case "extload": await manager.addUnpacked(at: URL(fileURLWithPath: arg))
+        case "extscan":
+            manager.refreshAvailable()
+            try? await Task.sleep(for: .seconds(1))
+            log("  available: \(manager.available.map(\.path))")
+        case "extaction":
+            guard let r = record(arg) else { return log("  no extension \(arg)") }
+            manager.performAction(id: r.id, in: store)
+        case "extoptions":
+            guard let r = record(arg) else { return log("  no extension \(arg)") }
+            manager.openOptions(id: r.id)
+        case "extremove":
+            guard let r = record(arg) else { return log("  no extension \(arg)") }
+            manager.remove(id: r.id)
+        case "extenable":
+            guard let r = record(arg) else { return log("  no extension \(arg)") }
+            manager.setEnabled(!arg.hasSuffix("off"), id: r.id)
+        case "extpopup":
+            log("  popup open=\(ExtensionPopup.shared.isOpen) frame=\(ExtensionPopup.shared.frameDescription)")
+            if let web = ExtensionPopup.shared.webView {
+                let text = try? await web.evaluateJavaScript("document.body ? document.body.innerText : 'no body'")
+                log("  popup url=\(web.url?.absoluteString ?? "-") frame=\(web.frame) hidden=\(web.isHidden) window=\(web.window != nil) intrinsic=\(web.intrinsicContentSize) text=\(String(describing: text))")
+            }
+        default:
+            for (i, r) in manager.records.enumerated() {
+                let ext = manager.extensions[r.id], ctx = manager.contexts[r.id]
+                let action = ctx?.action(for: store.selectedTab.map { ExtensionHub.shared.ref(for: $0) })
+                log("  [\(i)] \(ext?.displayName ?? "?") v\(ext?.version ?? "?") loaded=\(ctx?.isLoaded ?? false) enabled=\(r.enabled) pinned=\(r.pinned) badge=\(action?.badgeText ?? "-") label=\(action?.label ?? "-") popup=\(action?.presentsPopup ?? false) problem=\(manager.problems[r.id] ?? "none") errors=\(ctx?.errors.map(\.localizedDescription) ?? [])")
+                log("      granted=\(r.grantedPermissions) patterns=\(r.grantedPatterns) path=\(r.path)")
+            }
+        }
+    }
+
     private static func split(_ s: String) -> (String, String) {
         guard let c = s.firstIndex(of: ":") else { return (s, "") }
         return (String(s[..<c]), String(s[s.index(after: c)...]))
@@ -634,6 +681,14 @@ enum DebugAutomation {
             image.lockFocus()
             rep.draw(in: NSRect(origin: origin, size: child.frame.size))
             image.unlockFocus()
+            // A web view in the popup (an extension's popup) draws out of process too.
+            if let web = findVisibleWebView(in: view), let snap = try? await web.takeSnapshot(configuration: nil) {
+                let frame = web.convert(web.bounds, to: view)
+                let rect = view.isFlipped ? NSRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame
+                image.lockFocus()
+                snap.draw(in: rect.offsetBy(dx: origin.x, dy: origin.y))
+                image.unlockFocus()
+            }
         }
         guard let tiff = image.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
               let png = bmp.representation(using: .png, properties: [:]) else { return }

@@ -191,6 +191,9 @@ struct ContentArea: View {
             case .taskManager:
                 TaskManagerPage(store: store)
                     .transition(.opacity)
+            case .extensions:
+                ExtensionsPage(store: store)
+                    .transition(.opacity)
             case .assistant:
                 AssistantPage(store: store)
                     .id(store.assistant.taskKey)

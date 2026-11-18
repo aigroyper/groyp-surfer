@@ -15,6 +15,8 @@ enum InternalPage: Equatable {
     case taskManager
     /// `parallax://assistant`: the assistant full width, with its threads on the left.
     case assistant
+    /// `parallax://extensions`: the profile's web extensions, as chrome://extensions.
+    case extensions
 
     static let scheme = "parallax"
 
@@ -40,6 +42,8 @@ enum InternalPage: Equatable {
             self = .taskManager
         case ("assistant", 0):
             self = .assistant
+        case ("extensions", 0):
+            self = .extensions
         default:
             return nil
         }
@@ -55,6 +59,7 @@ enum InternalPage: Equatable {
         case .profiles: URL(string: "parallax://profiles")!
         case .taskManager: URL(string: "parallax://task-manager")!
         case .assistant: URL(string: "parallax://assistant")!
+        case .extensions: URL(string: "parallax://extensions")!
         }
     }
 
@@ -67,6 +72,7 @@ enum InternalPage: Equatable {
         case .profiles: "Profiles"
         case .taskManager: "Task Manager"
         case .assistant: "Assistant"
+        case .extensions: "Extensions"
         }
     }
 
@@ -79,13 +85,14 @@ enum InternalPage: Equatable {
         case .profiles: .users
         case .taskManager: .gauge
         case .assistant: .sparkles
+        case .extensions: .puzzle
         }
     }
 
     /// Same page, ignoring the settings section. One tab per kind is reused.
     func isSameKind(as other: InternalPage) -> Bool {
         switch (self, other) {
-        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles), (.taskManager, .taskManager), (.assistant, .assistant): true
+        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles), (.taskManager, .taskManager), (.assistant, .assistant), (.extensions, .extensions): true
         default: false
         }
     }

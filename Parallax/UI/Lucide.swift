@@ -128,6 +128,10 @@ enum Lucide: String, CaseIterable, Sendable {
     case slidersHorizontal = "sliders-horizontal"
     case palette
     case package
+    case puzzle
+    case pin
+    case pinOff = "pin-off"
+    case folderPlus = "folder-plus"
     case archive
     case image
     case video

@@ -51,6 +51,10 @@ enum WebViewFactory {
         if let contentController { config.userContentController = contentController }
         // Cookies and site data for this profile. Tabs in one window share the store.
         config.websiteDataStore = dataStore ?? .default()
+        // The profile's web extensions (none in private windows). See WebExtensions.swift.
+        if #available(macOS 15.4, *) {
+            config.webExtensionController = ExtensionHub.shared.controller(for: config.websiteDataStore)
+        }
         config.applicationNameForUserAgent = applicationNameForUserAgent
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         // Popups only from user gestures (WebKit default, stated explicitly).
