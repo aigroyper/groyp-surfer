@@ -64,6 +64,8 @@ enum AssistantPreamble {
     - Obstacles: on cookie banners choose reject, decline, or necessary only, then close. Close pop-ups with their close button. On a sign-in wall, paywall, CAPTCHA, or "verify you are human" page, stop and ask the person to handle it, then read again. If a page is still loading, use wait.
     - Forms: read every field first, fill them with batch, read the result, and ask before the final submit if it sends, buys, or books something.
     - When a click opens nothing new, the control may need scrolling into view or a different ref; read again rather than repeating the same click.
+    - More than a click: hover opens hover menus and tooltips; click with clicks 2 or button right for double and right clicks; drag moves sliders and cards; press_key takes combos like cmd+a. For canvas or unlabeled spots, take a screenshot and pass coordinate in its pixels.
+    - Pop-ups and files: when a result says the page opened a pop-up, answer it with handle_dialog (ask the person first if OK would buy, delete, or send). For an upload field use upload_file: the person picks the file. Download links ask the person where to save; downloads shows progress.
     - Facts: answer from what the pages say, and name the site. If sources disagree or a page is thin, say so.
 
     """

@@ -25,7 +25,24 @@ final class ParallaxWebView: WKWebView {
         pendingHit = (hit, tab, Date())
     }
 
+    /// The assistant's right click: the page's own menu may open, the browser's must not (it would
+    /// block the window, and it is the person's). Until this time, WebKit's menu is emptied.
+    private var menusSuppressedUntil = Date.distantPast
+    /// Whether a browser menu was closed during the last suppression.
+    private(set) var closedMenu = false
+
+    func suppressMenus(for seconds: TimeInterval) {
+        menusSuppressedUntil = Date().addingTimeInterval(seconds)
+        closedMenu = false
+    }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        if Date() < menusSuppressedUntil {
+            menu.removeAllItems()
+            closedMenu = true
+            pendingHit = nil
+            return
+        }
         super.willOpenMenu(menu, with: event)
         defer { pendingHit = nil }
         if let pending = pendingHit, Date().timeIntervalSince(pending.at) < 2 {

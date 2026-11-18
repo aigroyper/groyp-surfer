@@ -9,10 +9,23 @@ enum AgentBatch {
     /// small models often send one.
     static func steps(_ args: [String: Any]) -> [[String: Any]] {
         let raw = args["actions"] ?? args["steps"]
-        if let list = raw as? [[String: Any]] { return list }
+        if let list = raw as? [[String: Any]] { return list.map(normalized) }
         if let text = raw as? String, let data = text.data(using: .utf8),
-           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { return list }
+           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { return list.map(normalized) }
         return []
+    }
+
+    /// double_click, triple_click and right_click are clicks with clicks or button set.
+    static func normalized(_ step: [String: Any]) -> [String: Any] {
+        var out = step
+        let raw = ((step["action"] ?? step["do"] ?? step["type"]) as? String ?? "").lowercased()
+        switch raw {
+        case "double_click", "dblclick", "doubleclick": out["action"] = "click"; out["clicks"] = 2
+        case "triple_click", "tripleclick": out["action"] = "click"; out["clicks"] = 3
+        case "right_click", "rightclick", "context_click": out["action"] = "click"; out["button"] = "right"
+        default: break
+        }
+        return out
     }
 
     /// click, type, select, press, scroll, or wait. Tool names work too (type_text, press_key).
@@ -25,6 +38,8 @@ enum AgentBatch {
         case "press", "press_key", "key": return "press"
         case "scroll": return "scroll"
         case "wait": return "wait"
+        case "hover", "mouse_over", "point": return "hover"
+        case "drag", "drag_and_drop", "left_click_drag": return "drag"
         default: return raw
         }
     }
@@ -33,7 +48,15 @@ enum AgentBatch {
     static func summary(_ step: [String: Any]) -> String {
         let ref = (step["ref"] as? String).map { " " + $0 } ?? ""
         switch kind(step) {
-        case "click": return "click" + ref
+        case "click":
+            let clicks = (step["clicks"] as? Int) ?? 1
+            let how = (step["button"] as? String)?.lowercased() == "right" ? "right-click" : (clicks == 2 ? "double-click" : (clicks == 3 ? "triple-click" : "click"))
+            return how + ref
+        case "hover": return "point at" + ref
+        case "drag":
+            let from = (step["from_ref"] as? String).map { " " + $0 } ?? ref
+            let to = (step["to_ref"] as? String).map { " to " + $0 } ?? ""
+            return "drag" + from + to
         case "type":
             let text = String((step["text"] as? String ?? "").prefix(40))
             return "type \"\(text)\" into" + ref + ((step["submit"] as? Bool) == true ? " and submit" : "")

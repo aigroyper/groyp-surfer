@@ -10,7 +10,38 @@ enum AgentActions {
     /// Set on every call; `brief` (which has no store) uses the last value.
     private static var frameBlocklist: [String] = []
 
+    /// Runs a tool, minding page pop-ups (`AgentDialogs`): while one is open on the tab, page tools
+    /// are refused (the page is paused); one that opens during the call is reported with its text.
     static func perform(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller = .local) async -> [String: Any] {
+        let webView = resolve(args, store: store, fallbackSelected: true)?.webView
+        let before = webView.flatMap { AgentDialogs.pending(for: $0) }
+        if let open = before, pausedByDialog(name) {
+            return ["ok": false, "error": "A pop-up is open on this tab, so the page is paused. " + open.line, "dialog": open.json]
+        }
+        var result = await performCore(name, args, store: store, caller: caller)
+        if let webView, let open = AgentDialogs.pending(for: webView), open !== before {
+            // The action ran and the page answered with a pop-up; the script's own reply never came.
+            if result["steps"] == nil, result["ok"] as? Bool != true || result["interrupted"] as? Bool == true {
+                var done: [String: Any] = ["ok": true]
+                for key in ["target", "ref", "tab", "url"] { done[key] = result[key] }
+                result = done
+            }
+            result["interrupted"] = nil
+            result["dialog"] = open.json
+            result["note"] = open.line
+            if let view = result["view"] as? String { result["view"] = "(Parallax: \(open.line))\n\n" + view }
+        }
+        return result
+    }
+
+    /// Tools that need the page's script or a repaint, which a pop-up holds up.
+    nonisolated static func pausedByDialog(_ name: String) -> Bool {
+        guard name != "handle_dialog" else { return false }
+        if AgentTool.named(name)?.pageTool == true { return true }
+        return ["navigate", "back", "forward", "reload", "stop"].contains(name)
+    }
+
+    private static func performCore(_ name: String, _ args: [String: Any], store: TabStore, caller: AgentCaller) async -> [String: Any] {
         if let rejected = rejectColumnTarget(name, args) { return rejected }
         frameBlocklist = store.settings.assistantBlockedSites
         if let id = args["tab"] as? String, matchingTabs(id, store: store).count > 1 {
@@ -113,6 +144,11 @@ enum AgentActions {
         case "scroll":
             return await scroll(args, on: surface(args, store: store))
         case "click":
+            // Another button, several clicks, modifier keys or a screenshot point: real mouse events.
+            if AgentInput.wantsRealClick(args) {
+                guard let tab = page(args, store: store) else { return error("No tab") }
+                return await AgentInput.click(args, tab: tab, store: store)
+            }
             return await click(args, on: surface(args, store: store))
         case "type_text":
             let target = surface(args, store: store)
@@ -157,6 +193,26 @@ enum AgentActions {
             case .success(let command):
                 return await store.approveAssistantCommand(command)
             }
+        case "hover":
+            guard let tab = page(args, store: store) else { return error("No tab") }
+            return await AgentInput.hover(args, tab: tab)
+        case "drag":
+            guard let tab = page(args, store: store) else { return error("No tab") }
+            return await AgentInput.drag(args, tab: tab)
+        case "upload_file":
+            guard let tab = page(args, store: store) else { return error("No tab") }
+            return await AgentInput.upload(args, tab: tab, store: store)
+        case "handle_dialog":
+            guard let tab = page(args, store: store) else { return error("No tab") }
+            guard let accept = bool(args["accept"]) else { return error("Need accept: true for OK / Leave, false for Cancel / Stay") }
+            guard let answered = AgentDialogs.answer(tab.webView, accept: accept, text: args["text"] as? String) else {
+                return error("No pop-up is open on that tab.")
+            }
+            let ready = await settle(tab)
+            return ["ok": true, "type": answered.kind.rawValue, "answered": accept ? (answered.kind == .beforeunload ? "Leave" : "OK") : (answered.kind == .beforeunload ? "Stay" : "Cancel"),
+                    "message": String(answered.message.prefix(300)), "ready": ready]
+        case "downloads":
+            return AgentInput.downloads(args, store: store)
         default:
             return error("Unknown tool \(name)")
         }
@@ -303,7 +359,7 @@ enum AgentActions {
             // "Always allow" is only offered when there is a site to remember and a kind to grant.
             let kind = host.isEmpty ? nil : AgentPermission.grantKind(for: name)
             let offerTask = onPage && caller == .panel && store.agentSession.activeTurn != nil
-            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host),
+            let choice = await store.askAgent(tool: name, detail: actionDetail(name, args, host: host, store: store),
                                               host: kind == nil ? "" : host, caller: caller, offerTask: offerTask)
             switch choice {
             case .task:
@@ -342,7 +398,7 @@ enum AgentActions {
         return AgentPermission.grantHost(of: tab.displayURL)
     }
 
-    private static func actionDetail(_ name: String, _ args: [String: Any], host: String) -> String {
+    private static func actionDetail(_ name: String, _ args: [String: Any], host: String, store: TabStore? = nil) -> String {
         let site = host.isEmpty ? "this tab" : AgentPermission.displayName(host)
         switch name {
         case "read_page", "get_page_text": return "Read \(site)"
@@ -367,6 +423,15 @@ enum AgentActions {
         case "press_key": return "Press \(args["key"] as? String ?? "a key") on \(site)"
         case "scroll": return "Scroll \(site)"
         case "wait": return "Wait on \(site)"
+        case "hover": return "Point at \(args["ref"] as? String ?? "a spot") on \(site)"
+        case "drag": return "Drag \(args["from_ref"] as? String ?? "something") to \(args["to_ref"] as? String ?? "a spot") on \(site)"
+        case "upload_file": return "Upload a file to \(site). You'll pick the file next."
+        case "handle_dialog":
+            let yes = bool(args["accept"]) ?? false
+            let open = store.flatMap { resolve(args, store: $0, fallbackSelected: true) }.flatMap { AgentDialogs.pending(for: $0.webView) }
+            let text = open.map { $0.message.isEmpty ? "" : ": “\($0.message.prefix(200))”" } ?? ""
+            return "Answer the pop-up on \(site)\(text) with \(yes ? (open?.kind == .beforeunload ? "Leave" : "OK") : (open?.kind == .beforeunload ? "Stay" : "Cancel"))"
+        case "downloads": return "See this window's downloads"
         case "list_tabs": return "See the title and address of every tab in this window"
         case "search_history": return "Search your browsing history for “\(args["query"] as? String ?? "")”"
         case "group_tabs": return "Group \(AgentActions.tabRefs(args).count) tabs as “\(args["title"] as? String ?? "Assistant")”"
@@ -673,12 +738,24 @@ enum AgentActions {
                 lines.append("\(i + 1). \(AgentBatch.summary(step)): not run, the person pressed Stop")
                 break
             }
+            // A pop-up from the last step pauses the page; the rest waits for handle_dialog.
+            if AgentDialogs.pending(for: surface.webView) != nil {
+                lines.append("\(i + 1). \(AgentBatch.summary(step)): not run, the page opened a pop-up first")
+                if i + 1 < steps.count { lines.append("Stopped here; answer the pop-up with handle_dialog, then do the rest.") }
+                failed = true
+                break
+            }
             var stepArgs = step
             stepArgs["tab"] = args["tab"]
             stepArgs["index"] = args["index"]
             let result: [String: Any]
             switch AgentBatch.kind(step) {
-            case "click": result = await click(stepArgs, on: surface)
+            case "click":
+                result = AgentInput.wantsRealClick(stepArgs)
+                    ? await AgentInput.click(stepArgs, tab: surface.tab, store: store)
+                    : await click(stepArgs, on: surface)
+            case "hover": result = await AgentInput.hover(stepArgs, tab: surface.tab)
+            case "drag": result = await AgentInput.drag(stepArgs, tab: surface.tab)
             case "type": result = await type(stepArgs, on: surface)
             case "select": result = await selectOption(stepArgs, on: surface)
             case "press":
@@ -689,9 +766,10 @@ enum AgentActions {
                 stepArgs["timeoutMs"] = min(int(step["timeoutMs"]) ?? 3_000, 5_000)
                 if stepArgs["for"] == nil { stepArgs["for"] = step["text"] == nil ? "ready" : "text" }
                 result = await wait(stepArgs, on: surface)
-            default: result = error("Unknown action. Use click, type, select, press, scroll, or wait.")
+            default: result = error("Unknown action. Use click, double_click, right_click, hover, drag, type, select, press, scroll, or wait.")
             }
-            let ok = result["ok"] as? Bool ?? false
+            // The step ran and the page answered with a pop-up, so the step's own reply never came.
+            let ok = (result["ok"] as? Bool ?? false) || AgentDialogs.pending(for: surface.webView) != nil
             var line = "\(i + 1). \(AgentBatch.summary(step))"
             if let target = result["target"] as? String, !target.isEmpty { line += " (\(target))" }
             if let selected = result["selected"] as? String { line += " chose \"\(selected)\"" }
@@ -705,7 +783,7 @@ enum AgentActions {
         }
         var body: [String: Any] = ["ok": !failed && !stopped, "steps": lines]
         if stopped { body["error"] = "Stopped" }
-        if !stopped, bool(args["read"]) ?? true {
+        if !stopped, AgentDialogs.pending(for: surface.webView) == nil, bool(args["read"]) ?? true {
             _ = await settle(surface.tab)
             var readArgs: [String: Any] = [:]
             if let cap = args["max_chars"] { readArgs["max_chars"] = cap }
@@ -745,6 +823,8 @@ enum AgentActions {
             return error("target must be page, focused, or ref")
         }
         let times = min(max(int(args["repeat"]) ?? 1, 1), 20)
+        // Real key presses (trusted, with editing, combos like cmd+a) when the tab is in a window.
+        if AgentFrames.split(ref) == nil, let real = await AgentInput.press(args, tab: surface.tab) { return real }
         var routed = await frameFor(ref, on: surface)
         if let problem = routed.error { return problem }
         if ref.isEmpty, target != "page", let focused = await AgentFrames.focusedFrame(surface.webView) { routed.frame = focused }
@@ -754,6 +834,11 @@ enum AgentActions {
 
     private static func wait(_ args: [String: Any], on surface: Surface?) async -> [String: Any] {
         guard let surface else { return error("No tab") }
+        // A plain pause, for animations and slow widgets: seconds, up to 10.
+        if let seconds = double(args["seconds"] ?? args["duration"]), (args["for"] as? String ?? "time") == "time" {
+            try? await Task.sleep(nanoseconds: UInt64(min(max(seconds, 0), 10) * 1_000_000_000))
+            return ["ok": true, "for": "time", "seconds": min(max(seconds, 0), 10)]
+        }
         let kind = ((args["for"] as? String) ?? "ready").lowercased()
         guard ["ready", "text", "ref", "url"].contains(kind) else { return error("for must be ready, text, ref, or url") }
         let text = args["text"] as? String ?? ""
@@ -803,7 +888,10 @@ enum AgentActions {
         }
         let sized = resized(rep, maxWidth: 1280)
         guard let png = sized.representation(using: .png, properties: [:]) else { return error("Encode failed") }
-        var body: [String: Any] = ["ok": true, "image_png_base64": png.base64EncodedString(), "bytes": png.count]
+        // click, hover and drag take coordinates in this image's pixels.
+        AgentInput.noteScreenshot(surface.webView, imageWidth: sized.pixelsWide)
+        var body: [String: Any] = ["ok": true, "image_png_base64": png.base64EncodedString(), "bytes": png.count,
+                                   "width": sized.pixelsWide, "height": sized.pixelsHigh]
         if marks { body["marked"] = boxes.count }
         return body
     }
@@ -878,12 +966,13 @@ enum AgentActions {
         return obj
     }
 
+    /// Nil at once when a page pop-up opens (or is open): the script's reply would wait for it.
     private static func evalRaw(_ js: String, webView: WKWebView, isolated: Bool, frame: WKFrameInfo? = nil) async -> String? {
-        await withCheckedContinuation { cont in
+        await AgentDialogs.evaluate(webView) { reply in
             let finish: (Any?) -> Void = { value in
-                if let s = value as? String { cont.resume(returning: s) }
-                else if let value { cont.resume(returning: String(describing: value)) }
-                else { cont.resume(returning: nil) }
+                if let s = value as? String { reply(s) }
+                else if let value { reply(String(describing: value)) }
+                else { reply(nil) }
             }
             if isolated {
                 webView.evaluateJavaScript(js, in: frame, in: world) { result in

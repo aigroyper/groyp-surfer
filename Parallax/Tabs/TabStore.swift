@@ -823,6 +823,7 @@ final class TabStore: ObservableObject, TabHost {
 
     func closeTab(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        AgentDialogs.dismiss(tab.webView)
         // Like Chrome: closing the only tab (⌘W, its X, or the page's own window.close()) closes the window.
         if tabs.count == 1, let closeWindow = onCloseLastTab {
             closeWindow()
@@ -1324,7 +1325,8 @@ final class TabStore: ObservableObject, TabHost {
         let index = (tabs.firstIndex { $0.id == opener.id } ?? tabs.count - 1) + 1
         append(tab, at: index)
         if let group = opener.groupID, !opener.isPinned { tab.groupID = group }
-        select(tab)
+        // From the assistant's tab, the popup is the assistant's, and the person isn't pulled to it.
+        if adoptAgentPopup(tab, from: opener) ?? true { select(tab) }
         scheduleSave()
         return tab
     }
@@ -1418,7 +1420,8 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func openInNewTab(_ url: URL, from opener: BrowserTab, select: Bool) {
-        newTab(url: url, select: select, after: opener, focusAddressBar: false)
+        let tab = newTab(url: url, select: select, after: opener, focusAddressBar: false)
+        _ = adoptAgentPopup(tab, from: opener)
     }
 
     func post(_ notice: Notice) {

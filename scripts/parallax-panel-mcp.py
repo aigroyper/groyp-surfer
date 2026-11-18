@@ -63,7 +63,7 @@ def call(name, arguments):
         sock = socket.create_connection(("127.0.0.1", int(info["port"])), timeout=5)
         # A command may run 10 minutes after the person approves it.
         # A page read may wait on the prompt-injection card (up to 10 minutes).
-        sock.settimeout(780 if name in ("run_command", "read_page", "get_page_text", "find", "batch") else 120)
+        sock.settimeout(780 if name in ("run_command", "read_page", "get_page_text", "find", "batch", "upload_file") else 120)
         sock.sendall((json.dumps(payload) + "\n").encode())
         buf = b""
         while b"\n" not in buf:

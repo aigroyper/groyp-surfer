@@ -35,6 +35,8 @@ protocol TabHost: AnyObject {
     var security: SecurityMeasures { get }
     /// Something an advanced security switch refused. Shows a short message.
     func noteSecurityBlock(_ block: SecurityBlock)
+    /// The assistant is driving this tab: its pop-ups go to the assistant (`AgentDialogs`).
+    func agentDrives(_ tab: BrowserTab) -> Bool
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -479,24 +481,60 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: JavaScript dialogs
 
+    /// A pop-up in a tab the assistant drives is held for it (see `AgentDialogs`); `show` is the
+    /// person's sheet, used now otherwise, or later if the assistant leaves it unanswered.
+    private func holdForAgent(_ webView: WKWebView, kind: AgentDialogs.Kind, message: String, defaultText: String = "",
+                              frame: WKFrameInfo?, answer: @escaping (Bool, String?) -> Void, show: @escaping () -> Void) -> Bool {
+        guard let host, let tab, host.agentDrives(tab) else { return false }
+        let site = frame.map { Self.describe($0.securityOrigin) } ?? (tab.displayURL?.host() ?? "This page")
+        AgentDialogs.hold(AgentDialogs.Pending(kind: kind, message: message, defaultText: defaultText, site: site,
+                                               answer: answer, present: show), for: webView)
+        return true
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         guard let host else { completionHandler(); return }
-        host.prompter.alert(title: "\(Self.describe(frame.securityOrigin)) says", message: message, completion: completionHandler)
+        let show = { host.prompter.alert(title: "\(Self.describe(frame.securityOrigin)) says", message: message, completion: completionHandler) }
+        if holdForAgent(webView, kind: .alert, message: message, frame: frame, answer: { _, _ in completionHandler() }, show: show) { return }
+        show()
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         guard let host else { completionHandler(false); return }
-        host.prompter.confirm(title: "\(Self.describe(frame.securityOrigin)) says", message: message,
-                              confirmTitle: "OK", cancelTitle: "Cancel", style: .informational, completion: completionHandler)
+        let show = {
+            host.prompter.confirm(title: "\(Self.describe(frame.securityOrigin)) says", message: message,
+                                  confirmTitle: "OK", cancelTitle: "Cancel", style: .informational, completion: completionHandler)
+        }
+        if holdForAgent(webView, kind: .confirm, message: message, frame: frame, answer: { ok, _ in completionHandler(ok) }, show: show) { return }
+        show()
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
         guard let host else { completionHandler(nil); return }
-        host.prompter.textInput(title: "\(Self.describe(frame.securityOrigin)) asks", message: prompt,
-                                defaultText: defaultText ?? "", completion: completionHandler)
+        let show = {
+            host.prompter.textInput(title: "\(Self.describe(frame.securityOrigin)) asks", message: prompt,
+                                    defaultText: defaultText ?? "", completion: completionHandler)
+        }
+        if holdForAgent(webView, kind: .prompt, message: prompt, defaultText: defaultText ?? "", frame: frame,
+                        answer: { _, text in completionHandler(text) }, show: show) { return }
+        show()
+    }
+
+    /// "Leave this page?" for a page with unsaved changes (WebKit asks only after the person or the
+    /// assistant used the page). WebKit's delegate method for it is private; Safari answers it the same way.
+    @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
+    func webView(_ webView: WKWebView, runBeforeUnloadConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let host else { completionHandler(true); return }
+        let show = {
+            host.prompter.confirm(title: "Leave this page?", message: "Changes you made may not be saved.",
+                                  confirmTitle: "Leave", cancelTitle: "Stay", style: .informational, completion: completionHandler)
+        }
+        if holdForAgent(webView, kind: .beforeunload, message: "", frame: frame, answer: { ok, _ in completionHandler(ok) }, show: show) { return }
+        show()
     }
 
     // MARK: File upload
@@ -508,6 +546,11 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true
         panel.message = "Choose a file to upload to \(Self.describe(frame.securityOrigin))"
+        // The assistant clicked an upload button: the person still picks, and knows who asked.
+        if let host, let tab, host.agentDrives(tab) {
+            panel.message = "The assistant clicked an upload button on \(Self.describe(frame.securityOrigin)). Choose the file to upload, or Cancel."
+            panel.prompt = "Upload"
+        }
         if let window = webView.window {
             panel.beginSheetModal(for: window) { r in completionHandler(r == .OK ? panel.urls : nil) }
         } else {

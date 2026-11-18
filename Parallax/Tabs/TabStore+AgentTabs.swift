@@ -82,6 +82,8 @@ extension TabStore {
         agentTurn = nil
         agentTabID = nil
         agentStageID = nil
+        // Pop-ups the assistant left unanswered go to the person.
+        handOverAgentDialogs()
 
         let navigational = Self.isNavigationRequest(turn.prompt)
         var keep = Set<UUID>()

@@ -139,10 +139,12 @@ def parse_grok_models(text):
 
 # A page read can wait on the column's prompt-injection card, which holds for up to 10 minutes.
 SCREENED_TOOLS = {"read_page", "get_page_text", "find", "batch"}
+# The person picks the file in a panel (up to 2 minutes) after the permission sheet.
+WAITS_FOR_PERSON = {"upload_file"}
 
 
 def app_timeout(name):
-    return 660 if name in SCREENED_TOOLS else 120
+    return 660 if name in SCREENED_TOOLS or name in WAITS_FOR_PERSON else 120
 
 
 def discover_grok_models(binary, timeout=10):
@@ -352,7 +354,7 @@ LOCAL_OLD_VIEW = "(An older page view, removed to save room. The latest read_pag
 # read_grok) and the "target" option made qwen treat the chat column as a web page.
 LOCAL_TOOL_NAMES = (
     "list_tabs", "select_tab", "new_tab", "navigate", "back", "read_page", "find", "scroll",
-    "click", "type_text", "select_option", "press_key", "wait", "screenshot", "batch",
+    "click", "type_text", "select_option", "press_key", "wait", "screenshot", "batch", "handle_dialog",
 )
 LOCAL_TOOL_DESCRIPTIONS = {
     "read_page": "Read the page: one line per element, like - button \"Search\" [ref_5]. "
@@ -366,6 +368,7 @@ LOCAL_TOOL_DESCRIPTIONS = {
              "[{\"action\": \"type\", \"ref\": \"ref_4\", \"text\": \"blue shoes\", \"submit\": true}].",
     "press_key": "Press a key, such as Enter or PageDown, on the page.",
     "screenshot": "Take a picture of a tab.",
+    "handle_dialog": "Answer a pop-up the page opened. accept true is OK, false is Cancel.",
 }
 _OPENAI_TOOLS = None
 
@@ -1278,6 +1281,11 @@ def tool_parts(tool_name, raw):
         "stop": "Stop",
         "create_file": "Create file",
         "run_command": "Run",
+        "hover": "Point at",
+        "drag": "Drag",
+        "upload_file": "Upload",
+        "handle_dialog": "Pop-up",
+        "downloads": "Downloads",
     }
     label = labels.get(name, name.replace("_", " ").strip().capitalize() or "Tool")
     detail = ""

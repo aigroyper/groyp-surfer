@@ -243,6 +243,11 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
             panel.directoryURL = downloads
         }
+        // A download the assistant's click started: the person decides, knowing who asked.
+        if let webView = download.webView, AgentDialogs.recentlyActed(on: webView, within: 20) {
+            let site = download.originalRequest?.url?.host() ?? webView.url?.host() ?? "a site"
+            panel.message = "The assistant started this download from \(site). Save it only if you want the file."
+        }
 
         let commit: (URL) -> Void = { [unowned self] url in
             // NSSavePanel already asked the user to confirm replacing an existing file;
