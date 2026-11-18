@@ -44,16 +44,11 @@ struct AppearanceSettings: View {
     private var presets: some View {
         SettingsCard(title: "Themes",
                      footer: "The theme and mode apply to this profile’s windows only. Saved themes are offered in every profile. Right-click one to export, duplicate or delete it.") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
-                ForEach(themes.allThemes) { theme in
-                    ThemeTile(theme: theme, isActive: theme.id == themes.spec.id,
-                              isModified: theme.id == themes.spec.id && theme != themes.spec) {
-                        themes.apply(theme)
-                    }
-                    .contextMenu { tileMenu(theme) }
-                }
+            themeGrid(ThemePresets.all, heading: "Built-in")
+            if !themes.customThemes.isEmpty {
+                RowDivider()
+                themeGrid(themes.customThemes, heading: "Your themes")
             }
-            .padding(14)
             RowDivider()
             HStack(spacing: 8) {
                 Button { importTheme() } label: { Label("Import…", icon: .download) }
@@ -65,6 +60,23 @@ struct AppearanceSettings: View {
             .buttonStyle(SettingsButtonStyle())
             .padding(12)
         }
+    }
+
+    private func themeGrid(_ list: [ThemeSpec], heading: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(heading).spaceLabel(10).foregroundStyle(Theme.textTertiary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
+                ForEach(list) { theme in
+                    ThemeTile(theme: theme, blurb: ThemePresets.blurbs[theme.id],
+                              isActive: theme.id == themes.spec.id,
+                              isModified: theme.id == themes.spec.id && theme != themes.spec) {
+                        themes.apply(theme)
+                    }
+                    .contextMenu { tileMenu(theme) }
+                }
+            }
+        }
+        .padding(14)
     }
 
     @ViewBuilder private func tileMenu(_ theme: ThemeSpec) -> some View {
@@ -400,6 +412,8 @@ private enum PaletteSide: String, CaseIterable, Identifiable {
 /// A theme in the picker, drawn from its own palette (not the active theme's) so every tile shows its look.
 private struct ThemeTile: View {
     let theme: ThemeSpec
+    /// What the preset looks like or what inspired it; nil for saved themes.
+    var blurb: String?
     let isActive: Bool
     let isModified: Bool
     let action: () -> Void
@@ -424,6 +438,15 @@ private struct ThemeTile: View {
                         Icon(.check, size: 12).foregroundStyle(Theme.text)
                     }
                 }
+                HStack(spacing: 6) {
+                    ThemeSwatches(theme: theme)
+                    Text(blurb ?? shapeLabel)
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
             }
             .padding(8)
             .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : Color.clear))
@@ -432,8 +455,37 @@ private struct ThemeTile: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(theme.name)
+        .help(blurb.map { "\(theme.name): \($0)" } ?? theme.name)
+        .accessibilityLabel(blurb.map { "\(theme.name), \($0)" } ?? theme.name)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var shapeLabel: String {
+        theme.cornerRadius == 0 ? "Square" : "\(Int(theme.cornerRadius)) pt corners"
+    }
+}
+
+/// The theme's accent and surface in both modes: dark on the left half of each dot, light on the right,
+/// so a tile shows both palettes whichever mode the picker is in.
+struct ThemeSwatches: View {
+    let theme: ThemeSpec
+
+    var body: some View {
+        HStack(spacing: -3) {
+            dot(.accent)
+            dot(.window)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func dot(_ role: ColorRole) -> some View {
+        HStack(spacing: 0) {
+            Color(nsColor: theme.dark[role].ns)
+            Color(nsColor: theme.light[role].ns)
+        }
+        .frame(width: 12, height: 12)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
     }
 }
 

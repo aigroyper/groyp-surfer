@@ -11,8 +11,8 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertNil(RGBA(hex: "zzzzzz"))
     }
 
-    func testParallaxIsTheOnlyPresetAndTheDefault() {
-        XCTAssertEqual(ThemePresets.all.map(\.id), [ThemePresets.defaultID])
+    func testParallaxIsTheFirstPresetAndTheDefault() {
+        XCTAssertEqual(ThemePresets.all.first?.id, ThemePresets.defaultID)
         let o = ThemePresets.parallax
         XCTAssertEqual(o.id, "parallax")
         XCTAssertEqual(o.name, "Parallax")
@@ -20,6 +20,38 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertEqual(o.cornerRadius, 10)
         XCTAssertFalse(o.fonts.uppercaseLabels)
         XCTAssertNil(ThemePresets.preset(id: "midnight"), "retired presets are gone")
+    }
+
+    func testGalleryPresets() {
+        XCTAssertGreaterThanOrEqual(ThemePresets.all.count, 9)
+        for theme in ThemePresets.all {
+            XCTAssertFalse(ThemePresets.retiredIDs.contains(theme.id), "\(theme.id) reuses a retired id")
+            XCTAssertNotEqual(theme.id, ThemePresets.legacyDefaultID)
+            XCTAssertNotNil(ThemePresets.blurbs[theme.id], "\(theme.name) has a picker blurb")
+            XCTAssertTrue(ThemeSpec.radiusRange.contains(theme.cornerRadius))
+        }
+        let mono = try? XCTUnwrap(ThemePresets.preset(id: "monolith"))
+        XCTAssertEqual(mono?.cornerRadius, 0, "Monolith is the square look")
+        XCTAssertEqual(mono?.light[.window], .white, "pure white in light mode")
+        XCTAssertEqual(mono?.light[.accent], .black, "true black accent")
+    }
+
+    @MainActor
+    func testEditingAPresetSavesACopyAndKeepsCustomThemes() {
+        let suite = "theme-gallery-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: suite)!
+        defer { d.removePersistentDomain(forName: suite) }
+        let m = ThemeManager(defaults: d, directory: nil)
+        m.apply(ThemePresets.parallax)
+        let mine = m.saveActive(as: "Mine")
+        let prism = ThemePresets.preset(id: "prism")!
+        m.apply(prism)
+        m.update { $0.cornerRadius = 3 }
+        let copy = m.saveActive(as: "Prism Tweak")
+        XCTAssertNotEqual(copy.id, prism.id)
+        XCTAssertEqual(ThemePresets.preset(id: "prism"), prism, "the preset itself is unchanged")
+        XCTAssertEqual(m.customThemes.map(\.name), [mine.name, "Prism Tweak"])
+        XCTAssertEqual(m.customThemes.last?.dark[.accent], prism.dark[.accent])
     }
 
     func testEveryPresetHasFullPalettesAndUniqueIDs() {
