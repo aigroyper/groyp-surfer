@@ -171,7 +171,8 @@ extension TabStore {
         if agentStageID == tab.id { agentStageID = nil }
         // Its next tool without a tab acts where the person asked from, never on whatever they are reading now.
         if wasWorking, agentTurn != nil {
-            agentTabID = self.tab(withID: agentTurn?.originID)?.id ?? selectedID
+            let origin = self.tab(withID: agentTurn?.originID)
+            agentTabID = origin?.internalPage == .assistant ? nil : (origin?.id ?? selectedID)
         }
     }
 }

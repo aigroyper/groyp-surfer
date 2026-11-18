@@ -138,7 +138,7 @@ def test_codex_stream_becomes_text_tools_and_done():
         {"type": "turn.completed", "usage": {"input_tokens": 10}},
     ])
     kinds = [e["type"] for e in events]
-    assert kinds == ["thought", "tool", "tool", "tool", "text", "text", "done"], kinds
+    assert kinds == ["thought", "tool", "tool", "tool", "text", "text", "usage", "done"], kinds
     assert events[1] == {"type": "tool", "name": "Open", "detail": "https://example.com", "state": "running"}
     assert events[2]["state"] == "done" and events[3]["state"] == "denied"
     assert events[4]["delta"] == "Example Domain is open." and events[5]["delta"] == "\n\nDone."

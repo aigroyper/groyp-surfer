@@ -56,11 +56,15 @@ extension TabStore {
         switch response {
         case .OK:
             guard let url = panel.url else { return ["ok": false, "error": "You denied this action"] }
+            // Replacing a file keeps its old contents (up to 5 MB), so the Activity list can undo it.
+            let existed = FileManager.default.fileExists(atPath: url.path)
+            let previous = existed ? Self.previousContents(of: url) : nil
             do {
                 try draft.content.write(to: url, atomically: true, encoding: .utf8)
             } catch {
                 return ["ok": false, "error": "Couldn’t save the file: \(error.localizedDescription)"]
             }
+            agentSession.recordFile(url, bytes: draft.content.utf8.count, previous: previous, replaced: existed)
             post(Notice(text: "Saved \(url.lastPathComponent)", symbol: .fileText, kind: .success,
                         actionTitle: "Show in Finder", action: { NSWorkspace.shared.activateFileViewerSelecting([url]) }))
             return ["ok": true, "path": url.path, "name": url.lastPathComponent, "bytes": draft.content.utf8.count]
@@ -81,9 +85,15 @@ extension TabStore {
             return ["ok": false, "error": "Couldn’t save the file: \(error.localizedDescription)"]
         }
         AgentAudit.record(tool: "create_file", host: "", caller: .panel, decision: "auto: \(url.lastPathComponent)")
+        agentSession.recordFile(url, bytes: draft.content.utf8.count, previous: nil)
         post(Notice(text: "Saved \(url.lastPathComponent) to Downloads", symbol: .fileText, kind: .success,
                     actionTitle: "Show in Finder", action: { NSWorkspace.shared.activateFileViewerSelecting([url]) }))
         return ["ok": true, "path": url.path, "name": url.lastPathComponent, "bytes": draft.content.utf8.count]
+    }
+
+    nonisolated static func previousContents(of url: URL) -> Data? {
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 5_000_000 else { return nil }
+        return try? Data(contentsOf: url)
     }
 
     /// `notes.md`, or `notes 2.md`, `notes 3.md`… when that name is taken, as Finder does.

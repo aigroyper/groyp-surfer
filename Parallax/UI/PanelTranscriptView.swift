@@ -390,6 +390,16 @@ struct PanelTranscriptView: View {
                 .accessibilityLabel("Run again")
             }
             Spacer(minLength: Theme.Space.s)
+            // Tokens, speed and cost for this reply, from the CLI's own report.
+            if let line = panel.transcript.usageLine(turn: turn.id) {
+                Text(line)
+                    .font(.dataMono(9.5))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .help(usageHelp(turn.id))
+                    .padding(.trailing, Theme.Space.s)
+            }
             if PanelLaunch.hasMenus(store.settings.assistantBackend),
                let label = turn.launchLabel(backend: store.settings.assistantBackend) {
                 Text(label.uppercased())
@@ -400,6 +410,17 @@ struct PanelTranscriptView: View {
             }
         }
         .padding(.leading, -6)
+    }
+
+    private func usageHelp(_ turn: String) -> String {
+        guard let u = panel.transcript.usage[turn] else { return "" }
+        var lines = ["Input \(u.input.formatted()) · cache read \(u.cacheRead.formatted()) · cache write \(u.cacheWrite.formatted())",
+                     "Output \(u.output.formatted())" + (u.reasoning > 0 ? " (reasoning \(u.reasoning.formatted()))" : "")]
+        if u.context > 0 {
+            lines.append("Context \(u.context.formatted())" + (u.window > 0 ? " of \(u.window.formatted())" : ""))
+        }
+        if let cost = PanelUsageFormat.cost(u.cost) { lines.append("Cost \(cost), as the CLI estimates it") }
+        return lines.joined(separator: "\n")
     }
 
     private func copyButton(_ turn: PanelTranscript.Turn) -> some View {

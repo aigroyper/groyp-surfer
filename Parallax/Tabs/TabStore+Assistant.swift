@@ -272,7 +272,31 @@ extension TabStore {
         }
     }
 
-    func toggleAssistantPanel() { setAssistantPanelOpen(!assistantPanelOpen) }
+    func toggleAssistantPanel() {
+        // On the assistant's own tab the column is hidden; the button goes back to the page before it.
+        if isAssistantPageVisible {
+            closeAssistantPage()
+            setAssistantPanelOpen(true)
+            return
+        }
+        setAssistantPanelOpen(!assistantPanelOpen)
+    }
+
+    /// The selected tab is parallax://assistant. The column steps aside, as it does for Settings.
+    var isAssistantPageVisible: Bool { selectedTab?.internalPage == .assistant }
+
+    /// Opens the same task full width in a tab of its own (one per window), with threads on the left.
+    func openAssistantPage() {
+        assistant.openMenu = nil
+        open(.assistant)
+    }
+
+    /// "Back to the column": the tab before it is shown and the column opens with the same task.
+    func closeAssistantPage() {
+        guard let page = tabs.first(where: { $0.internalPage == .assistant }) else { return }
+        if tabs.count > 1 { closeTab(page) } else { closeInternalPage() }
+        setAssistantPanelOpen(true)
+    }
 
     func openAssistantPanel() {
         setAssistantPanelOpen(true)

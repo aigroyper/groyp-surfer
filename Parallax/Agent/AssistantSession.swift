@@ -79,6 +79,10 @@ struct PanelTranscript: Equatable {
     var archiveID = ""
     /// When each turn started and, once the bridge finishes it, when it ended.
     var spans: [String: Span] = [:]
+    /// Tokens and cost per turn, from the bridge's "usage" event (AssistantUsage.swift).
+    var usage: [String: PanelUsage] = [:]
+    /// How long each turn's reply and reasoning streamed, for tokens per second.
+    var streaming: [String: PanelStreamClock] = [:]
     private var assistantCount = 0
     private var toolCount = 0
     private var thoughtCount = 0
@@ -125,6 +129,7 @@ struct PanelTranscript: Equatable {
         switch event {
         case .text(let id, let delta):
             guard !delta.isEmpty else { return }
+            streaming[id, default: PanelStreamClock()].tick()
             if let index = items.lastIndex(where: { $0.turnID == id && $0.role == .assistant && $0.open }) {
                 items[index].text += delta
             } else {
@@ -133,6 +138,7 @@ struct PanelTranscript: Equatable {
             }
         case .thought(let id, let delta):
             guard !delta.isEmpty else { return }
+            streaming[id, default: PanelStreamClock()].tick()
             if spans[id] == nil { spans[id] = Span(started: Date()) }
             if let index = items.lastIndex(where: { $0.turnID == id && $0.role == .thought }) {
                 items[index].text += delta
@@ -358,15 +364,41 @@ enum GrokLaunch {
         id.hasPrefix("grok-") && id.count <= 64
             && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }
     }
-    /// Empty id omits the flag and keeps the model's own effort.
-    static let efforts: [Choice] = [
+    /// Every effort `grok --reasoning-effort` accepts. Empty id omits the flag and keeps the model's own.
+    static let allEfforts: [Choice] = [
         Choice(id: "", label: "Default"),
         Choice(id: "minimal", label: "Minimal"),
         Choice(id: "low", label: "Low"),
         Choice(id: "medium", label: "Medium"),
+        Choice(id: "high", label: "High"),
         Choice(id: "xhigh", label: "Extra high"),
         Choice(id: "max", label: "Max"),
     ]
+    /// What Grok 4.x models take (models_cache.json on 1.0.77), until the bridge reports each model's list.
+    static let builtInEfforts = ["low", "medium", "high", "xhigh"]
+    /// Each model's efforts from Grok's model cache, via panel.json `grok_efforts`.
+    static var discoveredEfforts: [String: [String]] = [:]
+
+    /// Default plus what this model takes.
+    static func efforts(model: String) -> [Choice] {
+        let supported = discoveredEfforts[model] ?? builtInEfforts
+        return allEfforts.filter { $0.id.isEmpty || supported.contains($0.id) }
+    }
+
+    /// The old list for callers without a model: the default model's efforts.
+    static var efforts: [Choice] { efforts(model: defaultModel) }
+
+    /// panel.json `grok_efforts`: {model: [{id, label, default}]}.
+    static func parseEfforts(_ raw: Any?) -> [String: [String]] {
+        guard let map = raw as? [String: Any] else { return [:] }
+        var out: [String: [String]] = [:]
+        for (model, list) in map where isWellFormed(model) {
+            let ids = (list as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                .filter { id in allEfforts.contains { $0.id == id && !id.isEmpty } }
+            if !ids.isEmpty { out[model] = ids }
+        }
+        return out
+    }
 
     /// A known id, or one the installed CLI listed. A saved id survives a launch before the bridge reports.
     static func model(_ id: String) -> String? {
@@ -375,7 +407,7 @@ enum GrokLaunch {
     }
 
     static func effort(_ id: String) -> String? {
-        efforts.contains(where: { $0.id == id }) ? id : nil
+        allEfforts.contains(where: { $0.id == id }) ? id : nil
     }
 
     static func modelLabel(_ id: String) -> String {
@@ -384,7 +416,7 @@ enum GrokLaunch {
     }
 
     static func effortLabel(_ id: String) -> String {
-        efforts.first { $0.id == id }?.label ?? "Default"
+        allEfforts.first { $0.id == id }?.label ?? "Default"
     }
 }
 
@@ -611,7 +643,7 @@ enum PanelLaunch {
         case "claude": ClaudeLaunch.efforts
         case "codex": CodexLaunch.efforts(model: model)
         case "cursor": []
-        default: GrokLaunch.efforts
+        default: GrokLaunch.efforts(model: model)
         }
     }
 
@@ -669,6 +701,8 @@ struct PanelLinkStatus: Equatable {
     /// The server isn't answering, but Ollama is installed for this address, so Parallax can start it.
     var localStartable = false
     var localCheckedAt: Date?
+    /// Which CLIs are signed in, from the bridge's last check. Nil until it has checked.
+    var signedIn: [String: Bool]?
 
     /// Where the bridge found this CLI. Empty when it isn't installed.
     func path(_ backend: String) -> String {
@@ -690,6 +724,8 @@ enum PanelMenu: Equatable {
     case models
     /// Recent threads, from the header's ⋯.
     case sessions
+    /// Tokens, context, speed, cost, and plan limits.
+    case usage
 }
 
 /// The column task an agent tool call or turn change belongs to. A window can run several tasks at
@@ -721,6 +757,8 @@ final class AssistantSession: ObservableObject {
     }
 
     @Published var draft = ""
+    /// Commands this task ran and files it made, newest last (AssistantUsage.swift).
+    @Published var activity: [AssistantActivity] = []
     /// Images and files for the next message. Cleared when it is sent or the thread ends.
     @Published private(set) var attachments: [PanelAttachment] = []
     /// Why the last attachment was refused. Cleared by the next change.
@@ -807,6 +845,10 @@ final class AssistantSession: ObservableObject {
     }
     #endif
     @Published private(set) var status = PanelLinkStatus()
+    #if DEBUG
+    func setStatusForTesting(_ change: (inout PanelLinkStatus) -> Void) { change(&status) }
+    func receiveForTesting(_ object: [String: Any]) { receiveObject(object) }
+    #endif
     @Published private(set) var composerFocusToken = 0
     /// The tab the person chose to share, as `tabID|host`. Empty means no page content goes out.
     /// Bound to one tab on one site, so switching tabs or sites never shares the new page silently.
@@ -836,16 +878,52 @@ final class AssistantSession: ObservableObject {
     private var linkToken = ""
     private var panelWantsBridge = false
     private var settingsWantsBridge = false
+    private var pageWantsBridge = false
     private var bridgeWatching = false
     private let statusWatch = DirectoryWatch()
     private let socket = PanelSocket()
     /// Runs a page tool inside the app. The bridge waits for the dictionary we send back.
     var performTool: ((String, [String: Any]) async -> [String: Any])?
 
+    var bridgePort: Int? { linkPort }
+    var bridgeToken: String { linkToken }
+
+    /// Sends a request that isn't part of a turn (plan limits).
+    func sendToBridge(_ message: [String: Any], port: Int) {
+        var message = message
+        message["token"] = linkToken
+        socket.ensure(port: UInt16(port))
+        socket.send(message)
+    }
+
     init(settings: BrowserSettings) {
         self.settings = settings
         socket.onObject = { [weak self] object in self?.receiveObject(object) }
         socket.onClosed = { [weak self] in self?.bridgeClosed() }
+    }
+
+    /// Installed and signed in: the model picker lists only these. Before the bridge's first check,
+    /// only the assistant already in use counts, so a signed-out CLI never flashes into the menu.
+    func canUse(_ backend: String) -> Bool {
+        guard AssistantCLI.isCLI(backend), !status.path(backend).isEmpty else { return false }
+        return status.signedIn?[backend] ?? (backend == settings.assistantBackend)
+    }
+
+    /// Found on this Mac, but the bridge's check says it isn't signed in.
+    func needsSignIn(_ backend: String) -> Bool {
+        !status.path(backend).isEmpty && status.signedIn?[backend] == false
+    }
+
+    private var signInCheckedAt = Date.distantPast
+
+    /// Asks the bridge to check sign-in again (the picker opened), at most every 10 seconds.
+    func refreshSignIn() {
+        guard Date().timeIntervalSince(signInCheckedAt) > 10 else { return }
+        refreshStatus()
+        guard !status.hookMissing, let port = linkPort, !linkToken.isEmpty else { return }
+        signInCheckedAt = Date()
+        socket.ensure(port: UInt16(port))
+        socket.send(["type": "signin", "id": UUID().uuidString, "token": linkToken])
     }
 
     var connectedName: String {
@@ -1069,6 +1147,9 @@ final class AssistantSession: ObservableObject {
     func setGrokModel(_ id: String) {
         guard let model = GrokLaunch.model(id), model != settings.assistantGrokModel else { return }
         settings.assistantGrokModel = model
+        if !GrokLaunch.efforts(model: model).contains(where: { $0.id == settings.assistantGrokEffort }) {
+            settings.assistantGrokEffort = ""
+        }
         if !sessionID.isEmpty || !transcript.items.isEmpty || activeTurn != nil {
             endConversation(keepDraft: true)
         }
@@ -1130,8 +1211,14 @@ final class AssistantSession: ObservableObject {
         case "codex": settings.assistantCodexEffort
         case "cursor": ""
         case "local": localEffort
-        default: settings.assistantGrokEffort
+        default: grokEffort
         }
+    }
+
+    /// The saved Grok effort if the chosen model takes it; otherwise Default (the model's own).
+    var grokEffort: String {
+        let saved = settings.assistantGrokEffort
+        return GrokLaunch.efforts(model: settings.assistantGrokModel).contains { $0.id == saved } ? saved : ""
     }
 
     /// The model whose efforts the Reasoning row lists: the local model's name, or the CLI's model.
@@ -1155,6 +1242,39 @@ final class AssistantSession: ObservableObject {
         case "cursor": setCursorModel(id)
         case "grok": setGrokModel(id)
         default: break
+        }
+    }
+
+    /// The effort saved for any backend, held to what its current model takes.
+    func effort(for backend: String) -> String {
+        switch backend {
+        case "claude": settings.assistantClaudeEffort
+        case "codex": settings.assistantCodexEffort
+        case "cursor": ""
+        case "local": localEffort
+        default: grokEffort
+        }
+    }
+
+    /// The model whose efforts a backend's Reasoning menu lists.
+    func effortModel(for backend: String) -> String {
+        switch backend {
+        case "local": settings.assistantLocalModel
+        case "claude": settings.assistantClaudeModel
+        case "codex": settings.assistantCodexModel
+        case "cursor": settings.assistantCursorModel
+        default: settings.assistantGrokModel
+        }
+    }
+
+    /// Each CLI keeps its own effort, so picking one in the menu doesn't switch assistants.
+    func setEffort(_ id: String, backend: String) {
+        switch backend {
+        case "local": settings.assistantLocalEffort = id
+        case "claude": setClaudeEffort(id)
+        case "codex": setCodexEffort(id)
+        case "cursor": break
+        default: setGrokEffort(id)
         }
     }
 
@@ -1228,6 +1348,7 @@ final class AssistantSession: ObservableObject {
         }
         sessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
+        activity = []
         draft = ""
         attachments = []
         attachmentNotice = ""
@@ -1270,6 +1391,7 @@ final class AssistantSession: ObservableObject {
         hiddenOnlyHosts = []
         busy = false
         transcript = PanelTranscript()
+        activity = []
         sessionID = ""
         briefedTabKey = ""
         briefedMode = nil
@@ -1327,7 +1449,7 @@ final class AssistantSession: ObservableObject {
         ]
         if backend == "grok" {
             message["model"] = settings.assistantGrokModel
-            message["effort"] = settings.assistantGrokEffort
+            message["effort"] = grokEffort
         } else if backend == "claude" {
             message["model"] = settings.assistantClaudeModel
             message["effort"] = settings.assistantClaudeEffort
@@ -1360,6 +1482,12 @@ final class AssistantSession: ObservableObject {
     /// Settings is showing the assistant paths. Same bridge, stopped when that page closes.
     func setSettingsWatch(_ on: Bool) {
         settingsWantsBridge = on
+        updateBridgeWatch()
+    }
+
+    /// The full-width assistant tab is showing this task.
+    func setPageWatch(_ on: Bool) {
+        pageWantsBridge = on
         updateBridgeWatch()
     }
 
@@ -1446,7 +1574,7 @@ final class AssistantSession: ObservableObject {
             refreshStatus()
             return
         }
-        let want = panelWantsBridge || settingsWantsBridge
+        let want = panelWantsBridge || settingsWantsBridge || pageWantsBridge
         guard want != bridgeWatching else { return }
         bridgeWatching = want
         if want {
@@ -1489,6 +1617,12 @@ final class AssistantSession: ObservableObject {
         status.claudePath = json["claude"] as? String ?? ""
         status.codexPath = json["codex"] as? String ?? ""
         status.cursorPath = json["cursor"] as? String ?? ""
+        if let signed = json["signed_in"] as? [String: Bool] { status.signedIn = signed }
+        let grokEfforts = GrokLaunch.parseEfforts(json["grok_efforts"])
+        if !grokEfforts.isEmpty, grokEfforts != GrokLaunch.discoveredEfforts {
+            GrokLaunch.discoveredEfforts = grokEfforts
+            objectWillChange.send()
+        }
         status.detail = ""
         let newPort = json["port"] as? Int
         let newToken = json["token"] as? String ?? ""
@@ -1523,6 +1657,23 @@ final class AssistantSession: ObservableObject {
     }
 
     private func receiveObject(_ object: [String: Any]) {
+        switch object["type"] as? String {
+        case "signin":
+            if let signed = object["signed_in"] as? [String: Bool] { status.signedIn = signed }
+            return
+        case "limits":
+            AssistantPlanUsage.shared.record(object)
+            return
+        case "usage":
+            guard let id = object["id"] as? String, id == activeTurn else { return }
+            transcript.recordUsage(PanelUsage(object), turn: id)
+            return
+        case "command", "command_output":
+            recordCommand(object)
+            return
+        default:
+            break
+        }
         if (object["type"] as? String) == "probe" {
             guard (object["id"] as? String) == probeID else { return }
             guard (object["endpoint"] as? String) == settings.assistantLocalURL else { return }

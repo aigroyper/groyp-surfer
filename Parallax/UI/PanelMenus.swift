@@ -160,11 +160,19 @@ struct PanelModelButton: View {
 
     var body: some View {
         Button { panel.openMenu = panel.openMenu == .models ? nil : .models } label: {
-            PanelMenuIcon.backend(settings.assistantBackend).view
-                .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
-                .frame(width: 38, height: 38)
-                .background(Circle().fill(open.wrappedValue ? Theme.surfaceHover : (hovering ? Theme.surface : .clear)))
-                .contentShape(Circle())
+            HStack(spacing: 6) {
+                PanelMenuIcon.backend(settings.assistantBackend).view
+                    .frame(width: 18, height: 18)
+                Text(chipLabel)
+                    .font(.ui(TypeScale.footnote, .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 38)
+            .background(Theme.controlShape.fill(open.wrappedValue ? Theme.surfaceHover : (hovering ? Theme.surface : .clear)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -173,6 +181,20 @@ struct PanelModelButton: View {
         .windowPopup(isPresented: open, alignment: .trailing, edge: .above) {
             PanelModelList(store: store, settings: settings, panel: panel)
         }
+    }
+
+    /// "Opus · High", "4.7 · Low", "qwen3.5:2b · Off": the model and effort the next message uses.
+    private var chipLabel: String {
+        let backend = settings.assistantBackend
+        if backend == "local" {
+            let name = settings.assistantLocalModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let short = name.count > 14 ? String(name.prefix(13)) + "…" : name
+            return "\(short.isEmpty ? "Local" : short) · \(LocalLaunch.effortLabel(panel.localEffort, model: name))"
+        }
+        let model = PanelLaunch.modelLabel(backend, panel.launchModel)
+        let shortModel = model == "Default" ? panel.connectedName : (model.count > 14 ? String(model.prefix(13)) + "…" : model)
+        guard PanelLaunch.hasEffort(backend) else { return shortModel }
+        return "\(shortModel) · \(PanelLaunch.effortLabel(backend, panel.launchEffort, model: panel.effortModel))"
     }
 
     private var currentLabel: String {
@@ -204,35 +226,37 @@ struct PanelModelList: View {
 
     static func entries(panel: AssistantSession, settings: BrowserSettings) -> [Entry] {
         let backend = settings.assistantBackend
-        let grokFound = !panel.status.grokPath.isEmpty
-        let claudeFound = !panel.status.claudePath.isEmpty
-        var list: [Entry] = GrokLaunch.models.map { choice in
+        // Only CLIs that are installed and signed in, plus the one in use (so its rows say where you are).
+        let shows = { (id: String) in panel.canUse(id) || id == backend && !panel.status.path(id).isEmpty }
+        let grokFound = shows("grok")
+        let claudeFound = shows("claude")
+        var list: [Entry] = !grokFound ? [] : GrokLaunch.models.map { choice in
             Entry(backend: "grok", model: choice.id, title: "Grok \(choice.label)", badge: nil, available: grokFound,
                   selected: backend == "grok" && settings.assistantGrokModel == choice.id)
         }
-        list += ClaudeLaunch.models.map { choice in
+        if claudeFound { list += ClaudeLaunch.models.map { choice in
             Entry(backend: "claude", model: choice.id,
                   title: choice.id == ClaudeLaunch.defaultModel ? "Claude" : "Claude \(choice.label)",
                   badge: choice.id == ClaudeLaunch.defaultModel ? "Default" : nil, available: claudeFound,
                   selected: backend == "claude" && settings.assistantClaudeModel == choice.id)
-        }
-        let codexFound = !panel.status.codexPath.isEmpty
-        list += CodexLaunch.models.map { choice in
+        } }
+        let codexFound = shows("codex")
+        if codexFound { list += CodexLaunch.models.map { choice in
             let isDefault = choice.id == CodexLaunch.defaultModel
             return Entry(backend: "codex", model: choice.id, title: isDefault ? "Codex" : choice.label,
                          badge: isDefault ? "Default" : nil, available: codexFound,
                          selected: backend == "codex" && settings.assistantCodexModel == choice.id)
-        }
-        let cursorFound = !panel.status.cursorPath.isEmpty
+        } }
+        let cursorFound = shows("cursor")
         let cursorModels = CursorLaunch.models
         let shown = cursorModels.prefix(CursorLaunch.menuLimit + 1)
             + cursorModels.dropFirst(CursorLaunch.menuLimit + 1).filter { $0.id == settings.assistantCursorModel }
-        list += shown.map { choice in
+        if cursorFound { list += shown.map { choice in
             let isDefault = choice.id == CursorLaunch.defaultModel
             return Entry(backend: "cursor", model: choice.id, title: isDefault ? "Cursor" : "Cursor \(choice.label)",
                          badge: isDefault ? "Default" : nil, available: cursorFound,
                          selected: backend == "cursor" && settings.assistantCursorModel == choice.id)
-        }
+        } }
         list += localEntries(panel: panel, settings: settings)
         return list
     }
@@ -261,24 +285,30 @@ struct PanelModelList: View {
                       selected: backend == "local", hint: state.hint)]
     }
 
+    /// The backends in menu order, each with its rows. A CLI that isn't signed in has none.
+    private var groups: [(backend: String, rows: [Entry])] {
+        let all = Self.entries(panel: panel, settings: settings)
+        return (AssistantCLI.all.map(\.id) + ["local"]).compactMap { backend in
+            let rows = all.filter { $0.backend == backend }
+            return rows.isEmpty ? nil : (backend, rows)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             manageRow
                 .padding(.bottom, 4)
-            ForEach(Self.entries(panel: panel, settings: settings)) { entry in
-                PanelMenuRow(icon: .backend(entry.backend), title: entry.title, badge: entry.badge,
-                             dimmed: !entry.available, isEnabled: entry.available) {
-                    panel.openMenu = nil
-                    panel.choose(backend: entry.backend, model: entry.model)
-                } trailing: {
-                    if !entry.available {
-                        Icon(.lock, size: 16)
-                    } else if entry.selected {
-                        Icon(.check, size: 16).foregroundStyle(Theme.accentInk)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(groups, id: \.backend) { group in
+                        groupHeader(group.backend)
+                        ForEach(group.rows) { entry in row(entry) }
                     }
                 }
-                .help(entry.available ? "" : entry.hint)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 520)
+            .fixedSize(horizontal: false, vertical: true)
             if let hint = localHint {
                 Text(hint)
                     .font(.ui(TypeScale.footnote))
@@ -294,15 +324,59 @@ struct PanelModelList: View {
                 }
                 .help("Open Ollama in the background, then list its models")
             }
-            if PanelLaunch.hasEffort(settings.assistantBackend) {
-                Rectangle().fill(Theme.stroke).frame(height: 1)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                effortRow
+            if let hidden = signedOutNote {
+                Text(hidden)
+                    .font(.ui(TypeScale.footnote))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
             }
         }
         .padding(8)
-        .frame(width: 320)
-        .onAppear { panel.refreshLocal() }
+        .frame(width: 340)
+        .onAppear {
+            panel.refreshLocal()
+            panel.refreshSignIn()
+        }
+    }
+
+    private func row(_ entry: Entry) -> some View {
+        PanelMenuRow(icon: .backend(entry.backend), title: entry.title, badge: entry.badge,
+                     dimmed: !entry.available, isEnabled: entry.available) {
+            panel.openMenu = nil
+            panel.choose(backend: entry.backend, model: entry.model)
+        } trailing: {
+            if !entry.available {
+                Icon(.lock, size: 16)
+            } else if entry.selected {
+                Icon(.check, size: 16).foregroundStyle(Theme.accentInk)
+            }
+        }
+        .help(entry.available ? "" : entry.hint)
+    }
+
+    /// The CLI's name, and its own Reasoning menu: each CLI keeps its effort.
+    private func groupHeader(_ backend: String) -> some View {
+        HStack(spacing: Theme.Space.s) {
+            Text(backend == "local" ? "Local" : (AssistantCLI.info(backend)?.name ?? backend))
+                .spaceLabel(9.5, tracking: 1.8, weight: .medium)
+                .foregroundStyle(Theme.textTertiary)
+            Spacer(minLength: Theme.Space.s)
+            if PanelLaunch.hasEffort(backend) && (backend != "local" || panel.localReady || settings.assistantBackend == "local") {
+                effortMenu(backend)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+    }
+
+    /// Codex and Cursor are found on this Mac but not signed in: say why they aren't listed.
+    private var signedOutNote: String? {
+        let names = AssistantCLI.all.filter { panel.needsSignIn($0.id) && $0.id != settings.assistantBackend }.map(\.short)
+        guard !names.isEmpty else { return nil }
+        let list = ListFormatter.localizedString(byJoining: names)
+        return "\(list) \(names.count == 1 ? "isn’t" : "aren’t") signed in, so \(names.count == 1 ? "it isn’t" : "they aren’t") listed. Sign in in Terminal and reopen this menu."
     }
 
     /// Under a locked local row: what to do so a local model shows up.
@@ -335,43 +409,37 @@ struct PanelModelList: View {
         .buttonStyle(.plain)
     }
 
-    private var effortRow: some View {
-        let backend = settings.assistantBackend
-        return HStack(spacing: 12) {
-            Icon(.gauge, size: 18)
-                .foregroundStyle(Theme.textSecondary)
-                .frame(width: 20, height: 20)
-            Text("Reasoning")
-                .font(.ui(TypeScale.callout))
-                .foregroundStyle(Theme.text)
-            Spacer(minLength: Theme.Space.s)
-            Menu {
-                ForEach(PanelLaunch.efforts(backend, model: panel.effortModel)) { choice in
+    private func effortMenu(_ backend: String) -> some View {
+        let model = panel.effortModel(for: backend)
+        let current = panel.effort(for: backend)
+        return Menu {
+            Section("Reasoning") {
+                ForEach(PanelLaunch.efforts(backend, model: model)) { choice in
                     Button {
-                        panel.setEffort(choice.id)
+                        panel.setEffort(choice.id, backend: backend)
                     } label: {
-                        if choice.id == panel.launchEffort {
+                        if choice.id == current {
                             Label(choice.label, icon: .check)
                         } else {
                             Text(choice.label)
                         }
                     }
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(PanelLaunch.effortLabel(backend, panel.launchEffort, model: panel.effortModel))
-                    Icon(.chevronDown, size: 10)
-                }
-                .font(.ui(TypeScale.footnote, .medium))
-                .foregroundStyle(Theme.textSecondary)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(backend == "local" ? "Thinking for the local model. Off answers much faster." : "Reasoning effort for the next message")
+        } label: {
+            HStack(spacing: 5) {
+                Icon(.gauge, size: 12)
+                Text(PanelLaunch.effortLabel(backend, current, model: model))
+                Icon(.chevronDown, size: 10)
+            }
+            .font(.ui(TypeScale.footnote, .medium))
+            .foregroundStyle(Theme.textSecondary)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(backend == "local" ? "Thinking for the local model. Off answers much faster."
+              : "Reasoning effort for \(AssistantCLI.info(backend)?.short ?? backend)")
     }
 }
 

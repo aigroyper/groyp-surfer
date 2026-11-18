@@ -52,6 +52,12 @@ extension TabStore {
         if assistantPanelOpen { fresh.setPanelWatch(true) }
     }
 
+    /// Opens a saved thread. A reply still running moves to the background first instead of stopping.
+    func openAssistantChat(_ id: String) {
+        if assistant.busy { newAssistantThread() }
+        assistant.openChat(id)
+    }
+
     /// Puts a background task in the column. The one there goes to the background if it is still replying.
     func showTask(_ task: AssistantSession) {
         guard let index = backgroundTasks.firstIndex(where: { $0 === task }) else { return }
@@ -122,7 +128,9 @@ extension TabStore {
     func startingTabForTask() -> UUID? {
         let others = allTasks.filter { $0 !== agentSession && $0.agentTurnTabs != nil }
         let claimed = Set(others.flatMap { [$0.agentTabID, $0.agentStageID].compactMap { $0 } })
-        guard let selectedID, claimed.contains(selectedID) else { return selectedID }
+        // The assistant's own tab (parallax://assistant) is never a page to drive: work in a new tab.
+        let onAssistantPage = selectedTab?.internalPage == .assistant
+        guard let selectedID, claimed.contains(selectedID) || onAssistantPage else { return selectedID }
         let tab = newTab(url: nil, select: false, focusAddressBar: false)
         agentTurn?.opened.append(tab.id)
         return tab.id

@@ -79,7 +79,7 @@ CLAUDE_ALLOW = "mcp__parallax-panel"
 GROK_ARGV_FLAGS = ["--verbatim", "--output-format", "streaming-json"]
 # Ids `grok models` listed on 1.0.77, and the --reasoning-effort values that CLI accepts.
 GROK_MODELS = {"grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"}
-GROK_EFFORTS = {"minimal", "low", "medium", "xhigh", "max"}
+GROK_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
 GROK_IMAGE_LIMIT = 400_000
 # Base64 characters across all images in one turn, and how many. Grok takes them in argv (1 MB on macOS).
 IMAGES_TOTAL_LIMIT = 800_000
@@ -381,6 +381,14 @@ class LocalCall:
         self.stopped = False
         self.conn = None
         self.lock = threading.Lock()
+        self.usage = {"input": 0, "output": 0, "context": 0}
+
+    def add_usage(self, raw):
+        """Adds one request's tokens. The last request's size is the context in use."""
+        inp, out, _, _, _ = usage_parts(raw)
+        self.usage["input"] += inp
+        self.usage["output"] += out
+        self.usage["context"] = inp + out
 
     def bind(self, conn):
         with self.lock:
@@ -785,6 +793,8 @@ class OpenAIStream:
 
     def __init__(self):
         self.calls = {}
+        # The last chunk's usage (stream_options.include_usage), or a whole response's.
+        self.usage = None
 
     def feed_line(self, line):
         line = line.strip()
@@ -803,6 +813,8 @@ class OpenAIStream:
     def feed_obj(self, obj):
         if not isinstance(obj, dict):
             return []
+        if isinstance(obj.get("usage"), dict):
+            self.usage = obj["usage"]
         if "choices" not in obj and isinstance(obj.get("message"), dict):
             return self.feed_message(obj["message"])
         choices = obj.get("choices") or []
@@ -1320,14 +1332,204 @@ def map_state(status, payload):
     return "done"
 
 
+# ---- Usage, context and plan limits ----
+# Each parser sends one "usage" event per turn, just before "done":
+#   {type: usage, input, output, cache_read, cache_write, reasoning, cost, context, window, model}
+# input/output are what the turn used; context is the size of the last request (how full the
+# conversation is); window is the model's context window when the CLI says. cost is the CLI's own
+# estimate in dollars, or null. "limits" events carry a plan's usage windows:
+#   {type: limits, backend, windows: [{label, used (0-1), resets (epoch or 0), reset_text}], note}
+
+
+def num(value):
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def usage_parts(raw):
+    """input, output, cache_read, cache_write, reasoning from a CLI usage dict, snake or camel case."""
+    raw = raw if isinstance(raw, dict) else {}
+
+    def pick(*keys):
+        for key in keys:
+            if key in raw:
+                return num(raw.get(key))
+        return 0
+
+    return (pick("input_tokens", "inputTokens", "prompt_tokens"),
+            pick("output_tokens", "outputTokens", "completion_tokens"),
+            pick("cache_read_input_tokens", "cacheReadInputTokens", "cacheReadTokens", "cached_input_tokens"),
+            pick("cache_creation_input_tokens", "cacheCreationInputTokens", "cacheWriteTokens"),
+            pick("reasoning_tokens", "reasoning_output_tokens", "thinkingTokens"))
+
+
+def usage_event(input=0, output=0, cache_read=0, cache_write=0, reasoning=0, cost=None, context=0, window=0, model=""):
+    return {"type": "usage", "input": num(input), "output": num(output), "cache_read": num(cache_read),
+            "cache_write": num(cache_write), "reasoning": num(reasoning),
+            "cost": float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+            "context": num(context), "window": num(window), "model": str(model or "")[:64]}
+
+
+def grok_cache(home=None):
+    path = Path(home) if home else Path(account_home()) / ".grok"
+    try:
+        data = json.loads((path / "models_cache.json").read_text())
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    models = data.get("models") if isinstance(data, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def grok_window(model, home=None):
+    info = (grok_cache(home).get(model or "grok-4.7") or {}).get("info") or {}
+    return num(info.get("context_window"))
+
+
+def grok_efforts(home=None):
+    """{model: [{id, label, default}]} from Grok's own model cache: the efforts each model takes."""
+    out = {}
+    for model, entry in grok_cache(home).items():
+        info = (entry or {}).get("info") or {}
+        if info.get("hidden") or not grok_model_ok(model):
+            continue
+        efforts = []
+        for item in info.get("reasoning_efforts") or []:
+            if isinstance(item, dict) and item.get("id") in GROK_EFFORTS:
+                efforts.append({"id": item["id"], "label": str(item.get("label") or item["id"])[:24],
+                                "default": bool(item.get("default"))})
+        if efforts:
+            out[model] = efforts
+    return out
+
+
+def claude_limits_event(info):
+    """A Claude rate_limit_event: the 5-hour and weekly windows, as fractions used."""
+    if not isinstance(info, dict):
+        return None
+    windows = []
+    names = {"five_hour": "5-hour", "seven_day": "Week", "seven_day_opus": "Week (Opus)",
+             "seven_day_sonnet": "Week (Sonnet)"}
+    unified = info.get("unifiedWindows") if isinstance(info.get("unifiedWindows"), dict) else {}
+    for key, window in unified.items():
+        if not isinstance(window, dict) or not isinstance(window.get("utilization"), (int, float)):
+            continue
+        windows.append({"label": names.get(key, key.replace("_", " ").capitalize()),
+                        "used": max(0.0, min(1.0, float(window["utilization"]))),
+                        "resets": num(window.get("resetsAt")), "reset_text": "",
+                        "status": str(window.get("status") or "")})
+    if not windows and isinstance(info.get("utilization"), (int, float)):
+        windows.append({"label": names.get(info.get("rateLimitType"), "Plan"),
+                        "used": max(0.0, min(1.0, float(info["utilization"]))),
+                        "resets": num(info.get("resetsAt")), "reset_text": "", "status": str(info.get("status") or "")})
+    if not windows:
+        return None
+    return {"type": "limits", "backend": "claude", "windows": windows, "note": ""}
+
+
+_USAGE_LINE = re.compile(r"^\s*(Current [^:]+):\s*(\d{1,3})%\s*used(?:\s*·\s*resets\s*(.+))?\s*$")
+
+
+def parse_claude_usage_text(text):
+    """`claude -p /usage`: "Current session: 66% used · resets Nov 18 at 3am (America/Chicago)"."""
+    windows = []
+    for line in (text or "").splitlines():
+        match = _USAGE_LINE.match(line)
+        if not match:
+            continue
+        label = match.group(1)
+        label = {"Current session": "5-hour"}.get(label, label.replace("Current week", "Week").replace("(all models)", "").strip())
+        windows.append({"label": label, "used": min(1.0, int(match.group(2)) / 100.0), "resets": 0,
+                        "reset_text": (match.group(3) or "").strip()[:60], "status": ""})
+    return windows
+
+
+def claude_plan_limits(binary, cwd, run=subprocess.run):
+    """Asks Claude Code for /usage. It answers from the account, without a model call."""
+    out = run_quiet([binary, "-p", "/usage", "--output-format", "json", "--setting-sources", "",
+                     "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'],
+                    timeout=45, run=run) if binary else None
+    if out is None:
+        return {"type": "limits", "backend": "claude", "windows": [], "note": "Claude Code didn't answer."}
+    try:
+        text = json.loads(out.stdout or "{}").get("result") or ""
+    except (json.JSONDecodeError, AttributeError):
+        text = out.stdout or ""
+    windows = parse_claude_usage_text(text)
+    note = "" if windows else ("Claude Code is using an API key, which has no plan limits."
+                               if "api" in text.lower() and "key" in text.lower() else "Claude Code didn't report plan limits.")
+    return {"type": "limits", "backend": "claude", "windows": windows, "note": note}
+
+
+def codex_rollout_limits(home):
+    """Codex logs rate limits with each token count in its session files. The newest one wins."""
+    sessions = Path(home) / "sessions"
+    try:
+        files = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:3]
+    except OSError:
+        files = []
+    for path in files:
+        try:
+            lines = path.read_text(errors="replace").splitlines()[-400:]
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if '"rate_limits"' not in line and '"token_count"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else obj
+            limits = payload.get("rate_limits") if isinstance(payload, dict) else None
+            if not isinstance(limits, dict):
+                continue
+            windows = []
+            for key in ("primary", "secondary"):
+                window = limits.get(key)
+                if not isinstance(window, dict) or not isinstance(window.get("used_percent"), (int, float)):
+                    continue
+                minutes = num(window.get("window_minutes"))
+                label = "5-hour" if minutes == 300 else ("Week" if minutes == 10080 else
+                                                         (f"{minutes // 60}-hour" if minutes else key.capitalize()))
+                resets = num(window.get("resets_at"))
+                if not resets and num(window.get("resets_in_seconds")):
+                    resets = int(path.stat().st_mtime) + num(window.get("resets_in_seconds"))
+                windows.append({"label": label, "used": max(0.0, min(1.0, window["used_percent"] / 100.0)),
+                                "resets": resets, "reset_text": "", "status": ""})
+            if windows:
+                return windows
+    return []
+
+
+def plan_limits(backend, root=None):
+    root = Path(root) if root else cli_root()
+    if backend == "claude":
+        cwd = root / "cwd"
+        cwd.mkdir(parents=True, exist_ok=True)
+        return claude_plan_limits(claude_bin(), cwd)
+    if backend == "codex":
+        windows = codex_rollout_limits(root / "codex-home")
+        return {"type": "limits", "backend": "codex", "windows": windows,
+                "note": "" if windows else "Codex reports its limits after a message."}
+    if backend == "grok":
+        return {"type": "limits", "backend": "grok", "windows": [],
+                "note": "Grok Build shows plan limits only inside grok (/usage)."}
+    if backend == "cursor":
+        return {"type": "limits", "backend": "cursor", "windows": [],
+                "note": "Cursor CLI doesn't report plan limits."}
+    return {"type": "limits", "backend": backend, "windows": [], "note": "Runs on this Mac: no plan limits."}
+
+
 class StreamParser:
     """Turns one CLI's stdout into bridge events. Text chunks append."""
 
-    def __init__(self):
+    def __init__(self, model=""):
         self.tools = {}
         self.session = ""
         self.saw_terminal = False
         self.acc = {"text": "", "thought": ""}
+        # Tokens in the latest request, which is how full the conversation's context is.
+        self.context = 0
+        self.model = model or ""
 
     def channel_delta(self, channel, chunk):
         if not isinstance(chunk, str) or not chunk:
@@ -1396,6 +1598,12 @@ class StreamParser:
         elif kind == "end":
             self.session = obj.get("sessionId") or obj.get("session_id") or self.session
             self.saw_terminal = True
+            inp, out, read, write, reasoning = usage_parts(obj.get("usage"))
+            models = obj.get("modelUsage") if isinstance(obj.get("modelUsage"), dict) else {}
+            model = next(iter(models), "") or self.model or "grok-4.7"
+            if inp or out:
+                events.append(usage_event(inp, out, read, write, reasoning, obj.get("total_cost_usd"),
+                                          inp + read + write + out, grok_window(model), model))
             events.append({"type": "done", "session": self.session})
         elif kind == "error":
             self.saw_terminal = True
@@ -1409,6 +1617,12 @@ class StreamParser:
         elif kind == "assistant":
             message = obj.get("message") or {}
             self.session = obj.get("session_id") or self.session
+            if isinstance(message.get("usage"), dict):
+                inp, out, read, write, _ = usage_parts(message["usage"])
+                if inp or read or write:
+                    self.context = inp + read + write + out
+            if isinstance(message.get("model"), str) and not message["model"].startswith("<"):
+                self.model = message["model"]
             content = message.get("content")
             if isinstance(content, str):
                 delta = self.channel_delta("text", content)
@@ -1448,6 +1662,10 @@ class StreamParser:
                 if state == "done":
                     detail = result_target(payload, detail)
                 events.append({"type": "tool", "name": label, "detail": detail, "state": state})
+        elif kind == "rate_limit_event":
+            limits = claude_limits_event(obj.get("rate_limit_info"))
+            if limits:
+                events.append(limits)
         elif kind == "system" and obj.get("subtype") == "init":
             self.session = obj.get("session_id") or self.session
         elif kind == "result":
@@ -1456,6 +1674,17 @@ class StreamParser:
             if obj.get("is_error") or obj.get("subtype") not in (None, "success"):
                 events.append({"type": "error", "text": str(obj.get("result") or obj.get("error") or "The assistant stopped")[:500]})
             else:
+                inp, out, read, write, reasoning = usage_parts(obj.get("usage"))
+                models = obj.get("modelUsage") if isinstance(obj.get("modelUsage"), dict) else {}
+                window = 0
+                for name, entry in models.items():
+                    if isinstance(entry, dict) and num(entry.get("contextWindow")):
+                        window = num(entry.get("contextWindow"))
+                        self.model = self.model or name
+                        break
+                if inp or out or read:
+                    events.append(usage_event(inp, out, read, write, reasoning, obj.get("total_cost_usd"),
+                                              self.context or (inp + read + write + out), window, self.model))
                 # The final result repeats text already streamed. Don't append it again.
                 events.append({"type": "done", "session": self.session})
         return events
@@ -1493,8 +1722,8 @@ def mcp_result_payload(result):
 class CodexParser(StreamParser):
     """`codex exec --json`: thread.started, item.started/updated/completed, turn.completed/failed."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, model=""):
+        super().__init__(model)
         self.last_error = ""
         self.item_text = {}
         self.messages = set()
@@ -1557,6 +1786,10 @@ class CodexParser(StreamParser):
                 self.last_error = str(item.get("message") or "")[:500]
         elif kind == "turn.completed":
             self.saw_terminal = True
+            inp, out, read, _, reasoning = usage_parts(obj.get("usage"))
+            if inp or out:
+                # Codex counts cached tokens inside input_tokens.
+                events.append(usage_event(max(0, inp - read), out, read, 0, reasoning, None, inp + out, 0, self.model))
             events.append({"type": "done", "session": self.session})
         elif kind == "turn.failed":
             self.saw_terminal = True
@@ -1649,7 +1882,11 @@ class CursorParser(StreamParser):
             self.saw_terminal = True
             if obj.get("is_error") or obj.get("subtype") not in (None, "success"):
                 return [{"type": "error", "text": cursor_error_text(obj.get("result") or obj.get("error"))}]
-            return [{"type": "done", "session": self.session}]
+            events = []
+            inp, out, read, write, reasoning = usage_parts(obj.get("usage"))
+            if inp or out:
+                events.append(usage_event(inp, out, read, write, reasoning, None, inp + read + write + out, 0, self.model))
+            return events + [{"type": "done", "session": self.session}]
         return []
 
     def finish(self, code, stderr, stopped):
@@ -1712,6 +1949,36 @@ def clip_output(text, limit=COMMAND_OUTPUT_LIMIT):
     return "…\n" + text[-limit:], True
 
 
+class CommandOutput:
+    """Batches a command's output so the column gets a few updates a second, not one per byte."""
+
+    INTERVAL = 0.25
+    # The column keeps the last part of a long output; more than this in one update is never needed.
+    LIMIT = COMMAND_OUTPUT_LIMIT
+
+    def __init__(self, send, clock=time.time):
+        self.send = send
+        self.clock = clock
+        self.pending = []
+        self.last = 0.0
+        self.lock = threading.Lock()
+
+    def add(self, text):
+        with self.lock:
+            self.pending.append(text)
+            if self.clock() - self.last < self.INTERVAL:
+                return
+        self.flush()
+
+    def flush(self):
+        with self.lock:
+            text = "".join(self.pending)
+            self.pending = []
+            self.last = self.clock()
+        if text:
+            self.send(text[-self.LIMIT:])
+
+
 def command_env():
     env = dict(os.environ)
     env["HOME"] = account_home()
@@ -1720,6 +1987,81 @@ def command_env():
     env["NO_COLOR"] = "1"
     env["CI"] = "1"
     return env
+
+
+# ---- Sign-in ----
+# The model picker lists only the CLIs that are signed in. Each check asks the CLI itself and never
+# reads or sends a credential: `claude auth status`, `codex login status`, `cursor-agent status`.
+# Grok Build has no status command, so its sign-in is the auth.json its login writes.
+SIGNIN_TIMEOUT = 20
+
+
+def run_quiet(argv, timeout=SIGNIN_TIMEOUT, run=subprocess.run):
+    try:
+        return run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                   env={**os.environ, "NO_COLOR": "1", "PATH": cli_path(argv[0], os.environ.get("PATH", ""))})
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def claude_signed_in(binary, run=subprocess.run):
+    out = run_quiet([binary, "auth", "status"], run=run)
+    if out is None:
+        return False
+    try:
+        return bool(json.loads(out.stdout or "{}").get("loggedIn"))
+    except (json.JSONDecodeError, AttributeError):
+        return out.returncode == 0 and "not logged in" not in (out.stdout or "").lower()
+
+
+def codex_signed_in(binary, run=subprocess.run):
+    out = run_quiet([binary, "login", "status"], run=run)
+    if out is None or out.returncode != 0:
+        return False
+    text = ((out.stdout or "") + (out.stderr or "")).lower()
+    return "not logged in" not in text
+
+
+def cursor_signed_in(binary, run=subprocess.run):
+    out = run_quiet([binary, "status"], run=run)
+    if out is None or out.returncode != 0:
+        return False
+    text = ((out.stdout or "") + (out.stderr or "")).lower()
+    return "not logged in" not in text and "not authenticated" not in text
+
+
+def grok_signed_in(home=None):
+    home = Path(home) if home else Path(account_home()) / ".grok"
+    try:
+        return (home / "auth.json").stat().st_size > 2
+    except OSError:
+        return False
+
+
+def signed_in_clis(run=subprocess.run):
+    """Which installed CLIs are signed in. A CLI that isn't installed counts as signed out."""
+    found = {}
+    checks = {
+        "grok": lambda b: grok_signed_in(),
+        "claude": lambda b: claude_signed_in(b, run=run),
+        "codex": lambda b: codex_signed_in(b, run=run),
+        "cursor": lambda b: cursor_signed_in(b, run=run),
+    }
+    bins = {"grok": grok_bin(), "claude": claude_bin(), "codex": codex_bin(), "cursor": cursor_bin()}
+    results = {}
+
+    def check(name):
+        binary = bins[name]
+        results[name] = bool(binary) and bool(checks[name](binary))
+
+    threads = [threading.Thread(target=check, args=(name,), daemon=True) for name in checks]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(SIGNIN_TIMEOUT + 2)
+    for name in checks:
+        found[name] = results.get(name, False)
+    return found
 
 
 class Bridge:
@@ -1740,6 +2082,10 @@ class Bridge:
         # Each turn's connection. Several column tasks can run at once, in one window or several,
         # and a page tool call goes back to the window (and task) that started its turn.
         self.turn_sends = {}
+        # From the last sign-in check. None until one finished, so the app keeps its own default.
+        self.signed_in = None
+        self.status_target = None
+        self.signin_lock = threading.Lock()
 
     def write_status(self, directory, port):
         body = {
@@ -1752,7 +2098,11 @@ class Bridge:
             "grok_models": list(DISCOVERED_GROK_MODELS),
             "codex_models": codex_models(),
             "cursor_models": list(DISCOVERED_CURSOR_MODELS),
+            "grok_efforts": grok_efforts(),
         }
+        if self.signed_in is not None:
+            body["signed_in"] = dict(self.signed_in)
+        self.status_target = (directory, port)
         path = directory / "panel.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         # Created 0600 before the token is written, then moved into place, so it is never world-readable.
@@ -1769,6 +2119,7 @@ class Bridge:
         cursor = discover_cursor_models(cursor_bin())
         if cursor:
             DISCOVERED_CURSOR_MODELS[:] = cursor
+        self.signed_in = signed_in_clis()
         # Rewritten even with nothing new: Codex's model list and the CLI paths may have changed.
         self.write_status(directory, port)
 
@@ -1846,6 +2197,10 @@ class Bridge:
                         self.finish_call(msg)
                     elif kind == "probe":
                         threading.Thread(target=self.run_probe, args=(msg, send), daemon=True).start()
+                    elif kind == "signin":
+                        threading.Thread(target=self.run_signin, args=(msg, send), daemon=True).start()
+                    elif kind == "limits":
+                        threading.Thread(target=self.run_limits, args=(msg, send), daemon=True).start()
                     elif kind == "start_local":
                         threading.Thread(target=self.run_start_local, args=(msg, send), daemon=True).start()
                     elif kind == "call":
@@ -1855,6 +2210,26 @@ class Bridge:
                 conn.close()
             except OSError:
                 pass
+
+    def run_signin(self, msg, send):
+        """The model picker opened: check sign-in again, so a CLI signed in since shows up."""
+        if not self.signin_lock.acquire(blocking=False):
+            return
+        try:
+            found = signed_in_clis()
+        finally:
+            self.signin_lock.release()
+        changed = found != self.signed_in
+        self.signed_in = found
+        if changed and self.status_target:
+            self.write_status(*self.status_target)
+        send({"type": "signin", "id": msg.get("id") or "", "signed_in": found})
+
+    def run_limits(self, msg, send):
+        backend = msg.get("backend") if isinstance(msg.get("backend"), str) else ""
+        event = plan_limits(backend)
+        event["id"] = msg.get("id") or ""
+        send(event)
 
     def note_app(self, send):
         with self.app_lock:
@@ -1953,7 +2328,7 @@ class Bridge:
             proc = popen(
                 [shell, "-lc", command], cwd=cwd, env=command_env(),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=True, bufsize=0,
             )
         except OSError as exc:
             return {"ok": False, "error": f"Couldn't start the command: {exc}"}
@@ -1961,23 +2336,48 @@ class Bridge:
         with self.lock:
             self.commands[run_id] = proc
             self.command_turns[run_id] = turn
+        # The column lists each command live: its text, then its output as it arrives, then how it ended.
+        self.command_event(turn, {"type": "command", "run": run_id, "command": command, "cwd": cwd,
+                                  "state": "running"})
         timed_out = False
+        chunks = []
+        live = CommandOutput(lambda delta: self.command_event(
+            turn, {"type": "command_output", "run": run_id, "delta": delta}))
+
+        def read_output():
+            stream = proc.stdout
+            if stream is None:
+                return
+            while True:
+                try:
+                    piece = os.read(stream.fileno(), 4096) if hasattr(stream, "fileno") else stream.read(4096)
+                except (OSError, ValueError):
+                    break
+                if not piece:
+                    break
+                text_piece = piece.decode("utf-8", errors="replace") if isinstance(piece, bytes) else piece
+                chunks.append(text_piece)
+                live.add(text_piece)
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
         try:
-            out, _ = proc.communicate(timeout=COMMAND_TIMEOUT)
+            proc.wait(timeout=COMMAND_TIMEOUT)
         except subprocess.TimeoutExpired:
             timed_out = True
             kill_proc(proc)
             try:
-                out, _ = proc.communicate(timeout=5)
+                proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                out, _ = proc.communicate()
+                proc.wait()
         finally:
+            reader.join(timeout=5)
+            live.flush()
             with self.lock:
                 self.commands.pop(run_id, None)
                 self.command_turns.pop(run_id, None)
-        text = (out or b"").decode("utf-8", errors="replace") if isinstance(out, bytes) else (out or "")
-        text, clipped = clip_output(text)
+        text, clipped = clip_output("".join(chunks))
         stopped = getattr(proc, "stopped", False)
         result = {
             "ok": proc.returncode == 0 and not timed_out and not stopped,
@@ -1992,7 +2392,26 @@ class Bridge:
             result["error"] = f"Stopped after {COMMAND_TIMEOUT // 60} minutes"
         elif stopped:
             result["error"] = "Stopped"
+        self.command_event(turn, {"type": "command", "run": run_id, "command": command, "cwd": cwd,
+                                  "state": "stopped" if (timed_out or stopped) else "done",
+                                  "exit_code": proc.returncode, "seconds": result["seconds"],
+                                  "error": result.get("error", "")})
         return result
+
+    def command_event(self, turn, event):
+        """Sends a command's progress to the window whose task ran it. Nothing listens without a turn."""
+        if not turn:
+            return
+        with self.app_lock:
+            send = self.turn_sends.get(turn)
+        if send is None:
+            return
+        event = dict(event)
+        event["id"] = turn
+        try:
+            send(event)
+        except OSError:
+            pass
 
     def stop(self, turn_id):
         with self.lock:
@@ -2065,7 +2484,8 @@ class Bridge:
         self.run_probe(msg, send)
 
     def complete_local(self, base, model, key, messages, allow_tools, holder, emit, effort=""):
-        payload = {"model": model, "messages": messages, "stream": True}
+        payload = {"model": model, "messages": messages, "stream": True,
+                   "stream_options": {"include_usage": True}}
         if effort in LOCAL_EFFORTS:
             payload["reasoning_effort"] = effort
         if allow_tools:
@@ -2112,6 +2532,8 @@ class Bridge:
                     if event["type"] == "text":
                         content.append(event["delta"])
                     emit(event)
+            if parser.usage:
+                holder.add_usage(parser.usage)
             if holder.stopped:
                 return "stopped", [], "".join(content)
             return "ok", parser.tool_calls(), "".join(content)
@@ -2133,8 +2555,16 @@ class Bridge:
                     pass
 
     def run_local(self, msg, emit):
-        endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
         model = (msg.get("model") or "").strip() if isinstance(msg.get("model"), str) else ""
+        usage = {"input": 0, "output": 0, "context": 0}
+        outer = emit
+
+        def emit(event):
+            if event.get("type") == "done" and (usage["input"] or usage["output"]):
+                outer(usage_event(usage["input"], usage["output"], context=usage["context"], model=model, cost=0))
+            outer(event)
+
+        endpoint = msg.get("endpoint") if isinstance(msg.get("endpoint"), str) else ""
         key = msg.get("key") if isinstance(msg.get("key"), str) else ""
         text = msg.get("text") or ""
         base, err = normalize_local_endpoint(endpoint)
@@ -2167,6 +2597,7 @@ class Bridge:
             images = []
         messages.append({"role": "user", "content": local_user_content(text, images)})
         holder = LocalCall()
+        holder.usage = usage
         with self.lock:
             self.locals[turn_id] = holder
         notice = ""
@@ -2423,7 +2854,8 @@ class Bridge:
                 except (OSError, ValueError):
                     pass
             threading.Thread(target=write_stdin, daemon=True).start()
-        parser = {"codex": CodexParser, "cursor": CursorParser}.get(backend, StreamParser)()
+        parser = {"codex": CodexParser, "cursor": CursorParser}.get(backend, StreamParser)(
+            model if cli_model_ok(model) and model != "default" else "")
         refused = None
         if proc.stdout:
             for line in proc.stdout:
@@ -2451,6 +2883,10 @@ class Bridge:
             return
         for event in parser.finish(code, "".join(stderr_parts), getattr(proc, "stopped", False)):
             emit(event)
+        if backend == "codex":
+            windows = codex_rollout_limits(root / "codex-home")
+            if windows:
+                emit({"type": "limits", "backend": "codex", "windows": windows, "note": ""})
 
 
 def parent_pid(pid):

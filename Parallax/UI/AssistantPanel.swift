@@ -18,6 +18,8 @@ struct AssistantPanel: View {
     @State private var dragStartWidth: Double?
     /// The history list replaces the thread while this is on.
     @State private var showingHistory = false
+    /// Commands and files replace the thread while this is on (PanelActivityView).
+    @State private var showingActivity = false
 
     init(store: TabStore, tab: BrowserTab, hidden: Bool = false) {
         self.store = store
@@ -52,7 +54,7 @@ struct AssistantPanel: View {
             .onChange(of: open, initial: true) { _, isOpen in panel.setPanelWatch(isOpen) }
             .onDisappear { if !open { panel.setPanelWatch(false) } }
             // A question placed from the address bar or a menu lands back on the thread.
-            .onChange(of: panel.composerFocusToken) { _, _ in showingHistory = false }
+            .onChange(of: panel.composerFocusToken) { _, _ in showingHistory = false; showingActivity = false }
     }
 
     /// A thin strip over the column's left edge. Dragging it resizes the column; the width is saved.
@@ -86,7 +88,12 @@ struct AssistantPanel: View {
             } else if showingHistory {
                 PanelHistoryView(settings: store.settings, panel: panel) { showingHistory = false }
             } else {
-                conversation
+                if showingActivity {
+                    PanelActivityView(panel: panel)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    conversation
+                }
                 PanelComposer(store: store, settings: store.settings, panel: panel, tab: tab, open: open)
                     .padding(.horizontal, Theme.Space.l)
                     .padding(.bottom, Theme.Space.l)
@@ -106,6 +113,19 @@ struct AssistantPanel: View {
     /// button once there is a thread to leave. The toolbar's Assistant button closes the column.
     private var header: some View {
         HStack(spacing: Theme.Space.xs) {
+            if showingActivity && !showingHistory {
+                Button { showingActivity = false } label: {
+                    HStack(spacing: 6) {
+                        Icon(.chevronLeft, size: 16)
+                        Text("Commands and files")
+                            .font(.ui(TypeScale.callout, .medium))
+                    }
+                    .foregroundStyle(Theme.textSecondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to thread")
+            }
             if showingHistory {
                 Button { showingHistory = false } label: {
                     HStack(spacing: 6) {
@@ -121,9 +141,16 @@ struct AssistantPanel: View {
             }
             Spacer(minLength: Theme.Space.s)
             if connected {
+                if !showingHistory {
+                    PanelActivityButton(panel: panel, active: showingActivity) { showingActivity.toggle() }
+                }
+                ChromeButton(symbol: .maximize, help: "Open the assistant in a tab", size: 36) {
+                    store.openAssistantPage()
+                }
                 if !panel.transcript.items.isEmpty || showingHistory {
                     ChromeButton(symbol: .squarePen, help: "New thread", size: 36) {
                         showingHistory = false
+                        showingActivity = false
                         store.newAssistantThread()
                     }
                 }
@@ -263,5 +290,35 @@ private struct PanelChatRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help("Open this thread")
+    }
+}
+
+/// The header's terminal button: commands and files this task made. A dot while a command runs.
+struct PanelActivityButton: View {
+    @ObservedObject var panel: AssistantSession
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        ChromeButton(symbol: .terminal, help: help, size: 36, action: action)
+            .overlay(alignment: .topTrailing) {
+                if !panel.activity.isEmpty {
+                    Text("\(panel.activity.count)")
+                        .font(.dataMono(8.5))
+                        .foregroundStyle(Theme.window)
+                        .padding(.horizontal, 3)
+                        .frame(minWidth: 13, minHeight: 13)
+                        .background(Rectangle().fill(panel.runningCommands > 0 ? Theme.warning : Theme.text))
+                        .offset(x: -3, y: 4)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(active ? Theme.controlShape.fill(Theme.surfaceHover) : nil)
+    }
+
+    private var help: String {
+        let running = panel.runningCommands
+        if running > 0 { return "Commands and files · \(running) running" }
+        return panel.activity.isEmpty ? "Commands and files" : "Commands and files · \(panel.activity.count)"
     }
 }

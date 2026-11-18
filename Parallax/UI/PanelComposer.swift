@@ -14,6 +14,8 @@ struct PanelComposer: View {
     @ObservedObject var tab: BrowserTab
     /// Whether this window's column is showing.
     let open: Bool
+    /// The line naming the tab the next message is about. The assistant's own tab has none.
+    var showsTabLine = true
     @State private var fieldHeight: CGFloat = 28
     @State private var dropTargeted = false
 
@@ -34,7 +36,7 @@ struct PanelComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             // The tab the next message is about, just above the box. The add menu takes its place.
-            if !tab.isStartPage && !plusOpen {
+            if showsTabLine && !tab.isStartPage && !plusOpen {
                 sharing
                     .padding(.horizontal, Theme.Space.l)
             }
@@ -155,6 +157,7 @@ struct PanelComposer: View {
             }
             PanelModeToggle(panel: panel)
             Spacer(minLength: Theme.Space.xs)
+            PanelUsageButton(settings: settings, panel: panel)
             PanelModelButton(store: store, settings: settings, panel: panel)
             sendButton
         }

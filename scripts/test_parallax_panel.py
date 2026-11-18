@@ -876,10 +876,6 @@ def test_local_turn_acts_after_a_promise():
     assert events[-1]["type"] == "done"
 
 
-if __name__ == "__main__":
-    main()
-
-
 def test_start_ollama_opens_the_app_in_the_background_and_waits():
     panel = load_panel()
     launched = []
@@ -957,3 +953,112 @@ def test_stopping_one_task_leaves_another_tasks_command_running():
     bridge.stop("a")
     worker.join(10)
     assert not worker.is_alive() and box["error"] == "Stopped"
+
+
+def test_claude_stream_reports_usage_context_and_plan_limits():
+    panel = load_panel()
+    parser = panel.StreamParser("haiku")
+    events = []
+    for obj in [
+        {"type": "assistant", "message": {"model": "claude-haiku-5-5", "content": [{"type": "text", "text": "Hi"}],
+                                          "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3501,
+                                                    "cache_read_input_tokens": 649, "output_tokens": 4}}},
+        {"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "utilization": 0.93, "rateLimitType": "seven_day",
+            "unifiedWindows": {"five_hour": {"utilization": 0.66, "resetsAt": 1794992400, "status": "allowed"},
+                               "seven_day": {"utilization": 0.93, "resetsAt": 1795068000}}}},
+        {"type": "result", "subtype": "success", "session_id": "s", "total_cost_usd": 0.0007,
+         "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3501, "cache_read_input_tokens": 649,
+                   "output_tokens": 7},
+         "modelUsage": {"claude-haiku-5-5": {"contextWindow": 1000000}}},
+    ]:
+        events += parser.feed(json.dumps(obj))
+    kinds = [e["type"] for e in events]
+    assert kinds == ["text", "limits", "usage", "done"], kinds
+    limits = events[1]
+    assert [w["label"] for w in limits["windows"]] == ["5-hour", "Week"]
+    assert limits["windows"][0]["used"] == 0.66 and limits["windows"][1]["resets"] == 1795068000
+    usage = events[2]
+    assert usage["output"] == 7 and usage["cache_read"] == 649 and usage["window"] == 1000000
+    assert usage["context"] == 2 + 3501 + 649 + 4 and abs(usage["cost"] - 0.0007) < 1e-9
+
+
+def test_grok_end_reports_usage_and_cost():
+    panel = load_panel()
+    parser = panel.StreamParser("grok-4.7-build-fast")
+    events = parser.feed(json.dumps({
+        "type": "end", "sessionId": "g", "total_cost_usd": 0.06184,
+        "usage": {"input_tokens": 14980, "cache_read_input_tokens": 1536, "output_tokens": 32, "reasoning_tokens": 29},
+        "modelUsage": {"grok-4.7-build-fast": {"inputTokens": 14980}}}))
+    assert [e["type"] for e in events] == ["usage", "done"]
+    assert events[0]["context"] == 14980 + 1536 + 32 and events[0]["reasoning"] == 29
+    assert events[0]["model"] == "grok-4.7-build-fast"
+
+
+def test_claude_usage_text_parses_into_windows():
+    panel = load_panel()
+    text = ("You are currently using your subscription\n\n"
+            "Current session: 66% used · resets Nov 18 at 3am (America/Chicago)\n"
+            "Current week (all models): 94% used · resets Nov 19 at 12am (America/Chicago)\n")
+    windows = panel.parse_claude_usage_text(text)
+    assert [w["label"] for w in windows] == ["5-hour", "Week"]
+    assert windows[1]["used"] == 0.94 and windows[0]["reset_text"].startswith("Nov 18")
+
+
+def test_codex_limits_come_from_its_session_log(tmp=None):
+    import tempfile
+    panel = load_panel()
+    with tempfile.TemporaryDirectory() as home:
+        folder = Path(home) / "sessions" / "2026" / "11" / "18"
+        folder.mkdir(parents=True)
+        (folder / "rollout.jsonl").write_text(json.dumps({"type": "event_msg", "payload": {
+            "type": "token_count", "rate_limits": {
+                "primary": {"used_percent": 12.0, "window_minutes": 300, "resets_at": 1795000000},
+                "secondary": {"used_percent": 40.5, "window_minutes": 10080, "resets_at": 1795500000}}}}) + "\n")
+        windows = panel.codex_rollout_limits(home)
+    assert [w["label"] for w in windows] == ["5-hour", "Week"] and windows[1]["used"] == 0.405
+
+
+def test_local_usage_is_read_from_the_last_chunk():
+    panel = load_panel()
+    stream = panel.OpenAIStream()
+    stream.feed_line('data: {"choices":[{"delta":{"content":"hi"}}]}')
+    stream.feed_line('data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":9}}')
+    call = panel.LocalCall()
+    call.add_usage(stream.usage)
+    assert call.usage == {"input": 120, "output": 9, "context": 129}
+
+
+def test_sign_in_checks_ask_each_cli():
+    panel = load_panel()
+
+    class Out:
+        def __init__(self, code, out):
+            self.returncode, self.stdout, self.stderr = code, out, ""
+
+    answers = {"auth": Out(0, '{"loggedIn": true}'), "login": Out(1, "Not logged in"), "status": Out(0, "Not logged in")}
+    run = lambda argv, **k: answers[argv[1]]
+    assert panel.claude_signed_in("/bin/claude", run=run)
+    assert not panel.codex_signed_in("/bin/codex", run=run)
+    assert not panel.cursor_signed_in("/bin/cursor-agent", run=run)
+    answers["status"] = Out(0, "Logged in as someone")
+    assert panel.cursor_signed_in("/bin/cursor-agent", run=run)
+
+
+def test_commands_stream_their_output_to_the_task():
+    panel = load_panel()
+    bridge = panel.Bridge()
+    sent = []
+    bridge.turn_sends["t"] = sent.append
+    bridge.ask_app = lambda *a, **k: {"ok": True, "approved": True, "command": "echo one; sleep 0.4; echo two", "cwd": "~"}
+    result = bridge.run_command({}, turn="t")
+    assert result["ok"] and result["output"] == "one\ntwo\n", result
+    kinds = [(e["type"], e.get("state")) for e in sent]
+    assert kinds[0] == ("command", "running") and kinds[-1] == ("command", "done"), kinds
+    streamed = "".join(e["delta"] for e in sent if e["type"] == "command_output")
+    assert streamed == "one\ntwo\n" and all(e["id"] == "t" for e in sent)
+    assert len([e for e in sent if e["type"] == "command_output"]) >= 2
+
+
+if __name__ == "__main__":
+    main()

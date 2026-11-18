@@ -114,6 +114,7 @@ enum DebugAutomation {
                     case "plus": .plus
                     case "models": .models
                     case "sessions": .sessions
+                    case "usage": .usage
                     default: nil
                     }
                 case "attach":
@@ -156,6 +157,21 @@ enum DebugAutomation {
                 case "js":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
                     log("  js -> \(String(describing: r))")
+                case "assistantpage": store.openAssistantPage()
+                case "usage":
+                    // Usage per turn, the thread's context, plan limits, and the activity list.
+                    for turn in store.assistant.transcript.turns() {
+                        log("  turn \(turn.id.prefix(8)): \(store.assistant.transcript.usageLine(turn: turn.id) ?? "no usage")")
+                    }
+                    if let u = store.assistant.transcript.latestUsage { log("  context=\(u.context) window=\(u.window) model=\(u.model)") }
+                    for (backend, plan) in AssistantPlanUsage.shared.limits.sorted(by: { $0.key < $1.key }) {
+                        log("  limits \(backend): \(plan.windows.map { "\($0.label) \(Int($0.used * 100))%" }) note=\(plan.note)")
+                    }
+                    log("  signedIn=\(store.assistant.status.signedIn ?? [:])")
+                    for item in store.assistant.activity {
+                        log("  activity \(item.kind) \(item.state) \(item.title.prefix(80)) out=\(item.output.count)")
+                    }
+                case "limits": store.assistant.refreshPlanLimits(arg.isEmpty ? store.settings.assistantBackend : arg)
                 case "transcript":
                     for item in store.assistant.transcript.items {
                         let tool = item.role == .tool ? " \(item.line) [\(item.toolState)]" : ""

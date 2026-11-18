@@ -41,18 +41,31 @@ struct PanelBackendPicker: View {
             .padding(Theme.Space.l)
         }
         // Ollama may have started since the last look; a quick check makes Connect ready without a click.
-        .onAppear { panel.refreshLocal() }
+        .onAppear {
+            panel.refreshLocal()
+            panel.refreshSignIn()
+        }
+    }
+
+    private func signIn(_ backend: String) -> String {
+        switch backend {
+        case "codex": "Run codex login in Terminal, then come back."
+        case "cursor": "Run cursor-agent login in Terminal, then come back."
+        case "claude": "Run claude in Terminal and sign in, then come back."
+        default: "Run grok login in Terminal, then come back."
+        }
     }
 
     private func backendCard(name: String, where destination: String, backend: String, path: String,
                              install: String) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        let signedOut = panel.needsSignIn(backend)
+        return VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.display(13)).labelCase(tracking: 1.8).foregroundStyle(Theme.text)
                     HStack(spacing: Theme.Space.xs) {
-                        Text(path.isEmpty ? "Not found" : "Found")
-                            .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
+                        Text(path.isEmpty ? "Not found" : (signedOut ? "Not signed in" : "Found"))
+                            .foregroundStyle(path.isEmpty || signedOut ? Theme.textTertiary : Theme.success)
                         Text("·").foregroundStyle(Theme.textTertiary)
                         Label(destination, icon: .cloud)
                             .labelStyle(.titleAndIcon)
@@ -62,10 +75,16 @@ struct PanelBackendPicker: View {
                 }
                 Spacer(minLength: Theme.Space.s)
                 Button("Connect") { panel.connect(backend) }
-                    .buttonStyle(PanelPillStyle(filled: !path.isEmpty))
-                    .disabled(path.isEmpty)
+                    .buttonStyle(PanelPillStyle(filled: !path.isEmpty && !signedOut))
+                    .disabled(path.isEmpty || signedOut)
             }
-            if !path.isEmpty {
+            if signedOut {
+                Text(signIn(backend))
+                    .font(.dataMono(TypeScale.caption))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else if !path.isEmpty {
                 Text(shortPath(path))
                     .font(.dataMono(TypeScale.caption))
                     .foregroundStyle(Theme.textTertiary)
