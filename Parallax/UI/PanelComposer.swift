@@ -45,6 +45,8 @@ struct PanelComposer: View {
                     .padding(.horizontal, Theme.Space.l)
                     .transition(.opacity)
             }
+            PanelWatchProposals(store: store)
+                .padding(.horizontal, Theme.Space.l)
             if !panel.attachmentNotice.isEmpty {
                 notice
             }

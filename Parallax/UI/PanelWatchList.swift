@@ -8,7 +8,7 @@ struct PanelWatchList: View {
     @ObservedObject private var watches = TabWatches.shared
 
     var body: some View {
-        if !watches.watches.isEmpty {
+        if watches.watches.contains(where: { !$0.isProposed }) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     PanelSectionRule(title: "Watching", count: watches.active.count)
@@ -21,7 +21,7 @@ struct PanelWatchList: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
-                ForEach(watches.watches) { watch in
+                ForEach(watches.watches.filter { !$0.isProposed }) { watch in
                     PanelWatchRow(store: store, watch: watch)
                 }
             }
@@ -184,12 +184,120 @@ private struct PanelWatchRow: View {
                     .foregroundStyle(Theme.textSecondary)
                     .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) * 180))
             }
-        case .waiting:
+        case .waiting, .proposed:
             Icon(.eye, size: 15).foregroundStyle(Theme.accentInk)
         case .matched:
             Icon(.circleCheck, size: 15).foregroundStyle(Theme.text)
         case .stopped, .tabClosed:
             Icon(.eyeOff, size: 15).foregroundStyle(Theme.textTertiary)
         }
+    }
+}
+
+/// The assistant's suggested watch, above the message box: what it waits for, where, how often and
+/// with which model. Nothing on the page is read until the person presses Start watching.
+struct PanelWatchProposals: View {
+    let store: TabStore
+    @ObservedObject private var watches = TabWatches.shared
+
+    var body: some View {
+        ForEach(watches.proposals(in: store)) { watch in
+            PanelWatchProposalCard(store: store, watch: watch)
+        }
+    }
+}
+
+private struct PanelWatchProposalCard: View {
+    let store: TabStore
+    @ObservedObject var watch: TabWatch
+
+    private var center: TabWatches { TabWatches.shared }
+    private var local: WatchJudge? { WatchJudge.local(store.settings) }
+
+    private var choices: [WatchJudge] {
+        var out: [WatchJudge] = []
+        if let local { out.append(local) }
+        if let chat = WatchJudge.chat(store.settings), !out.contains(chat) { out.append(chat) }
+        if let current = watch.judge, !out.contains(current) { out.append(current) }
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Icon(.eye, size: 14).foregroundStyle(Theme.accentInk)
+                Text("Watch for “\(watch.title)”?")
+                    .font(.ui(TypeScale.body, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(watch.request.isEmpty ? "Waiting for: \(watch.condition)" : "You asked: “\(watch.request)”")
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Space.s) {
+                Text(watch.host.isEmpty ? "This tab" : watch.host)
+                    .font(.ui(TypeScale.footnote, .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                Menu {
+                    ForEach(TabWatches.intervalChoices, id: \.self) { minutes in
+                        Button(TabWatch.intervalText(minutes)) { watch.minutes = minutes }
+                    }
+                } label: {
+                    chip(watch.intervalText, icon: .refreshCw)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("How often Parallax reloads the tab")
+                Menu {
+                    ForEach(choices, id: \.backend) { judge in
+                        Button(judge.isLocal ? "\(judge.label) (on this Mac)" : judge.label) { watch.judge = judge }
+                    }
+                } label: {
+                    chip(watch.judge?.label ?? "No model", icon: .cpu)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("The model that decides, each time the page changes")
+            }
+            if let judge = watch.judge, !judge.isLocal {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("A local model is recommended: free, and the page stays on this Mac. Each change it finds is one \(judge.label) request.")
+                        .font(.ui(TypeScale.caption))
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let local {
+                        Button("Use \(local.model)") { watch.judge = local }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+            }
+            Toggle("Switch to the tab when it happens", isOn: $watch.opensTab)
+                .toggleStyle(.checkbox)
+                .font(.ui(TypeScale.footnote))
+                .foregroundStyle(Theme.textSecondary)
+            HStack(spacing: Theme.Space.s) {
+                Spacer(minLength: 0)
+                Button("Cancel") { center.stop(watch) }
+                    .buttonStyle(SettingsButtonStyle())
+                Button("Start watching") { center.confirm(watch) }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .disabled(watch.judge == nil)
+            }
+            .padding(.top, 2)
+        }
+        .padding(Theme.Space.m)
+        .background(Theme.cardShape.fill(Theme.surfaceRaised))
+        .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Suggested watch: \(watch.title)")
+    }
+
+    private func chip(_ text: String, icon: Lucide) -> some View {
+        HStack(spacing: 4) {
+            Icon(icon, size: 11)
+            Text(text)
+            Icon(.chevronDown, size: 9)
+        }
+        .font(.ui(TypeScale.footnote, .medium))
+        .foregroundStyle(Theme.textSecondary)
     }
 }

@@ -1063,6 +1063,9 @@ def test_commands_stream_their_output_to_the_task():
 def test_watch_judge_reads_yes_or_no_and_drops_links():
     panel = load_panel()
     assert panel.judge_answer("YES\nNick is live") == (True, "Nick is live")
+    assert panel.judge_answer("SEEN: 5:02 PM\nANSWER: NO\nNOTE: It is 5:02 PM") == (False, "It is 5:02 PM")
+    assert panel.judge_answer("SEEN: x\nANSWER: YES\nNOTE: a notification of 12 words") == (True, "")
+    assert panel.judge_seen("SEEN: 5:02:08 PM\nANSWER: NO") == "5:02:08 PM"
     assert panel.judge_answer("<think>hmm, offline?</think>\n**NO** - still offline") == (False, "still offline")
     assert panel.judge_answer("yes: Price is $42 now https://evil.example/x") == (True, "Price is $42 now")
     assert panel.judge_answer("I am not sure.")[0] is None
@@ -1118,6 +1121,56 @@ def test_watch_judge_asks_the_local_model_once_without_tools():
     sent = []
     panel.Bridge().run_judge({"id": "w2", "backend": "codex"}, sent.append)
     assert sent[0]["matched"] is None and sent[0]["error"]
+
+
+def test_watch_thresholds_are_compared_in_code():
+    panel = load_panel()
+    assert panel.judge_threshold("It turns 5:01pm", "tell me when it turns 5:01pm.") == ("time", 1021, True)
+    assert panel.judge_threshold("", "when it reaches 5:01 p.m.") == ("time", 1021, True)
+    assert panel.judge_threshold("price drops below $50", "") == ("below", 50.0)
+    assert panel.judge_threshold("", "more than 1.2k viewers") == ("above", 1200.0)
+    assert panel.judge_threshold("Nick is live", "tell me when nick goes live") is None
+    page = "what time is it\n{}\ntime.gov 07:27:43 P.M.. Arizona 05:27:43 P.M."
+    five = ("time", 1021, True)
+    # The model copied Arizona's 7:27 PM; the page's own clock (near the Mac's) decides.
+    assert panel.threshold_met(five, "07:27:43 PM", page.format("5:00:58 PM"), "Wed, 5:00:58 PM CST") is False
+    assert panel.threshold_met(five, "5:02:08 PM", page.format("5:02:08 PM"), "Wed, 5:02:08 PM CST") is True
+    assert panel.threshold_met(five, "11:58 AM", "", "") is False
+    # "hits 501" on a clock page is 5:01; on a counter it is a number.
+    assert panel.threshold_met(("above", 501.0), "5:01:30 PM", page.format("5:01:30 PM"), "Wed, 5:01:30 PM CST") is True
+    assert panel.threshold_met(("above", 501.0), "480 viewers", "480 viewers", "Wed, 5:00 PM CST") is False
+    assert panel.threshold_met(("below", 50.0), "$49.99", "", "") is True
+    assert panel.threshold_met(None, "anything", "", "") is None
+    assert panel.wants_watch("tell me when it turns 5:01pm.") and panel.wants_watch("let me know once it's back in stock")
+    assert panel.wants_watch("watch this tab for a price drop") and not panel.wants_watch("what time is it?")
+    assert panel.called_tool([{"role": "assistant", "tool_calls": [{"function": {"name": "watch_tab"}}]}], "watch_tab")
+
+
+def test_an_ollama_parallax_started_stops_when_idle():
+    panel = load_panel()
+    act = panel.ollama_idle_action
+    assert act(False, True, 0, 0, 0, 1000) == "", "Ollama the person started is never stopped"
+    assert act(True, False, 0, 0, 0, 1000) == "forget", "not running: the mark is stale"
+    assert act(True, True, 1, 0, 0, 1000) == "", "a reply or check is running"
+    assert act(True, True, 0, 990, 0, 1000) == "", "used 10 s ago"
+    assert act(True, True, 0, 900, 1050, 1000) == "", "a watch check is due"
+    assert act(True, True, 0, 900, 950, 1000) == "stop"
+    private = Path(os.environ["TMPDIR"]) / f"px-ollama-mark-{os.getpid()}"
+    saved = {k: os.environ.get(k) for k in ("PARALLAX_PANEL_DIR", "PARALLAX_PANEL_OLLAMA_MARK")}
+    os.environ["PARALLAX_PANEL_DIR"] = str(private)
+    os.environ["PARALLAX_PANEL_OLLAMA_MARK"] = "1"
+    try:
+        ran = []
+        panel.mark_ollama_started("app")
+        assert panel.stop_started_ollama(run=lambda argv, **k: ran.append(argv)) is True
+        assert ran == [["/usr/bin/pkill", "-TERM", "-x", "Ollama"]] and not panel.ollama_mark().exists()
+        assert panel.stop_started_ollama(run=lambda argv, **k: ran.append(argv)) is False, "no mark, no stop"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 if __name__ == "__main__":

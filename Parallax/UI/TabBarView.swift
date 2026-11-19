@@ -289,7 +289,7 @@ private struct TabPill: View {
                             .help("The assistant is working in this tab")
                             .accessibilityLabel("The assistant is working in this tab")
                     }
-                    if watches.isWatching(tab.id) {
+                    if !watches.watches(on: tab.id).isEmpty {
                         Icon(.eye, size: 12)
                             .foregroundStyle(Theme.accentInk)
                             .help("Watched: " + watches.watches(on: tab.id).map(\.title).joined(separator: ", "))

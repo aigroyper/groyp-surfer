@@ -92,6 +92,35 @@ enum WatchDiff {
         return change
     }
 
+    /// The person named how often to check ("every 5 minutes", "each hour", "every 30s"). Without that,
+    /// an interval the model picked is ignored: small models filled in 60 for "when it hits 5:01".
+    static func mentionsInterval(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.range(of: #"\b(every|each)\s+(\d+\s*)?(s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|day|days)\b"#, options: .regularExpression) != nil { return true }
+        if lower.range(of: #"\b(hourly|every minute|every hour|once an? (hour|minute))\b"#, options: .regularExpression) != nil { return true }
+        return lower.range(of: #"\b(check|refresh|reload|look)\w*\b.{0,30}\b\d+\s*(s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?)\b"#, options: .regularExpression) != nil
+    }
+
+    /// The request names a site or says to go somewhere first ("go to kick.com and tell me when…").
+    static func namesAnotherPage(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.range(of: #"https?://|\b[a-z0-9-]+\.(com|net|org|io|tv|gg|co|us|uk|de|app|dev)\b"#, options: .regularExpression) != nil { return true }
+        return lower.range(of: #"\b(go to|open|navigate|search for|look up|find|visit|pull up)\b"#, options: .regularExpression) != nil
+    }
+
+    /// "tell me when it turns 5:30pm." → "It turns 5:30pm". The person's own words make the card's
+    /// title, since a small model's own title can be off ("Weather Forecast Update" for that request).
+    static func titleFromRequest(_ text: String) -> String? {
+        let pattern = #"(?i)\b(?:tell|let|notify|alert|ping|warn|remind)\s+me\s+(?:know\s+)?(?:when|once|if|as soon as|the moment)\s+(.+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        var rest = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = rest.last, ".!?".contains(last) { rest.removeLast() }
+        guard !rest.isEmpty, rest.count <= 80 else { return nil }
+        return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
     /// The condition is about a number (a price, a count, a time), so number-only changes are checked too.
     static func numbersMatter(_ condition: String) -> Bool {
         let text = condition.lowercased()
@@ -116,6 +145,8 @@ enum WatchDiff {
 @MainActor
 final class TabWatch: ObservableObject, Identifiable {
     enum State: Equatable {
+        /// The assistant suggested it; it starts when the person presses Start watching in the column.
+        case proposed
         case waiting
         case checking
         case asking
@@ -130,6 +161,9 @@ final class TabWatch: ObservableObject, Identifiable {
     let condition: String
     /// The notification's title: "Nick is live".
     let title: String
+    /// What the person typed when they asked for the watch. The judge reads it too, so a small model's
+    /// paraphrase of the condition can't lose what they meant.
+    var request = ""
     let created = Date()
     @Published var minutes: Double { didSet { if minutes != oldValue { reschedule() } } }
     @Published var opensTab: Bool
@@ -157,7 +191,8 @@ final class TabWatch: ObservableObject, Identifiable {
         self.host = host
     }
 
-    var isActive: Bool { state != .matched && state != .stopped && state != .tabClosed }
+    var isActive: Bool { state != .matched && state != .stopped && state != .tabClosed && state != .proposed }
+    var isProposed: Bool { state == .proposed }
 
     /// "every minute", "every 5 min", "every 30 s".
     var intervalText: String { Self.intervalText(minutes) }
@@ -214,24 +249,51 @@ final class TabWatches: ObservableObject {
     var active: [TabWatch] { watches.filter(\.isActive) }
 
     func watches(on tabID: UUID) -> [TabWatch] { watches.filter { $0.tabID == tabID && $0.isActive } }
-    func isWatching(_ tabID: UUID) -> Bool { watches.contains { $0.tabID == tabID && $0.isActive } }
+    /// Watched, or about to be: the tab stays open and awake.
+    func isWatching(_ tabID: UUID) -> Bool { watches.contains { $0.tabID == tabID && ($0.isActive || $0.isProposed) } }
+    /// Suggestions waiting for the person's Start, in the window that has their tab.
+    func proposals(in store: TabStore) -> [TabWatch] {
+        watches.filter { watch in watch.isProposed && store.tabs.contains { $0.id == watch.tabID } }
+    }
 
     @discardableResult
     func start(tab: BrowserTab, store: TabStore, condition: String, title: String, minutes: Double?,
-               opensTab: Bool?, judge: WatchJudge?, autoCheck: Bool = true) -> TabWatch {
+               opensTab: Bool?, judge: WatchJudge?, autoCheck: Bool = true, proposed: Bool = false) -> TabWatch {
         if app == nil { app = store.app }
         let every = min(max(minutes ?? store.settings.watchMinutes, Self.minMinutes), Self.maxMinutes)
         let watch = TabWatch(tabID: tab.id, condition: condition, title: title, minutes: every,
                              opensTab: opensTab ?? store.settings.watchOpensTab, judge: judge,
                              host: AgentPermission.host(of: tab.url ?? tab.displayURL))
         watch.center = self
+        if proposed {
+            // A second suggestion for the same tab replaces the first.
+            watches.removeAll { $0.isProposed && $0.tabID == tab.id }
+            watch.state = .proposed
+            watch.detail = "Waiting for you to start it"
+            watches.append(watch)
+            return watch
+        }
         watches.append(watch)
         WatchNotifier.shared.prepare()
         if autoCheck { schedule(watch, firstCheckIn: 1) }
         return watch
     }
 
+    /// The person pressed Start watching on a suggestion.
+    func confirm(_ watch: TabWatch) {
+        guard watch.isProposed else { return }
+        watch.state = .waiting
+        watch.detail = "Starting"
+        objectWillChange.send()
+        WatchNotifier.shared.prepare()
+        schedule(watch, firstCheckIn: 1)
+    }
+
     func stop(_ watch: TabWatch) {
+        if watch.isProposed {
+            watches.removeAll { $0.id == watch.id }
+            return
+        }
         watch.loop?.cancel()
         watch.loop = nil
         if watch.isActive {
@@ -258,6 +320,7 @@ final class TabWatches: ObservableObject {
 
     /// The tab closed: its watches end.
     func tabClosed(_ tabID: UUID) {
+        watches.removeAll { $0.tabID == tabID && $0.isProposed }
         for watch in watches(on: tabID) {
             watch.loop?.cancel()
             watch.loop = nil
@@ -350,6 +413,9 @@ final class TabWatches: ObservableObject {
             "backend": judge.backend, "model": judge.model, "condition": watch.condition,
             "title": tab.title, "url": (tab.url ?? tab.displayURL)?.absoluteString ?? "",
             "page": String(text.prefix(6_000)), "changes": changes,
+            "request": watch.request, "now": Self.clock.string(from: Date()),
+            // The bridge keeps an Ollama it started running until this watch's next check is past.
+            "every_seconds": watch.minutes * 60,
         ]
         if judge.isLocal {
             request["endpoint"] = store.settings.assistantLocalURL
@@ -407,6 +473,13 @@ final class TabWatches: ObservableObject {
         guard result["ok"] as? Bool == true else { return nil }
         return result["view"] as? String
     }
+
+    /// "Wednesday, November 18, 2026, 5:02 PM CST", for conditions about a time.
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE, MMMM d, yyyy, h:mm:ss a zzz"
+        return f
+    }()
 
     /// The model's note goes in a notification: one line, no links, short.
     nonisolated static func clean(_ note: String) -> String {

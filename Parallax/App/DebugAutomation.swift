@@ -374,6 +374,12 @@ enum DebugAutomation {
                 case "localmodel":
                     // localmodel:<name>: the local model watches use (automation settings start empty).
                     store.settings.assistantLocalModel = arg
+                case "watchstart":
+                    // Presses Start watching on every suggested watch in this window.
+                    for watch in TabWatches.shared.proposals(in: store) {
+                        log("  starting \(watch.title.debugDescription) condition=\(watch.condition.debugDescription) every=\(watch.minutes)")
+                        TabWatches.shared.confirm(watch)
+                    }
                 case "watchnow":
                     for watch in TabWatches.shared.active { TabWatches.shared.checkNow(watch) }
                 case "agentopen":

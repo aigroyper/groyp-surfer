@@ -58,8 +58,9 @@ struct AgentTool: Equatable {
         AgentTool(name: "upload_file", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "handle_dialog", access: .act, pageTool: true, watchesWindow: true),
         AgentTool(name: "downloads", access: .listing, pageTool: false, watchesWindow: false),
-        // Watches re-read the tab on a timer after this one approval (TabWatch.swift).
-        AgentTool(name: "watch_tab", access: .read, pageTool: false, watchesWindow: false),
+        // Only suggests a watch: the person starts it with the card above the composer (TabWatch.swift),
+        // and nothing on the page is read before they do.
+        AgentTool(name: "watch_tab", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "list_watches", access: .listing, pageTool: false, watchesWindow: false),
         AgentTool(name: "stop_watch", access: .info, pageTool: false, watchesWindow: false),
         AgentTool(name: "eval", access: .refused, pageTool: true, watchesWindow: false),

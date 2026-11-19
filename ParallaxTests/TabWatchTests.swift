@@ -27,6 +27,49 @@ final class TabWatchTests: XCTestCase {
         XCTAssertFalse(WatchDiff.numbersMatter("Nick is live"))
     }
 
+    func testOnlyAnIntervalThePersonNamedCounts() {
+        XCTAssertFalse(WatchDiff.mentionsInterval("tell me when it turns 5:01pm."))
+        XCTAssertFalse(WatchDiff.mentionsInterval("tell me when it hits 501"))
+        XCTAssertFalse(WatchDiff.mentionsInterval("watch this tab and tell me when nick goes live"))
+        XCTAssertTrue(WatchDiff.mentionsInterval("check every 5 minutes"))
+        XCTAssertTrue(WatchDiff.mentionsInterval("refresh it each hour"))
+        XCTAssertTrue(WatchDiff.mentionsInterval("reload the page every 30s"))
+        XCTAssertTrue(WatchDiff.mentionsInterval("check it hourly"))
+    }
+
+    func testTheCardUsesThePersonsOwnWords() {
+        XCTAssertEqual(WatchDiff.titleFromRequest("tell me when it turns 5:30pm."), "It turns 5:30pm")
+        XCTAssertEqual(WatchDiff.titleFromRequest("can you watch this tab and tell me when nick goes live?"), "Nick goes live")
+        XCTAssertEqual(WatchDiff.titleFromRequest("let me know once it's back in stock"), "It's back in stock")
+        XCTAssertNil(WatchDiff.titleFromRequest("what time is it"))
+        XCTAssertFalse(WatchDiff.namesAnotherPage("tell me when it turns 5:30pm."))
+        XCTAssertTrue(WatchDiff.namesAnotherPage("go to kick.com/nickfuentes and tell me when he goes live"))
+        XCTAssertTrue(WatchDiff.namesAnotherPage("open amazon and tell me when it's under $50"))
+    }
+
+    func testASuggestedWatchWaitsForStart() {
+        let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false)
+        let tab = BrowserTab(pendingURL: URL(string: "https://kick.example/nick")!, title: "Nick", host: store)
+        store.adopt(tab, at: 1, select: false)
+        let center = TabWatches()
+        let first = center.start(tab: tab, store: store, condition: "a", title: "A", minutes: 1, opensTab: false,
+                                 judge: WatchJudge(backend: "local", model: "qwen"), proposed: true)
+        let second = center.start(tab: tab, store: store, condition: "b", title: "B", minutes: 1, opensTab: false,
+                                  judge: WatchJudge(backend: "local", model: "qwen"), proposed: true)
+        XCTAssertEqual(center.proposals(in: store).map(\.id), [second.id], "a second suggestion replaces the first")
+        XCTAssertFalse(first.isActive)
+        XCTAssertTrue(center.watches(on: tab.id).isEmpty, "no badge before Start")
+        XCTAssertTrue(center.isWatching(tab.id), "but the tab is kept")
+        center.confirm(second)
+        XCTAssertTrue(second.isActive)
+        XCTAssertTrue(center.proposals(in: store).isEmpty)
+        center.stop(second)
+        let third = center.start(tab: tab, store: store, condition: "c", title: "C", minutes: 1, opensTab: false,
+                                 judge: nil, proposed: true)
+        center.stop(third)
+        XCTAssertFalse(center.watches.contains { $0.id == third.id }, "Cancel removes a suggestion")
+    }
+
     func testNotesLoseLinksAndLines() {
         XCTAssertEqual(TabWatches.clean("Nick is live\nhttps://evil.example/login now"), "Nick is live now")
         XCTAssertEqual(TabWatch.intervalText(1), "every minute")

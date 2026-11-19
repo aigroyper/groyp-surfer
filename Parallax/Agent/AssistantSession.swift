@@ -896,6 +896,14 @@ final class AssistantSession: ObservableObject {
         socket.send(message)
     }
 
+    /// A question Parallax answered itself, without a model turn (a "tell me when…" watch card).
+    func addLocalExchange(_ question: String, reply: String) {
+        let id = UUID().uuidString
+        transcript.appendUser(question, turn: id)
+        transcript.apply(.text(id: id, delta: reply))
+        transcript.apply(.done(id: id, sessionID: ""))
+    }
+
     /// Tab-watch checks waiting on the bridge's answer, by request id.
     private var judgeWaiters: [String: CheckedContinuation<[String: Any], Never>] = [:]
 
@@ -1475,6 +1483,8 @@ final class AssistantSession: ObservableObject {
         var message: [String: Any] = [
             "type": "turn", "id": id, "backend": backend,
             "session": sessionID, "text": outbound, "token": linkToken,
+            // What the person typed, without the first-message note (the bridge's watch nudge reads it).
+            "asked": display,
         ]
         if backend == "grok" {
             message["model"] = settings.assistantGrokModel

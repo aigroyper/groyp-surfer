@@ -43,7 +43,25 @@ extension TabStore {
         // A picture on its own is a question too ("what's this?"), so an empty draft sends when something is attached.
         guard assistant.canSendDraft else { return }
         let text = assistant.takeDraft()
+        if assistant.attachments.isEmpty, proposeWatch(for: text) { return }
         sendToPanel(question: text, verbatim: false, attachments: assistant.takeAttachments())
+    }
+
+    /// "Tell me when it turns 5:30pm" about the page in view: Parallax puts the watch card up itself,
+    /// in the person's words, with no model turn. A small model asked to do it searched the web for
+    /// "5:32pm" instead. A request that names another site or says to go somewhere goes to the model.
+    func proposeWatch(for text: String) -> Bool {
+        guard let title = WatchDiff.titleFromRequest(text), !WatchDiff.namesAnotherPage(text),
+              let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil,
+              let url = tab.url ?? tab.displayURL, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              !AgentPermission.isBlocked(AgentPermission.host(of: url), by: settings.assistantBlockedSites),
+              let judge = WatchJudge.preferred(settings) else { return false }
+        let watch = TabWatches.shared.start(tab: tab, store: self, condition: title, title: title, minutes: nil,
+                                            opensTab: nil, judge: judge, proposed: true)
+        watch.request = String(text.prefix(500))
+        assistant.addLocalExchange(text, reply: "I can watch \(watch.host) \(watch.intervalText) and notify you when that happens. "
+                                   + "Check the card below, then press Start watching.")
+        return true
     }
 
     /// The composer's + ▸ Screenshot: the visible part of the selected tab, as an image attachment.
