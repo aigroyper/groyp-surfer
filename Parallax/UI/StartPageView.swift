@@ -11,6 +11,7 @@ struct StartPageView: View {
     /// The add/edit dialog, drawn over the page.
     @State private var editing: ShortcutEditTarget?
     @FocusState private var promptFocused: Bool
+    @ObservedObject private var siteArt = SiteArtStore.shared
 
     var body: some View {
         ZStack {
@@ -175,10 +176,12 @@ struct StartPageView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 3),
                       spacing: 12) {
                 ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
-                    ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil) {
+                    ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil,
+                                 art: settings.showSiteArt ? siteArt.art(for: s.url) : nil) {
                         // ⌘-click opens a background tab, ⇧⌘-click a foreground one, as on bookmarks and links.
                         openFromBrowserPage(s.url, store: store)
                     }
+                    .task(id: s.url) { if settings.showSiteArt { siteArt.request(s.url) } }
                     .contextMenu {
                         Button("Open in New Tab") { store.newTab(url: s.url, after: store.selectedTab, focusAddressBar: false) }
                         Divider()
@@ -283,10 +286,18 @@ enum StartShortcutKey {
 private struct ShortcutTile: View {
     let shortcut: StartShortcut
     var keyLabel: String?
+    /// The site's own image, icon and color, when found. Without it the card keeps the plain look.
+    var art: SiteArt?
     let action: () -> Void
     @State private var hovering = false
 
     private var tint: Color { ShortcutGlyph(shortcut: shortcut).tint }
+    private var branded: Bool { art.map { !$0.isEmpty } ?? false }
+
+    // On site art the ink is always white over a dark scrim, whatever the theme.
+    private var ink: Color { branded ? .white : Theme.text }
+    private var inkMuted: Color { branded ? .white.opacity(0.72) : Theme.textTertiary }
+    private var barTint: Color { branded ? .white : tint }
 
     var body: some View {
         Button(action: action) {
@@ -295,12 +306,9 @@ private struct ShortcutTile: View {
                     Text(keyLabel.map { "0\($0)" } ?? "—")
                         .font(.dataMono(10.5, .medium))
                         .tracking(1)
-                        .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                        .foregroundStyle(branded ? (hovering ? ink : inkMuted) : (hovering ? Theme.text : Theme.textTertiary))
                     Spacer(minLength: 0)
-                    ShortcutGlyph(shortcut: shortcut)
-                        .scaleEffect(0.78)
-                        .foregroundStyle(hovering ? tint : Theme.textSecondary)
-                        .frame(width: 30, height: 30)
+                    mark
                 }
                 Spacer(minLength: 22)
                 HStack(alignment: .bottom, spacing: 8) {
@@ -308,31 +316,27 @@ private struct ShortcutTile: View {
                         Text(shortcut.title)
                             .font(.display(14))
                             .labelCase(tracking: 2.2)
-                            .foregroundStyle(Theme.text)
+                            .foregroundStyle(ink)
                             .lineLimit(1)
                         Text(shortcut.subtitle)
                             .font(.dataMono(11))
-                            .foregroundStyle(Theme.textTertiary)
+                            .foregroundStyle(inkMuted)
                             .lineLimit(1)
                     }
+                    .shadow(color: branded ? .black.opacity(0.5) : .clear, radius: 3, y: 1)
                     Spacer(minLength: 0)
                     Icon(.arrowUpRight, size: 13)
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(ink)
                         .opacity(hovering ? 1 : 0)
                         .offset(x: hovering ? 0 : -6, y: hovering ? 0 : 6)
                 }
             }
             .padding(18)
             .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
-            .background(Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.85 : 0.7)))
-            .background(
-                LinearGradient(colors: [Theme.text.opacity(hovering ? 0.06 : 0.02), .clear],
-                               startPoint: .top, endPoint: .bottom),
-                in: Theme.cardShape
-            )
+            .background { backdrop }
             .overlay(alignment: .bottom) {
                 // Accent bar wipes in from the left on hover.
-                Rectangle().fill(tint)
+                Rectangle().fill(barTint)
                     .frame(height: 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .scaleEffect(x: hovering ? 1 : 0, anchor: .leading)
@@ -346,6 +350,77 @@ private struct ShortcutTile: View {
         .help(keyLabel.map { "Open \(shortcut.subtitle) · \($0)" } ?? "Open \(shortcut.subtitle)")
         .accessibilityLabel(keyLabel.map { "\(shortcut.title), shortcut \($0)" } ?? shortcut.title)
         .animation(.easeOut(duration: 0.28), value: hovering)
+        .animation(.easeOut(duration: 0.35), value: art)
+    }
+
+    /// Top-right mark: the site's icon on a share image or brand color, else the drawn glyph.
+    @ViewBuilder private var mark: some View {
+        if branded, art?.hero != nil {
+            // The share image already carries the brand.
+            EmptyView()
+        } else if branded, let icon = art?.icon {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 30, height: 30)
+                .clipShape(Theme.controlShape)
+                .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+        } else {
+            ShortcutGlyph(shortcut: shortcut)
+                .scaleEffect(0.78)
+                .foregroundStyle(branded ? ink : (hovering ? tint : Theme.textSecondary))
+                .frame(width: 30, height: 30)
+        }
+    }
+
+    @ViewBuilder private var backdrop: some View {
+        if let art, !art.isEmpty {
+            ZStack {
+                Rectangle().fill(art.brand.map { Color(nsColor: $0.ns) } ?? .black)
+                if let hero = art.hero {
+                    GeometryReader { geo in
+                        // Share images often center a logo: draw a little taller and pin to the top,
+                        // so the logo sits clear of the name at the bottom.
+                        Image(nsImage: hero)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height + 44)
+                            .clipped()
+                            .scaleEffect(hovering ? 1.04 : 1)
+                            .position(x: geo.size.width / 2, y: geo.size.height / 2 - 22)
+                    }
+                    .clipped()
+                } else if let icon = art.icon {
+                    // No share image: a large, soft copy of the icon over the brand color.
+                    Image(nsImage: icon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 150, height: 150)
+                        .blur(radius: 1.5)
+                        .opacity(0.22)
+                        .rotationEffect(.degrees(-8))
+                        .offset(x: 70, y: 18)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .clipped()
+                }
+                // Scrim: light at the top for the key number and icon, dark at the bottom for the name.
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(art.hero == nil ? 0.08 : 0.22), location: 0),
+                    .init(color: .black.opacity(art.hero == nil ? 0.12 : 0.18), location: 0.38),
+                    .init(color: .black.opacity(art.hero == nil ? 0.45 : 0.78), location: 0.72),
+                    .init(color: .black.opacity(art.hero == nil ? 0.6 : 0.9), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                Rectangle().fill(.black.opacity(hovering ? 0 : 0.06))
+            }
+        } else {
+            ZStack {
+                Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.85 : 0.7))
+                LinearGradient(colors: [Theme.text.opacity(hovering ? 0.06 : 0.02), .clear],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
     }
 }
 

@@ -15,6 +15,10 @@ struct NewTabSettings: View {
             ToggleRow(title: "Show the “Ask” prompt", isOn: $settings.showAssistantPrompt)
         }
 
+        SettingsCard(title: "Shortcut cards", footer: "Each card shows its site’s own share image or icon. Parallax asks only that site, without cookies, keeps the image on this Mac and checks again every two weeks.") {
+            ToggleRow(title: "Show site images on cards", isOn: $settings.showSiteArt)
+        }
+
         SettingsCard(title: "Shortcuts (\(settings.startShortcuts.count) of \(StartShortcut.maxCount))") {
             if settings.startShortcuts.isEmpty {
                 EmptyRow(text: "No shortcuts. Add one below.")

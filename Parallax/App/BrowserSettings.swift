@@ -265,6 +265,8 @@ final class BrowserSettings: ObservableObject {
     lazy var theme = ThemeManager(defaults: defaults, library: shared)
     /// Show the assistant prompt on the new-tab page.
     @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
+    /// Draw each shortcut card over its site's own share image or icon (fetched from that site, cached on disk).
+    @Published var showSiteArt: Bool { didSet { defaults.set(showSiteArt, forKey: Keys.showSiteArt) } }
     /// Whether the assistant column was open in the window used last. Only the first window of a
     /// launch starts from it. Each window then opens and closes its own column (`TabStore`).
     var assistantPanelOpenAtLaunch: Bool {
@@ -328,6 +330,7 @@ final class BrowserSettings: ObservableObject {
         static let appearance = "settings.appearance"
         static let searchEngine = "settings.searchEngine"
         static let showGrok = "settings.newTab.showGrokPrompt"  // stored key kept from before the rename
+        static let showSiteArt = "settings.newTab.showSiteArt"
         static let panelOpen = "settings.grokPanelOpen"  // stored key kept from before the rename
         static let assistantPanelWidth = "settings.assistant.panelWidth"
         static let assistantBackend = "settings.assistant.backend"
@@ -413,6 +416,7 @@ final class BrowserSettings: ObservableObject {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
+        showSiteArt = bool(Keys.showSiteArt, true)
         let savedWidth = shared.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
         assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
         assistantBackend = shared.string(forKey: Keys.assistantBackend) ?? ""
