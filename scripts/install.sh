@@ -174,7 +174,8 @@ if [[ -n "$FROM_APP_PID" ]]; then
     /usr/bin/nohup /bin/bash -c '
         for _ in $(seq 1 300); do kill -0 "$FROM_APP_PID" 2>/dev/null || break; sleep 0.2; done
         rm -rf "$DEST.new" && /usr/bin/ditto "$STAGE" "$DEST.new" && rm -rf "$DEST" && mv "$DEST.new" "$DEST"
-        /usr/bin/open "$DEST"
+        # Right after the swap LaunchServices can refuse the launch (-600), so retry for a bit.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/open "$DEST" && break; sleep 1; done
     ' </dev/null >>"$LOG" 2>&1 &
     disown
     exit 0
