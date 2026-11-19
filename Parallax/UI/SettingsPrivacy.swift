@@ -28,8 +28,11 @@ struct PrivacySettings: View {
             }
         }
         SettingsCard(title: "Media",
-                     footer: "When on, sites can still play muted video on their own, but sound waits until you click. Allow or block a single site from the site info button in the address bar.") {
+                     footer: "When autoplay is blocked, sites can still play muted video on their own, but sound waits until you click. Allow or block a single site from the site info button in the address bar.") {
             ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)
+            RowDivider()
+            ToggleRow(title: "Automatic picture in picture", isOn: $settings.autoPictureInPicture,
+                      detail: "A video playing with sound floats in its own window when you switch tabs or apps, and goes back into the page when you return. ⌃⌘P floats or closes it any time.")
         }
         SettingsCard(title: "Secure DNS",
                      footer: "WebKit looks up addresses through macOS, so Parallax can’t pick its own DNS server the way Chrome does. To encrypt lookups for every app, install an encrypted DNS profile from your DNS provider (Cloudflare, NextDNS, Quad9) or turn on iCloud Private Relay.") {

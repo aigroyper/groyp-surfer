@@ -91,6 +91,31 @@ final class AppModel: ObservableObject {
         if restore, let document {
             pending = document.windows.filter { $0.profile != BrowserProfile.private.rawValue && !$0.tabs.isEmpty }
         }
+        observeAppSwitchingForPictureInPicture()
+    }
+
+    private var appActivationObservers: [NSObjectProtocol] = []
+
+    /// Automatic picture in picture when switching apps: the key window's playing video floats while
+    /// Parallax is in the background and goes back into the page when Parallax comes forward.
+    private func observeAppSwitchingForPictureInPicture() {
+        let center = NotificationCenter.default
+        appActivationObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                         object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let store = self?.keyStore, store.settings.autoPictureInPicture,
+                      let tab = store.selectedTab else { return }
+                PictureInPicture.autoFloat(tab)
+            }
+        })
+        appActivationObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                         object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for store in self?.stores ?? [] {
+                    if let tab = store.selectedTab { PictureInPicture.autoReturn(tab) }
+                }
+            }
+        })
     }
 
     /// Personal and Work with the given stores, as before profiles. Tests build the app this way.

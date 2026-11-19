@@ -36,6 +36,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: SelectionQuote.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
+        contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PictureInPicture.handlerName)
         // The notification bridge's page shim is not installed, so its handler is not registered
         // either. A page-world handler with no shim would let any frame raise a permission sheet.
         applySettings()
@@ -58,6 +59,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(SelectionQuote.pageScript)
         contentController.addUserScript(PagePaint.pageScript)
         contentController.addUserScript(FocusedVideo.pageScript)
+        contentController.addUserScript(PictureInPicture.pageScript)
         if settings.sendGlobalPrivacyControl {
             contentController.addUserScript(PrivacyControls.gpcScript)
         }
@@ -102,6 +104,13 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         }
         if message.name == SelectionQuote.handlerName {
             handleQuote(message)
+            return
+        }
+        if message.name == PictureInPicture.handlerName {
+            guard let webView = message.webView, let tab = tabForWebView?(webView) else { return }
+            let body = message.body as? [String: Any]
+            if let active = body?["active"] as? Bool { tab.isPictureInPicture = active }
+            if message.frameInfo.isMainFrame, let playing = body?["playing"] as? Bool { tab.isPlayingVideo = playing }
             return
         }
         if message.name == PagePaint.handlerName {

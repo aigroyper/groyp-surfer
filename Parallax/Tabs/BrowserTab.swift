@@ -51,6 +51,12 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var isAudioMuted = false
     /// True while the tab is playing sound, or while it is muted after having played.
     @Published private(set) var isAudible = false
+    /// A video on this page is floating in picture in picture. Such a tab never sleeps.
+    @Published var isPictureInPicture = false { didSet { if !isPictureInPicture { floatedAutomatically = false } } }
+    /// A video in the main frame is playing with sound (from the page script). Leaving the tab floats it.
+    var isPlayingVideo = false
+    /// The float was started by leaving the tab or the app, so coming back puts the video back.
+    var floatedAutomatically = false
     /// The link under the pointer, shown in the window's status bubble. Nil when none.
     @Published private(set) var hoveredLink: String?
     /// The article shown in Reader over this page. Cleared when the page changes.
@@ -428,6 +434,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         !isAsleep && pendingURL == nil && pendingInteraction == nil && internalPage == nil
             && !coveringWithStartPage && !isStartPage && !isLoading && loadWhenFramed == nil
             && loadError == nil && !(isAudible && !isAudioMuted) && webView.fullscreenState == .notInFullscreen
+            && !isPictureInPicture
             && SessionStore.sanitize(url ?? requestedURL) != nil
     }
 
@@ -470,6 +477,8 @@ final class BrowserTab: ObservableObject, Identifiable {
         handedLoadToWebKit = false
         hasLoginForm = false
         isAudible = false
+        isPictureInPicture = false
+        isPlayingVideo = false
         hoveredLink = nil
         suspendedBecauseHidden = false
         suspendedForNewTab = false

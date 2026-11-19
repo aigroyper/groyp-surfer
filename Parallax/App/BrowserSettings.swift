@@ -241,6 +241,8 @@ final class BrowserSettings: ObservableObject {
     @Published var preventCrossSiteTracking: Bool { didSet { defaults.set(preventCrossSiteTracking, forKey: Keys.crossSiteTracking) } }
     /// Sites may start video or audio with sound only after a click, unless allowed per site. Per profile.
     @Published var blockAutoplaySound: Bool { didSet { defaults.set(blockAutoplaySound, forKey: Keys.blockAutoplaySound) } }
+    /// A video playing with sound floats on its own when you leave its tab or switch apps, as in Chrome.
+    @Published var autoPictureInPicture: Bool { didSet { defaults.set(autoPictureInPicture, forKey: Keys.autoPictureInPicture) } }
     /// Settings ▸ Advanced security measures. Every switch is off by default. Per profile.
     @Published var security: SecurityMeasures {
         didSet { defaults.set(try? JSONEncoder().encode(security), forKey: Keys.security) }
@@ -354,6 +356,7 @@ final class BrowserSettings: ObservableObject {
         static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
         static let fingerprinting = "settings.privacy.fingerprintingProtection"
         static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
+        static let autoPictureInPicture = "settings.media.autoPictureInPicture"
         static let security = "settings.security.measures"
         static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
         static let keepAwakeSites = "settings.performance.keepAwakeSites"
@@ -388,6 +391,7 @@ final class BrowserSettings: ObservableObject {
         preventCrossSiteTracking = bool(Keys.crossSiteTracking, true)
         protectFingerprinting = bool(Keys.fingerprinting, true)
         blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
+        autoPictureInPicture = bool(Keys.autoPictureInPicture, true)
         security = defaults.data(forKey: Keys.security)
             .flatMap { try? JSONDecoder().decode(SecurityMeasures.self, from: $0) } ?? SecurityMeasures()
         autofillAddresses = defaults.data(forKey: Keys.autofillAddresses)
@@ -613,6 +617,7 @@ final class BrowserSettings: ObservableObject {
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.fingerprinting, Keys.blockAutoplaySound,
+        Keys.autoPictureInPicture,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 

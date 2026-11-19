@@ -18,5 +18,11 @@
 	<true/>
 	<key>com.apple.security.personal-information.location</key>
 	<true/>
+	<!-- Picture in picture: the floating window is drawn by PIPAgent. The app sandbox can't reach it,
+	     so WebKit enters PiP but no window ever shows. Safari's own sandbox allows this lookup. -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.apple.PIPAgent</string>
+	</array>
 </dict>
 </plist>

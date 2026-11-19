@@ -103,6 +103,9 @@ enum WebCapability {
     static func enable(_ configuration: WKWebViewConfiguration) {
         setFlag("_setWebAuthenticationEnabled:", on: configuration.preferences)
         setFlag("setAllowsPictureInPictureMediaPlayback:", on: configuration)
+        // The macOS switch for picture in picture. Off by default, and without it every
+        // requestPictureInPicture() fails with NotSupportedError (the config flag above is iOS-only).
+        setFlag("_setAllowsPictureInPictureMediaPlayback:", on: configuration.preferences)
         // Adds Inspect Element to the right-click menu and lets the in-app inspector open.
         setFlag("_setDeveloperExtrasEnabled:", on: configuration.preferences)
         // getDisplayMedia() (screen sharing). Each request still asks: see ScreenSharing.swift.

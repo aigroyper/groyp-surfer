@@ -66,7 +66,38 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
         XCTAssertFalse(suffix.contains("Parallax"))
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource, PrivacyControls.gpcScript.source])
+        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource, PictureInPicture.pageSource, PrivacyControls.gpcScript.source])
+    }
+
+    func testWebViewsAllowPictureInPicture() {
+        // Off by default on macOS; without it requestPictureInPicture() throws NotSupportedError.
+        let tab = makeStore().tabs[0]
+        let prefs = tab.webView.configuration.preferences
+        XCTAssertEqual(prefs.value(forKey: "_allowsPictureInPictureMediaPlayback") as? Bool, true)
+    }
+
+    func testAutomaticPictureInPictureIsOnByDefault() {
+        XCTAssertTrue(makeStore().settings.autoPictureInPicture)
+    }
+
+    func testLeavingATabWithAPlayingVideoKeepsItInTheWindowToFloat() {
+        let store = makeStore()
+        let playing = store.tabs[0]
+        playing.load(URL(string: "https://example.com/video")!)
+        playing.isPlayingVideo = true
+        let other = store.newTab()
+        XCTAssertEqual(store.selectedID, other.id)
+        XCTAssertEqual(store.floatingBackstageTab?.id, playing.id)
+    }
+
+    func testNoFloatWhenTheSettingIsOff() {
+        let store = makeStore()
+        store.settings.autoPictureInPicture = false
+        let playing = store.tabs[0]
+        playing.load(URL(string: "https://example.com/video")!)
+        playing.isPlayingVideo = true
+        store.newTab()
+        XCTAssertNil(store.floatingBackstageTab)
     }
 
     func testLoadWaitsUntilTheWebViewHasAFrame() {

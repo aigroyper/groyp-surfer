@@ -545,6 +545,13 @@ final class TabStore: ObservableObject, TabHost {
     // MARK: Queries
 
     var selectedTab: BrowserTab? { tabs.first { $0.id == selectedID } }
+    /// A tab whose playing video is floating on its own after the person left it. WebKit only floats
+    /// a video whose page is in the window, so the page area keeps this one off screen until it has.
+    @Published var floatingBackstageID: BrowserTab.ID?
+    var floatingBackstageTab: BrowserTab? {
+        guard let id = floatingBackstageID, id != selectedID else { return nil }
+        return tabs.first { $0.id == id }
+    }
     var selectedIndex: Int? { tabs.firstIndex { $0.id == selectedID } }
 
     // MARK: Tab lifecycle
@@ -581,6 +588,12 @@ final class TabStore: ObservableObject, TabHost {
                 old.lastActiveAt = Date()
                 capturePreview(of: old)
             }
+            if settings.autoPictureInPicture, let playing = leaving.first(where: PictureInPicture.shouldAutoFloat) {
+                floatingBackstageID = playing.id
+                PictureInPicture.autoFloat(playing) { [weak self] in
+                    if self?.floatingBackstageID == playing.id { self?.floatingBackstageID = nil }
+                }
+            }
             selectedID = tab.id
             scheduleSave()
             for old in leaving { park(old) }
@@ -594,6 +607,7 @@ final class TabStore: ObservableObject, TabHost {
         backgroundAudioIDs.remove(tab.id)
         tab.resumeFromHidden()
         tab.activate()
+        PictureInPicture.autoReturn(tab)
     }
 
     func select(index: Int) {
@@ -808,6 +822,11 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func togglePictureInPicture() {
+        // From another tab, the command closes the window that is already floating, as in Chrome.
+        if let floating = tabs.first(where: { $0.isPictureInPicture }), floating !== selectedTab {
+            PictureInPicture.toggle(in: floating.webView) {}
+            return
+        }
         guard let tab = selectedTab, !tab.isStartPage else { return }
         PictureInPicture.toggle(in: tab.webView) { [weak self] in
             self?.post(Notice(text: "This page has no video that can float", symbol: .tvPlay, kind: .info))

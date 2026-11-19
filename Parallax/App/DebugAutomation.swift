@@ -165,6 +165,9 @@ enum DebugAutomation {
                 case "js":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
                     log("  js -> \(String(describing: r))")
+                case "pip": store.togglePictureInPicture()
+                case "pipstate":
+                    for (i, t) in store.tabs.enumerated() { log("  tab \(i) pip=\(t.isPictureInPicture) auto=\(t.floatedAutomatically) playing=\(t.isPlayingVideo) muted=\(t.isAudioMuted) asleep=\(t.isAsleep) setting=\(store.settings.autoPictureInPicture)") }
                 case "assistantpage": store.openAssistantPage()
                 case "usage":
                     // Usage per turn, the thread's context, plan limits, and the activity list.

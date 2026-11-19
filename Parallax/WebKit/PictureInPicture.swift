@@ -1,30 +1,48 @@
 import WebKit
 
-/// Asks the page to float the video that was right-clicked, or the largest one playing.
+/// Floats the video that was right-clicked, or the largest one playing, in a system
+/// picture-in-picture window. Works when the site hides its own control (X, YouTube's
+/// player menu) by clearing `disablePictureInPicture` first, as Chrome's menu does.
 enum PictureInPicture {
     /// Function body for `callAsyncJavaScript`. A returned promise is waited on.
     static let script = """
-    var marked = document.querySelector("[data-px-context='1']");
     var videos = Array.prototype.slice.call(document.querySelectorAll("video"));
+    // WebKit can float a video without setting pictureInPictureElement, so check both.
+    var floating = document.pictureInPictureElement || videos.filter(function (item) {
+      return item.webkitPresentationMode === "picture-in-picture";
+    })[0];
+    if (floating) {
+      if (floating.webkitSetPresentationMode) { floating.webkitSetPresentationMode("inline"); return "exit"; }
+      return document.exitPictureInPicture().then(function () { return "exit"; }, function () { return "exit"; });
+    }
+    var marked = document.querySelector("[data-px-context='1']");
     var video = marked && marked.tagName === "VIDEO" ? marked : null;
+    var area = function (item) {
+      var box = item.getBoundingClientRect();
+      return Math.max(box.width * box.height, item.videoWidth * item.videoHeight);
+    };
     if (!video) {
-      video = videos.filter(function (item) { return !item.paused && item.videoWidth > 0; })
-        .sort(function (a, b) { return (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight); })[0] || null;
+      video = videos.filter(function (item) { return !item.paused && item.readyState > 0; })
+        .sort(function (a, b) { return area(b) - area(a); })[0] || null;
+    }
+    if (!video) {
+      video = videos.filter(function (item) { return item.readyState > 0; })
+        .sort(function (a, b) { return area(b) - area(a); })[0] || null;
     }
     if (!video && videos.length === 1) video = videos[0];
     if (!video || !video.requestPictureInPicture) return "none";
-    if (document.pictureInPictureElement) {
-      document.exitPictureInPicture();
-      return "exit";
-    }
+    // Sites such as X set this to hide the control. The person asked for it from the browser.
+    if (video.disablePictureInPicture) video.disablePictureInPicture = false;
+    video.removeAttribute("disablepictureinpicture");
     var request = function () { return video.requestPictureInPicture(); };
-    var play = video.play();
-    if (play && play.then) {
-      return play.catch(function () {}).then(request).then(function () { return "ok"; }).catch(function () { return "fail"; });
-    }
-    return request().then(function () { return "ok"; }).catch(function () { return "fail"; });
+    var done = function () { return "ok"; };
+    var failed = function () { return "fail"; };
+    var start = video.paused ? video.play() : null;
+    if (start && start.then) return start.catch(function () {}).then(request).then(done, failed);
+    return request().then(done, failed);
     """
 
+    /// Toggles picture in picture. `failed` runs when the page has no video that can float.
     @MainActor
     static func toggle(in webView: WKWebView, failed: @escaping () -> Void) {
         webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
@@ -32,5 +50,122 @@ enum PictureInPicture {
             if case .success(let value) = result { text = value as? String } else { text = nil }
             if text != "ok" && text != "exit" { failed() }
         }
+    }
+
+    /// Floats the largest video that is playing with sound, or muted but filling a good part of the
+    /// window (a live stream). Does nothing for muted clips in a feed or a page already floating.
+    static let autoEnterScript = """
+    if (document.pictureInPictureElement) return "none";
+    var videos = Array.prototype.slice.call(document.querySelectorAll("video"));
+    if (videos.some(function (v) { return v.webkitPresentationMode === "picture-in-picture"; })) return "none";
+    var video = videos.filter(function (v) {
+      var box = v.getBoundingClientRect();
+      if (v.paused || v.ended || v.readyState < 2 || box.width < 200 || box.height < 120) return false;
+      return (!v.muted && v.volume > 0) || box.width * box.height >= 0.3 * innerWidth * innerHeight;
+    }).sort(function (a, b) {
+      var x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+      return y.width * y.height - x.width * x.height;
+    })[0];
+    if (!video || !video.requestPictureInPicture) return "none";
+    if (video.disablePictureInPicture) video.disablePictureInPicture = false;
+    video.removeAttribute("disablepictureinpicture");
+    return video.requestPictureInPicture().then(function () { return "ok"; }, function () { return "fail"; });
+    """
+
+    /// Puts a floating video back into the page and keeps it playing.
+    static let exitScript = """
+    var video = document.pictureInPictureElement || Array.prototype.slice.call(document.querySelectorAll("video"))
+      .filter(function (v) { return v.webkitPresentationMode === "picture-in-picture"; })[0];
+    if (!video) return "none";
+    if (video.webkitSetPresentationMode) video.webkitSetPresentationMode("inline");
+    else document.exitPictureInPicture();
+    return "exit";
+    """
+
+    /// Whether leaving this tab should float its video: it is playing with sound and not floating yet.
+    @MainActor
+    static func shouldAutoFloat(_ tab: BrowserTab) -> Bool {
+        !tab.isPictureInPicture && tab.isPlayingVideo && !tab.isAudioMuted && !tab.isAsleep && !tab.isStartPage
+    }
+
+    /// Floats the tab's playing video when the person leaves it (see `autoEnterScript`).
+    /// `done` runs once, when the page answers or after 2 s.
+    @MainActor
+    static func autoFloat(_ tab: BrowserTab, done: (() -> Void)? = nil) {
+        guard shouldAutoFloat(tab) else { done?(); return }
+        var finished = false
+        let finish = {
+            if finished { return }
+            finished = true
+            done?()
+        }
+        tab.webView.callAsyncJavaScript(autoEnterScript, arguments: [:], in: nil, in: .page) { [weak tab] result in
+            if case .success(let value) = result, value as? String == "ok" {
+                tab?.isPictureInPicture = true
+                tab?.floatedAutomatically = true
+            }
+            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish() }
+    }
+
+    /// Back on the tab: a float that started on its own goes back into the page.
+    @MainActor
+    static func autoReturn(_ tab: BrowserTab) {
+        guard tab.floatedAutomatically, tab.isPictureInPicture else { return }
+        tab.floatedAutomatically = false
+        tab.webView.callAsyncJavaScript(exitScript, arguments: [:], in: nil, in: .page, completionHandler: nil)
+    }
+
+    static let handlerName = "parallaxPictureInPicture"
+
+    /// Tells the browser when a video in this frame starts or stops floating, including when the
+    /// person closes the floating window itself, and (main frame only) whether a video is playing
+    /// with sound, so leaving the tab can float it without asking the page first.
+    /// Runs in the isolated world in every frame.
+    static let pageSource = """
+    (() => {
+      const top = window === window.top;
+      const post = body => { try { webkit.messageHandlers.parallaxPictureInPicture.postMessage(body); } catch (e) {} };
+      let last = false;
+      const report = () => {
+        const active = Array.prototype.some.call(document.querySelectorAll("video"), v =>
+          v.webkitPresentationMode === "picture-in-picture") || !!document.pictureInPictureElement;
+        if (active === last) return;
+        last = active;
+        post({active});
+      };
+      let lastPlaying = false;
+      // Playing with sound, or muted but filling a good part of the window (a live stream left muted).
+      // Muted clips in a feed are smaller and don't count.
+      const counts = v => {
+        if (v.paused || v.ended) return false;
+        if (!v.muted && v.volume > 0) return true;
+        const box = v.getBoundingClientRect();
+        return box.width * box.height >= 0.3 * innerWidth * innerHeight;
+      };
+      const reportPlaying = () => {
+        const playing = Array.prototype.some.call(document.querySelectorAll("video"), counts);
+        if (playing === lastPlaying) return;
+        lastPlaying = playing;
+        post({playing});
+      };
+      // A new main document means the old page's floating video is gone.
+      if (top) post({active: false, playing: false});
+      for (const name of ["webkitpresentationmodechanged", "enterpictureinpicture", "leavepictureinpicture"]) {
+        document.addEventListener(name, () => setTimeout(report, 0), true);
+      }
+      if (top) {
+        for (const name of ["play", "playing", "pause", "ended", "volumechange", "emptied", "timeupdate"]) {
+          document.addEventListener(name, event => {
+            if (event.target instanceof HTMLVideoElement) setTimeout(reportPlaying, 0);
+          }, true);
+        }
+      }
+    })();
+    """
+
+    static var pageScript: WKUserScript {
+        WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
     }
 }

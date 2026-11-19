@@ -15,6 +15,12 @@ struct SplitPageArea: View {
     /// How far left of the window the assistant's off-screen tab is kept.
     static let backstageOffset: CGFloat = 20_000
 
+    private var backstageTabs: [BrowserTab] {
+        var tabs = store.agentBackstageTabs
+        if let floating = store.floatingBackstageTab, !tabs.contains(where: { $0.id == floating.id }) { tabs.append(floating) }
+        return tabs
+    }
+
     var body: some View {
         let panes = store.panes(showing: focused)
         let split = panes.count > 1 ? store.split(of: focused) : nil
@@ -23,7 +29,8 @@ struct SplitPageArea: View {
         // WebKit keeps painting it and running its timers (TabStore+AgentTabs.swift). It sits
         // past the window's left edge: AppKit stacks a newly added web view above the page, so
         // only being out of view keeps it out of sight.
-        ForEach(store.agentBackstageTabs, id: \.id) { backstage in
+        // A tab leaving with a playing video sits here too until it has floated (automatic picture in picture).
+        ForEach(backstageTabs, id: \.id) { backstage in
             WebContainer(webView: backstage.webView)
                 .offset(x: -Self.backstageOffset)
                 .allowsHitTesting(false)
