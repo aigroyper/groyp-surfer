@@ -51,6 +51,7 @@ import WebKit
 ///   importbrowser:<folder>[,<profile n>] | historycount – import from a Chromium folder the app can read
 ///   sheetbutton:<title> | sheettext:<text> – press a button / type into the field of the sheet on screen
 ///   sharestate         – log the tab's screen-sharing state
+///   suspendtab:<n>     – suspend tab n's media the way parking a quiet background tab does
 ///   notes | notesopen:<relative path> | notesjs:<code> | notesmd | notestree | openmd:<path> | notesclip
 ///                      – Notes (scripted runs pass -NotesFolder <dir> to keep away from real notes)
 ///   record[:<title>] | recordstop | recordstate | recordformat:<mp3|m4a> | recordmic:<on|off>
@@ -233,6 +234,12 @@ enum DebugAutomation {
                     try? await Task.sleep(for: .milliseconds(300))
                     log("  hasLoginForm=\(store.selectedTab?.hasLoginForm ?? false)")
                 case "notice": log("  notice=\(store.notice?.text.debugDescription ?? "nil")")
+                case "suspendtab":
+                    // What parking a quiet background tab does (TabStore.park → suspendBecauseHidden).
+                    if let i = Int(arg), store.tabs.indices.contains(i) {
+                        store.tabs[i].suspendBecauseHidden()
+                        log("  suspended tab \(i)")
+                    }
                 case "pagejs":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg, in: nil, contentWorld: .page)
                     log("  pagejs -> \(String(describing: r))")
