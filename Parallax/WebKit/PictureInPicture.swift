@@ -44,11 +44,16 @@ enum PictureInPicture {
 
     /// Toggles picture in picture. `failed` runs when the page has no video that can float.
     @MainActor
-    static func toggle(in webView: WKWebView, failed: @escaping () -> Void) {
+    static func toggle(in webView: WKWebView, entered: (() -> Void)? = nil, exited: (() -> Void)? = nil,
+                       failed: @escaping () -> Void) {
         webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
             let text: String?
             if case .success(let value) = result { text = value as? String } else { text = nil }
-            if text != "ok" && text != "exit" { failed() }
+            switch text {
+            case "ok": entered?()
+            case "exit": exited?()
+            default: failed()
+            }
         }
     }
 
@@ -91,7 +96,7 @@ enum PictureInPicture {
     /// Floats the tab's playing video when the person leaves it (see `autoEnterScript`).
     /// `done` runs once, when the page answers or after 2 s.
     @MainActor
-    static func autoFloat(_ tab: BrowserTab, done: (() -> Void)? = nil) {
+    static func autoFloat(_ tab: BrowserTab, entered: ((BrowserTab) -> Void)? = nil, done: (() -> Void)? = nil) {
         guard shouldAutoFloat(tab) else { done?(); return }
         var finished = false
         let finish = {
@@ -100,9 +105,10 @@ enum PictureInPicture {
             done?()
         }
         tab.webView.callAsyncJavaScript(autoEnterScript, arguments: [:], in: nil, in: .page) { [weak tab] result in
-            if case .success(let value) = result, value as? String == "ok" {
-                tab?.isPictureInPicture = true
-                tab?.floatedAutomatically = true
+            if case .success(let value) = result, value as? String == "ok", let tab {
+                tab.isPictureInPicture = true
+                tab.floatedAutomatically = true
+                entered?(tab)
             }
             finish()
         }
@@ -114,6 +120,7 @@ enum PictureInPicture {
     static func autoReturn(_ tab: BrowserTab) {
         guard tab.floatedAutomatically, tab.isPictureInPicture else { return }
         tab.floatedAutomatically = false
+        LiveChatPopout.shared.closeIfOpened(withFloat: tab)
         tab.webView.callAsyncJavaScript(exitScript, arguments: [:], in: nil, in: .page, completionHandler: nil)
     }
 

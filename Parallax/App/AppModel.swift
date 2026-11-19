@@ -105,7 +105,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let store = self?.keyStore, store.settings.autoPictureInPicture,
                       let tab = store.selectedTab else { return }
-                PictureInPicture.autoFloat(tab)
+                PictureInPicture.autoFloat(tab, entered: { [weak store] in store?.popOutLiveChatWithFloat($0) })
             }
         })
         appActivationObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification,

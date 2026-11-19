@@ -152,6 +152,9 @@ struct BrowserCommands: Commands {
             Button("Picture in Picture") { store?.togglePictureInPicture() }
                 .keyboardShortcut("p", modifiers: [.command, .control])
                 .disabled(store == nil)
+            Button("Pop Out Live Chat") { store?.toggleLiveChat() }
+                .keyboardShortcut("c", modifiers: [.command, .control])
+                .disabled(tab?.isStartPage ?? true)
             Divider()
             // Split View, with Arc's shortcuts.
             Button("New Split View") { store?.addSplitPane() }

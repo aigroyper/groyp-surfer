@@ -33,6 +33,9 @@ struct PrivacySettings: View {
             RowDivider()
             ToggleRow(title: "Automatic picture in picture", isOn: $settings.autoPictureInPicture,
                       detail: "A video playing with sound floats in its own window when you switch tabs or apps, and goes back into the page when you return. ⌃⌘P floats or closes it any time.")
+            RowDivider()
+            ToggleRow(title: "Pop out live chat with the video", isOn: $settings.popOutLiveChat,
+                      detail: "When a live stream on X, YouTube, Rumble, Kick or Twitch floats, its chat opens in a small window you can move and resize. ⌃⌘C opens or closes it any time.")
         }
         SettingsCard(title: "Secure DNS",
                      footer: "WebKit looks up addresses through macOS, so Parallax can’t pick its own DNS server the way Chrome does. To encrypt lookups for every app, install an encrypted DNS profile from your DNS provider (Cloudflare, NextDNS, Quad9) or turn on iCloud Private Relay.") {

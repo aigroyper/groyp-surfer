@@ -590,7 +590,7 @@ final class TabStore: ObservableObject, TabHost {
             }
             if settings.autoPictureInPicture, let playing = leaving.first(where: PictureInPicture.shouldAutoFloat) {
                 floatingBackstageID = playing.id
-                PictureInPicture.autoFloat(playing) { [weak self] in
+                PictureInPicture.autoFloat(playing, entered: { [weak self] in self?.popOutLiveChatWithFloat($0) }) { [weak self] in
                     if self?.floatingBackstageID == playing.id { self?.floatingBackstageID = nil }
                 }
             }
@@ -828,8 +828,35 @@ final class TabStore: ObservableObject, TabHost {
             return
         }
         guard let tab = selectedTab, !tab.isStartPage else { return }
-        PictureInPicture.toggle(in: tab.webView) { [weak self] in
+        PictureInPicture.toggle(in: tab.webView,
+                                entered: { [weak self, weak tab] in if let tab { self?.popOutLiveChatWithFloat(tab) } },
+                                exited: { [weak tab] in if let tab { LiveChatPopout.shared.closeIfOpened(withFloat: tab) } }) { [weak self] in
             self?.post(Notice(text: "This page has no video that can float", symbol: .tvPlay, kind: .info))
+        }
+    }
+
+    /// View ▸ Pop Out Live Chat: the selected tab's live chat in its own floating window, or closes it.
+    func toggleLiveChat() {
+        let chat = LiveChatPopout.shared
+        guard let tab = selectedTab, !tab.isStartPage else { return }
+        LiveChatPopout.findSource(in: tab) { [weak self] source in
+            guard let self else { return }
+            guard let source else {
+                if chat.isOpen { chat.close() } else {
+                    self.post(Notice(text: "This page has no live chat to pop out", symbol: .messageSquareText, kind: .info))
+                }
+                return
+            }
+            if chat.isOpen && chat.source == source { chat.close() } else { chat.open(source, store: self) }
+        }
+    }
+
+    /// A live stream's video just floated: its chat comes out too, when that setting is on.
+    func popOutLiveChatWithFloat(_ tab: BrowserTab) {
+        guard settings.popOutLiveChat, !LiveChatPopout.shared.isOpen else { return }
+        LiveChatPopout.findSource(in: tab) { [weak self, weak tab] source in
+            guard let self, let tab, let source, tab.isPictureInPicture else { return }
+            LiveChatPopout.shared.open(source, store: self, withFloat: tab)
         }
     }
 

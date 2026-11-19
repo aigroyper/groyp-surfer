@@ -243,6 +243,8 @@ final class BrowserSettings: ObservableObject {
     @Published var blockAutoplaySound: Bool { didSet { defaults.set(blockAutoplaySound, forKey: Keys.blockAutoplaySound) } }
     /// A video playing with sound floats on its own when you leave its tab or switch apps, as in Chrome.
     @Published var autoPictureInPicture: Bool { didSet { defaults.set(autoPictureInPicture, forKey: Keys.autoPictureInPicture) } }
+    /// When a live stream's video floats, its chat pops out into a floating window too.
+    @Published var popOutLiveChat: Bool { didSet { defaults.set(popOutLiveChat, forKey: Keys.popOutLiveChat) } }
     /// Settings ▸ Advanced security measures. Every switch is off by default. Per profile.
     @Published var security: SecurityMeasures {
         didSet { defaults.set(try? JSONEncoder().encode(security), forKey: Keys.security) }
@@ -357,6 +359,7 @@ final class BrowserSettings: ObservableObject {
         static let fingerprinting = "settings.privacy.fingerprintingProtection"
         static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
         static let autoPictureInPicture = "settings.media.autoPictureInPicture"
+        static let popOutLiveChat = "settings.media.popOutLiveChat"
         static let security = "settings.security.measures"
         static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
         static let keepAwakeSites = "settings.performance.keepAwakeSites"
@@ -392,6 +395,7 @@ final class BrowserSettings: ObservableObject {
         protectFingerprinting = bool(Keys.fingerprinting, true)
         blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
         autoPictureInPicture = bool(Keys.autoPictureInPicture, true)
+        popOutLiveChat = bool(Keys.popOutLiveChat, true)
         security = defaults.data(forKey: Keys.security)
             .flatMap { try? JSONDecoder().decode(SecurityMeasures.self, from: $0) } ?? SecurityMeasures()
         autofillAddresses = defaults.data(forKey: Keys.autofillAddresses)
@@ -617,7 +621,7 @@ final class BrowserSettings: ObservableObject {
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.fingerprinting, Keys.blockAutoplaySound,
-        Keys.autoPictureInPicture,
+        Keys.autoPictureInPicture, Keys.popOutLiveChat,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 

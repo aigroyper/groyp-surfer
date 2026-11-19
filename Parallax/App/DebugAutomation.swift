@@ -166,6 +166,12 @@ enum DebugAutomation {
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
                     log("  js -> \(String(describing: r))")
                 case "pip": store.togglePictureInPicture()
+                case "livechat": store.toggleLiveChat()
+                case "chatsnap": await snapshot(name: arg, window: LiveChatPopout.shared.debugPanel)
+                case "chatjs":
+                    let r = try? await LiveChatPopout.shared.debugWebView?.evaluateJavaScript(arg)
+                    log("  chatjs -> \(String(describing: r))")
+                case "chatstate": log("  chat open=\(LiveChatPopout.shared.isOpen) source=\(String(describing: LiveChatPopout.shared.source)) withFloat=\(LiveChatPopout.shared.openedWithFloat != nil)")
                 case "pipstate":
                     for (i, t) in store.tabs.enumerated() { log("  tab \(i) pip=\(t.isPictureInPicture) auto=\(t.floatedAutomatically) playing=\(t.isPlayingVideo) muted=\(t.isAudioMuted) asleep=\(t.isAsleep) setting=\(store.settings.autoPictureInPicture)") }
                 case "assistantpage": store.openAssistantPage()
