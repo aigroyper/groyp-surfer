@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.current?.endAssistantConversations()
+            NoteEditors.flushAll()
             AppModel.current?.saveNow()
             // The panel bridge is outside the sandbox. Ask its hook to stop it before
             // this process exits. It also notices a crash on its own and exits, so a

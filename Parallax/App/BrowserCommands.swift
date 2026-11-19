@@ -185,6 +185,11 @@ struct BrowserCommands: Commands {
             Button("Downloads") { store?.showDownloads() }
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(store == nil)
+            Button("Notes") { store?.showNotes() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("Clip to Notes") { store?.clipToNotes() }
+                .disabled(tab == nil || tab?.isStartPage == true || tab?.internalPage != nil)
             Button("Clear Browsing Data…") { store?.showClearBrowsingData() }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled(store == nil)

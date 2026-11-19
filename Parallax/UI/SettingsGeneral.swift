@@ -20,6 +20,7 @@ struct GeneralSettings: View {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
         DefaultBrowserSettings()
+        NotesSettings(store: store)
         SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
         SettingsCard(title: "Ads and trackers",
                      footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The list is built into Parallax and is not downloaded. Allow a site here or from the site info button left of the address. YouTube, Prime Video and Rumble keep their own blockers. Open pages reload when you change a switch.") {

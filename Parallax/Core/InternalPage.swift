@@ -17,6 +17,11 @@ enum InternalPage: Equatable {
     case assistant
     /// `parallax://extensions`: the profile's web extensions, as chrome://extensions.
     case extensions
+    /// `parallax://notes`: pages kept as Markdown files in a local folder, with a block editor.
+    case notes
+    /// A Markdown file from anywhere on the Mac, rendered and editable, saved back to the file.
+    /// Its address is the file's own `file://` URL.
+    case markdownFile(URL)
 
     static let scheme = "parallax"
 
@@ -44,6 +49,8 @@ enum InternalPage: Equatable {
             self = .assistant
         case ("extensions", 0):
             self = .extensions
+        case ("notes", 0):
+            self = .notes
         default:
             return nil
         }
@@ -60,6 +67,8 @@ enum InternalPage: Equatable {
         case .taskManager: URL(string: "parallax://task-manager")!
         case .assistant: URL(string: "parallax://assistant")!
         case .extensions: URL(string: "parallax://extensions")!
+        case .notes: URL(string: "parallax://notes")!
+        case .markdownFile(let file): file
         }
     }
 
@@ -73,6 +82,8 @@ enum InternalPage: Equatable {
         case .taskManager: "Task Manager"
         case .assistant: "Assistant"
         case .extensions: "Extensions"
+        case .notes: "Notes"
+        case .markdownFile(let file): file.deletingPathExtension().lastPathComponent
         }
     }
 
@@ -86,13 +97,16 @@ enum InternalPage: Equatable {
         case .taskManager: .gauge
         case .assistant: .sparkles
         case .extensions: .puzzle
+        case .notes: .notebookPen
+        case .markdownFile: .fileText
         }
     }
 
     /// Same page, ignoring the settings section. One tab per kind is reused.
     func isSameKind(as other: InternalPage) -> Bool {
         switch (self, other) {
-        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles), (.taskManager, .taskManager), (.assistant, .assistant), (.extensions, .extensions): true
+        case (.settings, .settings), (.history, .history), (.downloads, .downloads), (.bookmarks, .bookmarks), (.profiles, .profiles), (.taskManager, .taskManager), (.assistant, .assistant), (.extensions, .extensions), (.notes, .notes): true
+        case let (.markdownFile(a), .markdownFile(b)): a.standardizedFileURL == b.standardizedFileURL
         default: false
         }
     }

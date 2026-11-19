@@ -203,6 +203,13 @@ struct ContentArea: View {
             case .extensions:
                 ExtensionsPage(store: store)
                     .transition(.opacity)
+            case .notes:
+                NotesPage(store: store, tab: tab)
+                    .transition(.opacity)
+            case .markdownFile(let url):
+                MarkdownFilePage(store: store, tab: tab, url: url)
+                    .id(url)
+                    .transition(.opacity)
             case .assistant:
                 AssistantPage(store: store)
                     .id(store.assistant.taskKey)

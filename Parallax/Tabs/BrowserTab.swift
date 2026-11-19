@@ -219,6 +219,11 @@ final class BrowserTab: ObservableObject, Identifiable {
     /// Opens a file the person chose. WebKit gets read access to that one file only.
     func loadFile(_ file: URL) {
         let file = file.standardizedFileURL
+        // Markdown opens in the notes editor, rendered and editable, instead of as plain text.
+        if NoteFiles.isMarkdown(file), let store = controller.host as? TabStore {
+            store.showMarkdownFile(file, in: self)
+            return
+        }
         if isStartPage { canReturnToNewTab = true }
         coveringWithStartPage = false
         openedFile = file

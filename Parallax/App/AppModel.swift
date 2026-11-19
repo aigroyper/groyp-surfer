@@ -398,6 +398,10 @@ final class AppModel: ObservableObject {
     /// Opens `url` in `store` as a new tab, or in place of a lone empty New Tab (a window that
     /// was opened just to show the link).
     private func openLink(_ url: URL, in store: TabStore) {
+        if NoteFiles.isMarkdown(url) {
+            store.openMarkdownFile(url)
+            return
+        }
         if store.tabs.count == 1, let only = store.tabs.first, only.isStartPage, only.internalPage == nil {
             store.navigateSelected(to: url)
         } else {
@@ -407,7 +411,8 @@ final class AppModel: ObservableObject {
 
     /// A link handed to Parallax by another app, or by the default-browser setting.
     func openIncoming(_ url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || NoteFiles.isMarkdown(url) else { return }
         let now = Date()
         recentIncoming.removeAll { now.timeIntervalSince($0.1) > 1.5 }
         if recentIncoming.contains(where: { $0.0 == url }) { return }
@@ -429,7 +434,9 @@ final class AppModel: ObservableObject {
         let store = build(profile: request.profile, snapshot: nil, adopting: request.adopting,
                           dataStore: request.dataStore, owner: request.owner)
         store.pendingFrame = request.frame
-        if let url = request.url { store.selectedTab?.load(url) }
+        if let url = request.url {
+            if NoteFiles.isMarkdown(url) { store.openMarkdownFile(url) } else { store.selectedTab?.load(url) }
+        }
         return store
     }
 

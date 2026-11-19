@@ -123,6 +123,7 @@ struct BrowserMenuPanel: View {
                 submenu("Bookmarks", .star, enabled: store.bookmarks != nil) { page = .bookmarks(BookmarkFolder.barID) }
                 submenu("History", .history) { page = .history }
                 item("Downloads", .circleArrowDown, "⌥⌘L") { store.showDownloads() }
+                item("Notes", .notebookPen, "⇧⌘O") { store.showNotes() }
             }
             section { submenu("More Tools", .wrench) { page = .moreTools } }
             section(divider: false) {

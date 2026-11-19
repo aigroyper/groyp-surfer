@@ -1280,6 +1280,7 @@ final class TabStore: ObservableObject, TabHost {
     }
 
     func showFindBar() {
+        if showNoteFind() { return }
         // As on the Mac generally, the find text from another app (or ⌘E) is where a new search starts.
         if !isFindBarVisible, findQuery.isEmpty,
            let shared = NSPasteboard(name: .find).string(forType: .string), !shared.isEmpty {

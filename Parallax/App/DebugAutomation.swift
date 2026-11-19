@@ -51,6 +51,8 @@ import WebKit
 ///   importbrowser:<folder>[,<profile n>] | historycount – import from a Chromium folder the app can read
 ///   sheetbutton:<title> | sheettext:<text> – press a button / type into the field of the sheet on screen
 ///   sharestate         – log the tab's screen-sharing state
+///   notes | notesopen:<relative path> | notesjs:<code> | notesmd | notestree | openmd:<path> | notesclip
+///                      – Notes (scripted runs pass -NotesFolder <dir> to keep away from real notes)
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -419,6 +421,8 @@ enum DebugAutomation {
                 case "quit": NSApp.terminate(nil)
                 case "extload", "extlist", "extaction", "extpopup", "extoptions", "extremove", "extenable", "extscan":
                     if #available(macOS 15.4, *) { await extensionCommand(cmd, arg, store: store) }
+                case "notes", "notesjs", "notesmd", "notesopen", "openmd", "notesclip", "notestree", "notestype":
+                    await notesCommand(cmd, arg, store: store)
                 default: log("unknown command \(cmd)")
                 }
             }

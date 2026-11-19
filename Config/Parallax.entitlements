@@ -12,6 +12,9 @@
 	<true/>
 	<key>com.apple.security.files.downloads.read-write</key>
 	<true/>
+	<!-- Notes keeps its pages in a folder the person picks; the bookmark keeps access across launches. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
 	<key>com.apple.security.device.camera</key>
 	<true/>
 	<key>com.apple.security.device.audio-input</key>
@@ -20,6 +23,11 @@
 	<true/>
 	<!-- Picture in picture: the floating window is drawn by PIPAgent. The app sandbox can't reach it,
 	     so WebKit enters PiP but no window ever shows. Safari's own sandbox allows this lookup. -->
+	<!-- Notes' default folder, ~/Documents/Parallax Notes, without asking first. -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Documents/Parallax Notes/</string>
+	</array>
 	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
 	<array>
 		<string>com.apple.PIPAgent</string>

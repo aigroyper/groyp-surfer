@@ -142,6 +142,8 @@ enum Lucide: String, CaseIterable, Sendable {
     case pin
     case pinOff = "pin-off"
     case folderPlus = "folder-plus"
+    case notebookPen = "notebook-pen"
+    case filePlus = "file-plus"
     case archive
     case image
     case video
