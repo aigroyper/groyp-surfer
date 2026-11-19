@@ -45,7 +45,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     /// Installs or removes page scripts to match the settings.
     func applySettings() {
         let key = [
-            settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockTrackers,
+            settings.blockYouTubeAds, settings.blockPrimeVideoAds, settings.blockRumbleAds, settings.blockTrackers,
             settings.sendGlobalPrivacyControl,
             settings.security.blockClipboardRead, settings.security.blockThirdPartyFrames,
             settings.security.rejectCookieBanners,
@@ -75,11 +75,17 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         if settings.blockPrimeVideoAds {
             contentController.addUserScript(PrimeVideoAdBlock.pageScript)
         }
+        if settings.blockRumbleAds {
+            contentController.addUserScript(RumbleAdBlock.pageScript)
+        }
         adBlockRules.update(identifier: YouTubeAdBlock.ruleIdentifier,
                             json: settings.blockYouTubeAds ? YouTubeAdBlock.rulesJSON : nil,
                             controller: contentController)
         adBlockRules.update(identifier: PrimeVideoAdBlock.ruleIdentifier,
                             json: settings.blockPrimeVideoAds ? PrimeVideoAdBlock.rulesJSON : nil,
+                            controller: contentController)
+        adBlockRules.update(identifier: RumbleAdBlock.ruleIdentifier,
+                            json: settings.blockRumbleAds ? RumbleAdBlock.rulesJSON : nil,
                             controller: contentController)
         let exceptions = settings.adBlockExceptions
         let trackerList = WebAdBlock.identifier(exceptions: exceptions)

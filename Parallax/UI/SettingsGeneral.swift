@@ -22,7 +22,7 @@ struct GeneralSettings: View {
         DefaultBrowserSettings()
         SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
         SettingsCard(title: "Ads and trackers",
-                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The list is built into Parallax and is not downloaded. Allow a site here or from the site info button left of the address. YouTube and Prime Video keep their own blockers. Open pages reload when you change a switch.") {
+                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The list is built into Parallax and is not downloaded. Allow a site here or from the site info button left of the address. YouTube, Prime Video and Rumble keep their own blockers. Open pages reload when you change a switch.") {
             ToggleRow(title: "Block ads and trackers", isOn: $settings.blockTrackers)
             if settings.blockTrackers {
                 RowDivider()
@@ -32,6 +32,8 @@ struct GeneralSettings: View {
             ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
             RowDivider()
             ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
+            RowDivider()
+            ToggleRow(title: "Block Rumble ads", isOn: $settings.blockRumbleAds)
         }
         AssistantSettings(store: store, panel: store.assistant)
         SettingsCard(title: "About") {

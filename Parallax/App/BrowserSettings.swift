@@ -101,6 +101,8 @@ final class BrowserSettings: ObservableObject {
     @Published var blockYouTubeAds: Bool { didSet { defaults.set(blockYouTubeAds, forKey: Keys.blockYouTubeAds) } }
     /// Strip and block ads on Prime Video. The rest of Amazon is unchanged.
     @Published var blockPrimeVideoAds: Bool { didSet { defaults.set(blockPrimeVideoAds, forKey: Keys.blockPrimeVideoAds) } }
+    /// Strip and block video and page ads on Rumble, and Rumble's ad server everywhere.
+    @Published var blockRumbleAds: Bool { didSet { defaults.set(blockRumbleAds, forKey: Keys.blockRumbleAds) } }
     /// Block a built-in list of third-party tracker hosts. The list is in the app.
     @Published var blockTrackers: Bool { didSet { defaults.set(blockTrackers, forKey: Keys.blockTrackers) } }
     /// Sites where ads and trackers are not blocked (Chrome-style per-site exception), as hosts
@@ -349,6 +351,7 @@ final class BrowserSettings: ObservableObject {
         static let shortcutsRevision = "settings.newTab.shortcutsRevision"
         static let blockYouTubeAds = "settings.youtube.blockAds"
         static let blockPrimeVideoAds = "settings.primevideo.blockAds"
+        static let blockRumbleAds = "settings.rumble.blockAds"
         static let blockTrackers = "settings.trackers.block"
         static let adBlockExceptions = "settings.trackers.exceptions"
         static let showBookmarksBar = "settings.bookmarks.showBar"
@@ -445,6 +448,7 @@ final class BrowserSettings: ObservableObject {
         }
         blockYouTubeAds = bool(Keys.blockYouTubeAds, true)
         blockPrimeVideoAds = bool(Keys.blockPrimeVideoAds, true)
+        blockRumbleAds = bool(Keys.blockRumbleAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
         adBlockExceptions = defaults.stringArray(forKey: Keys.adBlockExceptions) ?? []
         defaults.removeObject(forKey: "settings.agent.paused")
@@ -619,7 +623,7 @@ final class BrowserSettings: ObservableObject {
     /// Settings that belong to one profile. Everything else in `Keys` is app-wide.
     static let profileKeys: [String] = [
         Keys.searchEngine, Keys.showGrok, Keys.shortcuts, Keys.shortcutsRevision,
-        Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
+        Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockRumbleAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.fingerprinting, Keys.blockAutoplaySound,
         Keys.autoPictureInPicture, Keys.popOutLiveChat,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,

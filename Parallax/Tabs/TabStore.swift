@@ -165,6 +165,7 @@ final class TabStore: ObservableObject, TabHost {
     private var settingsObserver: AnyCancellable?
     private var youtubeAdsObserver: AnyCancellable?
     private var primeVideoAdsObserver: AnyCancellable?
+    private var rumbleAdsObserver: AnyCancellable?
     private var trackerObserver: AnyCancellable?
     private var trackingObserver: AnyCancellable?
     private var securityObserver: AnyCancellable?
@@ -248,6 +249,15 @@ final class TabStore: ObservableObject, TabHost {
             .sink { [weak self] _ in
                 guard let self else { return }
                 for tab in self.tabs where PrimeVideoAdBlock.isPrimeVideoPage(tab.webView.url) {
+                    tab.reload()
+                }
+            }
+        rumbleAdsObserver = settings.$blockRumbleAds
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                for tab in self.tabs where RumbleAdBlock.isRumblePage(tab.webView.url) {
                     tab.reload()
                 }
             }
