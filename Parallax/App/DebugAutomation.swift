@@ -53,6 +53,8 @@ import WebKit
 ///   sharestate         – log the tab's screen-sharing state
 ///   notes | notesopen:<relative path> | notesjs:<code> | notesmd | notestree | openmd:<path> | notesclip
 ///                      – Notes (scripted runs pass -NotesFolder <dir> to keep away from real notes)
+///   record[:<title>] | recordstop | recordstate | recordformat:<mp3|m4a> | recordmic:<on|off>
+///                      – meeting recording (scripted runs pass -RecordingFolder <dir>)
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -421,6 +423,8 @@ enum DebugAutomation {
                 case "quit": NSApp.terminate(nil)
                 case "extload", "extlist", "extaction", "extpopup", "extoptions", "extremove", "extenable", "extscan":
                     if #available(macOS 15.4, *) { await extensionCommand(cmd, arg, store: store) }
+                case "record", "recordstop", "recordstate", "recordformat", "recordmic":
+                    await recordCommand(cmd, arg, store: store)
                 case "notes", "notesjs", "notesmd", "notesopen", "openmd", "notesclip", "notestree", "notestype", "notesexport", "notesexportdialog":
                     await notesCommand(cmd, arg, store: store)
                 default: log("unknown command \(cmd)")

@@ -155,6 +155,7 @@ struct BrowserCommands: Commands {
             Button("Pop Out Live Chat") { store?.toggleLiveChat() }
                 .keyboardShortcut("c", modifiers: [.command, .control])
                 .disabled(tab?.isStartPage ?? true)
+            RecordingMenuItem(store: store)
             Divider()
             // Split View, with Arc's shortcuts.
             Button("New Split View") { store?.addSplitPane() }

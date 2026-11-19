@@ -33,6 +33,7 @@ struct ToolbarView: View {
             DownloadsButton(store: store, downloads: downloads)
             ExtensionToolbarItems(store: store, tab: tab)
             ToolbarDivider()
+            RecordingToolbarButton(store: store)
             if tab.isSharingScreen {
                 StopSharingButton(tab: tab)
             }

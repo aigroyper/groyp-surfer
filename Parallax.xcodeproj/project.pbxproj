@@ -283,6 +283,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = local.personal.parallax;
 				PRODUCT_NAME = Parallax;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Parallax/App/Parallax-Bridging-Header.h";
 			};
 			name = Debug;
 		};
@@ -319,6 +320,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = local.personal.parallax;
 				PRODUCT_NAME = Parallax;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Parallax/App/Parallax-Bridging-Header.h";
 			};
 			name = Release;
 		};

@@ -13,6 +13,9 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<!-- Meeting recording taps Parallax's own sound (the other people in a call). -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Parallax records the sound of its own tabs, such as the other people in a meeting, when you start a recording. Recordings stay on this Mac.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>A website you are visiting asked to use your location. Parallax asks you for each site.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

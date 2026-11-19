@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            // Close the meeting recording's file so it plays.
+            MeetingRecorder.shared.stop()
             AppModel.current?.endAssistantConversations()
             NoteEditors.flushAll()
             AppModel.current?.saveNow()
