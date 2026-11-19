@@ -52,6 +52,22 @@ extension DebugAutomation {
                 }
                 try? await Task.sleep(for: .milliseconds(40))
             }
+        case "notesexport":
+            // notesexport:<pdf|html|markdown>,<everything|nofiles>,<out path>
+            let parts = arg.components(separatedBy: ",")
+            guard parts.count >= 3, let editor, let doc = editor.document else { log("  no note"); return }
+            var options = NoteExportOptions()
+            options.format = NoteExportOptions.Format(rawValue: parts[0]) ?? .pdf
+            options.content = parts[1] == "nofiles" ? .noFiles : .everything
+            let md = NotesLibrary.shared.read(doc.url) ?? ""
+            let html = await editor.evaluate("notes.exportHTML(\(options.excludesImages))") as? String ?? ""
+            let zip = options.format == .markdown && !options.excludesImages && md.contains("](")
+            let result = await NoteExporter.write(options, markdown: md, bodyHTML: html, note: doc.url,
+                                                  title: doc.url.deletingPathExtension().lastPathComponent, zip: zip,
+                                                  to: URL(fileURLWithPath: parts[2]), window: store.window)
+            log("  export -> \(result)")
+        case "notesexportdialog":
+            log("  export dialog opened \(NoteExportHost.debugOpenCount) times")
         case "notesclip":
             store.clipToNotes()
         default:

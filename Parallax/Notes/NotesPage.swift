@@ -92,6 +92,7 @@ struct NotesPage: View {
         }
         .background(Theme.window)
         .modifier(NoteTheme(editor: editor))
+        .modifier(NoteExportHost(editor: editor, store: store))
         .onAppear(perform: appear)
         .onChange(of: selected) { _, url in
             guard let url else { editor.close(); return }
@@ -304,6 +305,13 @@ struct NotesPage: View {
             Divider()
         }
         Button("Rename") { renaming = node.id }
+        if node.kind == .page {
+            Button("Export…") {
+                selected = node.url
+                editor.open(node.url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { editor.exportRequest += 1 }
+            }
+        }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
         if node.kind == .page {
             Button("Copy Path") {
@@ -519,6 +527,7 @@ struct MarkdownFilePage: View {
         }
         .background(Theme.window)
         .modifier(NoteTheme(editor: editor))
+        .modifier(NoteExportHost(editor: editor, store: store))
         .onAppear {
             editor.store = store
             editor.onOpenNote = { target in

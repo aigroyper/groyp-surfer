@@ -31,6 +31,7 @@
    "case-sensitive": "<path d=\"m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16\" /> <path d=\"M22 9v7\" /> <path d=\"M3.304 13h6.392\" /> <circle cx=\"18.5\" cy=\"12.5\" r=\"3.5\" />",
    "chevron-up": "<path d=\"m18 15-6-6-6 6\" />",
    "whole-word": "<circle cx=\"7\" cy=\"12\" r=\"3\" /> <path d=\"M10 9v6\" /> <circle cx=\"17\" cy=\"12\" r=\"3\" /> <path d=\"M14 7v8\" /> <path d=\"M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1\" />",
+   "download": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />",
    "chevron-down": "<path d=\"m6 9 6 6 6-6\" />"
   };
 
@@ -141,7 +142,7 @@
       case 'image': {
         const p = el('p', undefined, 'img');
         const img = el('img');
-        img.setAttribute('data-src', b.src || '');
+        img.setAttribute('data-src', b.url || '');
         img.alt = b.alt || '';
         if (b.title) img.title = b.title;
         p.appendChild(img);
@@ -540,7 +541,7 @@
       '<span class="group" data-group="table" hidden><span class="sep"></span>' +
         b('row', 'rows-3', 'Add a row below', 'Row') + b('col', 'columns-3', 'Add a column to the right', 'Column') +
         b('delrow', 'x', 'Delete this row', 'Row') + b('delcol', 'x', 'Delete this column', 'Column') + '</span>' +
-      b('find', 'search', 'Find and replace  ⌘F') +
+      b('find', 'search', 'Find and replace  ⌘F') + b('export', 'download', 'Export as PDF, HTML or Markdown  ⌘⇧E') +
       '<span class="stats" id="stats"></span>';
     $bar.addEventListener('mousedown', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
     $bar.addEventListener('click', (e) => {
@@ -575,6 +576,7 @@
       case 'image': savedRange = inDoc() ? range().cloneRange() : null; post({ type: 'pickImage' }); return;
       case 'row': case 'col': case 'delrow': case 'delcol': tableAction(act); return;
       case 'find': openFind(); return;
+      case 'export': flush(); post({ type: 'export' }); return;
     }
     changed();
     updateToolbar();
@@ -1058,6 +1060,7 @@
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.shiftKey && e.key === 'f') { e.preventDefault(); openFind(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); flush(); post({ type: 'export' }); return; }
     if (mod && e.altKey && (e.key === 'f' || e.key === 'ƒ')) { e.preventDefault(); openFind(); $r.focus(); return; }
     if (mod && e.key === 'g' && findOpen()) { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); return; }
     if (e.key === 'Escape' && findOpen() && !e.target.closest('#find')) { closeFind(); }
@@ -1287,6 +1290,18 @@
     },
     flush() { commitTitle(); return flush(); },
     openFind() { openFind(); },
+    // The note as clean HTML for Export: no editing attributes, images by their own addresses.
+    exportHTML(excludeImages) {
+      const copy = $doc.cloneNode(true);
+      copy.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+      copy.querySelectorAll('img').forEach((img) => {
+        if (excludeImages) { const p = img.closest('p.img'); (p || img).remove(); return; }
+        img.setAttribute('src', img.getAttribute('data-src') || img.getAttribute('src') || '');
+        img.removeAttribute('data-src');
+      });
+      copy.querySelectorAll('p').forEach((p) => { if (!p.textContent.trim() && !p.querySelector('img')) p.remove(); });
+      return copy.innerHTML.replace(/\u200b/g, '');
+    },
     focus() { $doc.focus(); placeIn($doc.firstElementChild || $doc, true); },
     // For tests and automation: the note's Markdown right now.
     markdown() { return markdown(); },

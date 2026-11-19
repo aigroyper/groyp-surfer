@@ -29,6 +29,10 @@ final class NoteEditorController: NSObject, ObservableObject {
     let library: NotesLibrary
     /// The editor renamed or moved its note (title edited). The page updates its selection.
     var onMoved: ((URL) -> Void)?
+    /// The page's Export button (or ⌘⇧E).
+    var onExport: (() -> Void)?
+    /// Bumped to open the Export dialog from outside the page (the sidebar's Export…).
+    @Published var exportRequest = 0
     /// A relative link to another note was opened.
     var onOpenNote: ((URL) -> Void)?
 
@@ -256,6 +260,8 @@ final class NoteEditorController: NSObject, ObservableObject {
         case "saveImage":
             guard let data = (body["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
             saveImage(data, name: body["name"] as? String ?? "image.png", after: body["afterId"] as? String)
+        case "export":
+            onExport?()
         case "copy":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)
@@ -421,7 +427,7 @@ private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
 }
 
 /// Serves the editor's own files from the bundle, and note images from disk.
-private final class NoteSchemeHandler: NSObject, WKURLSchemeHandler {
+final class NoteSchemeHandler: NSObject, WKURLSchemeHandler {
     weak var controller: NoteEditorController?
     private static let editorFiles: Set<String> = [
         "NoteEditor.html", "NoteEditor.css", "NoteEditor.js", "NoteMarkdown.js",

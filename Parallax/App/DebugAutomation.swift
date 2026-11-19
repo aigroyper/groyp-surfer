@@ -421,7 +421,7 @@ enum DebugAutomation {
                 case "quit": NSApp.terminate(nil)
                 case "extload", "extlist", "extaction", "extpopup", "extoptions", "extremove", "extenable", "extscan":
                     if #available(macOS 15.4, *) { await extensionCommand(cmd, arg, store: store) }
-                case "notes", "notesjs", "notesmd", "notesopen", "openmd", "notesclip", "notestree", "notestype":
+                case "notes", "notesjs", "notesmd", "notesopen", "openmd", "notesclip", "notestree", "notestype", "notesexport", "notesexportdialog":
                     await notesCommand(cmd, arg, store: store)
                 default: log("unknown command \(cmd)")
                 }

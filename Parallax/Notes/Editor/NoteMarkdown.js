@@ -246,7 +246,7 @@
 
       if ((m = line.match(RE.image))) {
         i++;
-        push({ type: 'image', src: m[2].replace(/^<|>$/g, ''), alt: m[1], title: m[3] || '', html: '' }, from, i);
+        push({ type: 'image', url: m[2].replace(/^<|>$/g, ''), alt: m[1], title: m[3] || '', html: '' }, from, i);
         continue;
       }
 
@@ -377,7 +377,7 @@
       }
       case 'divider': return '---';
       case 'image': {
-        const src = /[\s()]/.test(b.src || '') ? '<' + b.src + '>' : (b.src || '');
+        const src = /[\s()]/.test(b.url || '') ? '<' + b.url + '>' : (b.url || '');
         return '![' + (b.alt || '').replace(/[\[\]]/g, '\\$&') + '](' + src + (b.title ? ' "' + b.title + '"' : '') + ')';
       }
       case 'table': {
