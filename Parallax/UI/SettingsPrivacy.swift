@@ -33,7 +33,7 @@ struct PrivacySettings: View {
             ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)
             RowDivider()
             ToggleRow(title: "Automatic picture in picture", isOn: $settings.autoPictureInPicture,
-                      detail: "A video playing with sound floats in its own window when you switch tabs or apps, and goes back into the page when you return. ⌃⌘P floats or closes it any time.")
+                      detail: "A video playing with sound floats in its own window when you switch to another tab, and goes back into the page when you return to it. ⌃⌘P floats or closes it any time.")
             RowDivider()
             ToggleRow(title: "Pop out live chat with the video", isOn: $settings.popOutLiveChat,
                       detail: "When a live stream on X, YouTube, Rumble, Kick or Twitch floats, its chat opens in a small window you can move and resize. ⌃⌘C opens or closes it any time.")
