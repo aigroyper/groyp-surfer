@@ -114,6 +114,20 @@ final class NewTabSettingsTests: XCTestCase {
         XCTAssertFalse(s.addShortcut(title: "", address: "one-more.com"))
     }
 
+    func testDragMovesShortcutOntoTargetAndPersists() {
+        let d = freshDefaults()
+        let s = BrowserSettings(defaults: d)
+        for host in ["a.com", "b.com", "c.com", "d.com"] { XCTAssertTrue(s.addShortcut(title: "", address: host)) }
+        let ids = s.startShortcuts.map(\.id)
+        s.moveShortcut(id: ids[0], onto: ids[2])  // forward: a lands where c was
+        XCTAssertEqual(s.startShortcuts.map(\.subtitle), ["b.com", "c.com", "a.com", "d.com"])
+        s.moveShortcut(id: ids[3], onto: ids[1])  // backward: d lands where b was
+        XCTAssertEqual(s.startShortcuts.map(\.subtitle), ["d.com", "b.com", "c.com", "a.com"])
+        s.moveShortcut(id: ids[1], onto: ids[1])  // onto itself: no change
+        s.moveShortcut(id: "missing", onto: ids[1])
+        XCTAssertEqual(BrowserSettings(defaults: d).startShortcuts.map(\.subtitle), ["d.com", "b.com", "c.com", "a.com"])
+    }
+
     // MARK: Shortcuts from the bookmark popup and the New Tab page
 
     func testSetShortcutForBookmarkedSite() {

@@ -558,6 +558,16 @@ final class BrowserSettings: ObservableObject {
         startShortcuts.swapAt(i, j)
     }
 
+    /// Drag and drop on the New Tab page: the dragged shortcut takes the target's place and the
+    /// ones between shift over by one.
+    func moveShortcut(id: String, onto targetID: String) {
+        guard id != targetID,
+              let from = startShortcuts.firstIndex(where: { $0.id == id }),
+              let to = startShortcuts.firstIndex(where: { $0.id == targetID }) else { return }
+        let item = startShortcuts.remove(at: from)
+        startShortcuts.insert(item, at: to)
+    }
+
 
     func agentGrants(for profile: BrowserProfile) -> AgentGrants {
         agentGrants[profile.rawValue] ?? AgentGrants()

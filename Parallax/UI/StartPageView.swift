@@ -12,6 +12,12 @@ struct StartPageView: View {
     @State private var editing: ShortcutEditTarget?
     @FocusState private var promptFocused: Bool
     @ObservedObject private var siteArt = SiteArtStore.shared
+    /// Drag to rearrange: the tile being moved, where it was grabbed, and every tile's frame in the grid.
+    @State private var drag: ShortcutDrag?
+    /// The grid's size; tile slots are worked out from it, so tiles never write state while laid out.
+    @State private var gridSize: CGSize = .zero
+    /// A drag ends with a mouse-up over the tile; that release must not also open the site.
+    @State private var suppressOpenUntil = Date.distantPast
 
     var body: some View {
         ZStack {
@@ -178,10 +184,21 @@ struct StartPageView: View {
                 ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
                     ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil,
                                  art: settings.showSiteArt ? siteArt.art(for: s.url) : nil) {
+                        guard drag == nil, Date() >= suppressOpenUntil else { return }
                         // ⌘-click opens a background tab, ⇧⌘-click a foreground one, as on bookmarks and links.
                         openFromBrowserPage(s.url, store: store)
                     }
                     .task(id: s.url) { if settings.showSiteArt { siteArt.request(s.url) } }
+                    // While held, the tile's slot stays in the grid (so the others make room) but is
+                    // drawn by the floating copy below instead, which never animates away from the pointer.
+                    .opacity(drag?.id == s.id ? 0.001 : 1)
+                    // Drag a tile onto another to take its place. A plain gesture, not a system drag,
+                    // so the page's web view underneath can't swallow the drop.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.gridSpace))
+                            .onChanged { value in dragChanged(s.id, value) }
+                            .onEnded { _ in dragEnded() }
+                    )
                     .contextMenu {
                         Button("Open in New Tab") { store.newTab(url: s.url, after: store.selectedTab, focusAddressBar: false) }
                         Divider()
@@ -193,9 +210,78 @@ struct StartPageView: View {
                     AddShortcutTile { editing = .add }
                 }
             }
+            .overlay(alignment: .topLeading) { heldTile }
+            .coordinateSpace(.named(Self.gridSpace))
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                if size.width.isFinite, size.height.isFinite { gridSize = size }
+            }
+            .animation(.easeOut(duration: 0.22), value: settings.startShortcuts.map(\.id))
         }
         .frame(maxWidth: 776)
         .padding(.horizontal, 32)
+    }
+
+    private static let gridSpace = "shortcutGrid"
+
+    private static let columns = 3
+    private static let gap: CGFloat = 12
+
+    /// Slot `index` in the grid, from the grid's size (every tile is the same size).
+    private func slotFrame(_ index: Int) -> CGRect? {
+        let count = settings.startShortcuts.count + (settings.shortcutsFull ? 0 : 1)
+        let rows = max(1, (count + Self.columns - 1) / Self.columns)
+        let w = (gridSize.width - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+        let h = (gridSize.height - Self.gap * CGFloat(rows - 1)) / CGFloat(rows)
+        guard w > 0, h > 0, w.isFinite, h.isFinite else { return nil }
+        return CGRect(x: CGFloat(index % Self.columns) * (w + Self.gap),
+                      y: CGFloat(index / Self.columns) * (h + Self.gap), width: w, height: h)
+    }
+
+    /// The shortcut slot under a point, if any.
+    private func slotIndex(at p: CGPoint) -> Int? {
+        settings.startShortcuts.indices.first { slotFrame($0)?.contains(p) == true }
+    }
+
+    /// The card being dragged, pinned to the pointer and outside the grid's reorder animation.
+    @ViewBuilder private var heldTile: some View {
+        if let drag, let index = settings.startShortcuts.firstIndex(where: { $0.id == drag.id }),
+           let slot = slotFrame(index) {
+            let s = settings.startShortcuts[index]
+            let x = drag.location.x - drag.grab.width, y = drag.location.y - drag.grab.height
+            if x.isFinite, y.isFinite {
+                ShortcutTile(shortcut: s, keyLabel: index < 9 ? "\(index + 1)" : nil,
+                             art: settings.showSiteArt ? siteArt.art(for: s.url) : nil) {}
+                    .frame(width: slot.width, height: slot.height)
+                    .scaleEffect(1.03)
+                    .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                    .offset(x: x, y: y)
+                    .allowsHitTesting(false)
+                    .transaction { $0.animation = nil }
+            }
+        }
+    }
+
+    private func dragChanged(_ id: String, _ value: DragGesture.Value) {
+        guard value.location.x.isFinite, value.location.y.isFinite,
+              value.startLocation.x.isFinite, value.startLocation.y.isFinite else { return }
+        if drag == nil {
+            guard let index = settings.startShortcuts.firstIndex(where: { $0.id == id }),
+                  let frame = slotFrame(index) else { return }
+            drag = ShortcutDrag(id: id, grab: CGSize(width: value.startLocation.x - frame.minX,
+                                                     height: value.startLocation.y - frame.minY),
+                                location: value.location)
+        }
+        drag?.location = value.location
+        // The tile under the pointer gives up its slot; the ones between shift by one.
+        if let target = slotIndex(at: value.location),
+           let from = settings.startShortcuts.firstIndex(where: { $0.id == id }), target != from {
+            settings.moveShortcut(id: id, onto: settings.startShortcuts[target].id)
+        }
+    }
+
+    private func dragEnded() {
+        suppressOpenUntil = Date().addingTimeInterval(0.35)
+        withAnimation(.easeOut(duration: 0.2)) { drag = nil }
     }
 
     /// Digit 1–9 opens that shortcut. Shift opens it in a new tab. Typing in a field is left alone.
@@ -271,6 +357,13 @@ private struct ShortcutGlyph: View {
             }
         }
     }
+}
+
+struct ShortcutDrag: Equatable {
+    var id: String
+    /// Pointer position inside the tile when the drag began.
+    var grab: CGSize
+    var location: CGPoint
 }
 
 /// Bare digit on the new-tab page. `1` is the first shortcut. Shift opens a new tab.
