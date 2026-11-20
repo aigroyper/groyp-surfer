@@ -627,7 +627,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         progress = 0
         loadError = nil
         coveringWithStartPage = true
-        if !isAudioMuted {
+        if !suspendedForNewTab {
             suspendedForNewTab = true
             webView.setAllMediaPlaybackSuspended(true) { }
         }
@@ -640,7 +640,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         mainFramePainted = false
         if suspendedForNewTab {
             suspendedForNewTab = false
-            if !isAudioMuted { webView.setAllMediaPlaybackSuspended(false) { } }
+            if !suspendedBecauseHidden { webView.setAllMediaPlaybackSuspended(false) { } }
         }
         if webView.backForwardList.currentItem == nil, let target = requestedURL ?? url {
             loadRequestCount += 1
@@ -705,28 +705,35 @@ final class BrowserTab: ObservableObject, Identifiable {
 
     func setPinned(_ pinned: Bool) { isPinned = pinned }
 
+    /// Mute Site silences the page, as in Chrome. Videos keep playing without sound.
+    /// (It used to suspend all media, which froze every video on a muted site.)
     func setMuted(_ muted: Bool) {
         guard muted != isAudioMuted || muted else { return }
         isAudioMuted = muted
         if muted { isAudible = true }
-        suspendedBecauseHidden = false
-        webView.setAllMediaPlaybackSuspended(muted) { }
+        Self.setPageAudioMuted(webView, muted)
+    }
+
+    /// `-[WKWebView _setPageMuted:]` with `_WKMediaAudioMuted` (1) or none (0).
+    private static func setPageAudioMuted(_ webView: WKWebView, _ muted: Bool) {
+        let setter = NSSelectorFromString("_setPageMuted:")
+        guard let method = class_getInstanceMethod(object_getClass(webView), setter) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Setter.self)(webView, setter, muted ? 1 : 0)
     }
 
     /// Quiet a tab that is no longer visible, so WebKit can treat it as idle.
     func suspendBecauseHidden() {
         guard !suspendedBecauseHidden else { return }
         suspendedBecauseHidden = true
-        if !isAudioMuted {
-            webView.setAllMediaPlaybackSuspended(true) { }
-        }
+        webView.setAllMediaPlaybackSuspended(true) { }
     }
 
     /// Bring a tab's media back when it is selected again. A user mute stays muted.
     func resumeFromHidden() {
         let wasHidden = suspendedBecauseHidden
         suspendedBecauseHidden = false
-        guard wasHidden, !isAudioMuted, !suspendedForNewTab else { return }
+        guard wasHidden, !suspendedForNewTab else { return }
         webView.setAllMediaPlaybackSuspended(false) { }
     }
 
