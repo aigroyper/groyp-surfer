@@ -171,6 +171,13 @@ struct ProfilesPage: View {
                     .background(Theme.card)
                     .clipShape(Theme.cardShape)
                     .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+                    ToggleRow(title: "Show profile chooser on startup", isOn: $profiles.showsChooserOnStartup,
+                              detail: "When you have more than one profile, Parallax asks who is using it each time it opens.")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                        .background(Theme.card)
+                        .clipShape(Theme.cardShape)
+                        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
                 }
                 .frame(maxWidth: 860, alignment: .leading)
                 .padding(.horizontal, 32)

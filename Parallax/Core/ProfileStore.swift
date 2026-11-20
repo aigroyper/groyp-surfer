@@ -50,12 +50,24 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var profiles: [ProfileInfo]
     /// Set by "Add Profile…" in the ⋮ menu so the profiles page opens with the new-profile form.
     @Published var composeRequested = false
+    /// Chrome's "Show on startup": with more than one profile, launch opens the profile chooser
+    /// instead of a window. App-wide, saved in `.standard`; on unless turned off.
+    @Published var showsChooserOnStartup: Bool {
+        didSet { preferences?.set(showsChooserOnStartup, forKey: Self.chooserKey) }
+    }
     private let fileURL: URL?
+    private let preferences: UserDefaults?
+    static let chooserKey = "profiles.showChooserOnStartup"
 
-    init(profiles: [ProfileInfo], fileURL: URL? = nil) {
+    init(profiles: [ProfileInfo], fileURL: URL? = nil, preferences: UserDefaults? = nil) {
         self.profiles = profiles.isEmpty ? [Self.seedPersonal] : profiles
         self.fileURL = fileURL
+        self.preferences = preferences
+        showsChooserOnStartup = preferences?.object(forKey: Self.chooserKey) as? Bool ?? true
     }
+
+    /// Whether a launch opens the chooser: only when there is a choice to make.
+    var opensChooserAtLaunch: Bool { profiles.count > 1 && showsChooserOnStartup }
 
     /// Personal and Work, as every build before profiles had them.
     static func standardSeed() -> [ProfileInfo] { [seedPersonal, seedWork] }
@@ -70,12 +82,12 @@ final class ProfileStore: ObservableObject {
         let url = AppSupport.file("profiles.json")
         if let data = try? Data(contentsOf: url),
            let saved = try? JSONDecoder().decode([ProfileInfo].self, from: data), !saved.isEmpty {
-            return ProfileStore(profiles: saved, fileURL: url)
+            return ProfileStore(profiles: saved, fileURL: url, preferences: .standard)
         }
         let existing = ["windows.json", "history-personal.json", "history-work.json",
                         "bookmarks-personal.json", "bookmarks-work.json", "sites-personal.json", "sites-work.json"]
             .contains { FileManager.default.fileExists(atPath: AppSupport.file($0).path) }
-        let store = ProfileStore(profiles: existing ? standardSeed() : [seedPersonal], fileURL: url)
+        let store = ProfileStore(profiles: existing ? standardSeed() : [seedPersonal], fileURL: url, preferences: .standard)
         store.save()
         return store
     }

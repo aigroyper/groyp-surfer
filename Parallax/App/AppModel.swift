@@ -74,6 +74,11 @@ final class AppModel: ObservableObject {
     var openHandler: ((String) -> Void)?
 
     @Published private(set) var stores: [TabStore] = []
+    /// True while the launch window shows the profile chooser instead of a browser window.
+    @Published private(set) var isChoosingProfile = false
+    /// Saved windows of profiles not opened yet this launch. They stay in the session file and
+    /// come back when their profile is opened, as Chrome keeps each profile's last session.
+    private var deferred: [SessionDocument.Window] = []
     /// Bumped when the key window changes so menu commands rebuild.
     @Published private(set) var revision = 0
     weak var keyStore: TabStore?
@@ -166,6 +171,7 @@ final class AppModel: ObservableObject {
                               document: document, restore: settings.restoreTabsOnLaunch,
                               persistsWindows: true, erasesDeletedProfiles: true)
         current = model
+        model.isChoosingProfile = profiles.opensChooserAtLaunch
         model.installThemeScope()
         for url in launchURLs { model.openIncoming(url) }
         launchURLs = []
@@ -320,7 +326,8 @@ final class AppModel: ObservableObject {
 
     /// Opens one SwiftUI window per saved window after the first. Safe to call from every window.
     func openRestoredWindows() {
-        guard !didOpenExtras else { return }
+        // Until a profile is chosen, the saved windows aren't sorted into open and held back.
+        guard !didOpenExtras, !isChoosingProfile else { return }
         didOpenExtras = true
         let extras = pending
         for window in extras {
@@ -340,17 +347,26 @@ final class AppModel: ObservableObject {
 
     func saveNow() {
         guard persistsWindows, settings.restoreTabsOnLaunch else { return }
-        let windows = stores.filter { $0.profile.persistsSession && profiles.contains($0.profile) }.map { store in
-            let snap = store.snapshot()
-            return SessionDocument.Window(profile: store.profile.rawValue, tabs: snap.tabs, selectedIndex: snap.selectedIndex)
-        }
-        guard let data = try? JSONEncoder().encode(SessionDocument(windows: windows)) else { return }
+        guard let data = try? JSONEncoder().encode(SessionDocument(windows: sessionWindows())) else { return }
         let url = AppSupport.file("windows.json")
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try data.write(to: url, options: .atomic)
             SessionStore.standard.clear()
         } catch {}
+    }
+
+    /// What the session file holds: the open windows, then saved windows of profiles not opened
+    /// this launch (all of them while the chooser is still up).
+    func sessionWindows() -> [SessionDocument.Window] {
+        let open = stores.filter { $0.profile.persistsSession && profiles.contains($0.profile) }.map { store in
+            let snap = store.snapshot()
+            return SessionDocument.Window(profile: store.profile.rawValue, tabs: snap.tabs, selectedIndex: snap.selectedIndex)
+        }
+        let waiting = (deferred + (isChoosingProfile ? pending : [])).filter {
+            profiles.contains(BrowserProfile(rawValue: $0.profile) ?? .private)
+        }
+        return open + waiting
     }
 
     func scheduleSave() {
@@ -490,9 +506,37 @@ final class AppModel: ObservableObject {
            let window = store.window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-        } else {
+        } else if !reopenDeferred(profile) {
             openWindow(profile: profile)
         }
+    }
+
+    // MARK: Profile chooser
+
+    /// The chooser's pick. Only `profile`'s saved windows reopen; the others wait in `deferred`
+    /// for their profile. Private opens one private window and keeps every saved window.
+    /// Returns the profile the launch window should claim.
+    func chooseProfile(_ profile: BrowserProfile) -> BrowserProfile {
+        let profile = profiles.resolve(profile)
+        isChoosingProfile = false
+        let mine = pending.filter { $0.profile == profile.rawValue }
+        deferred += pending.filter { $0.profile != profile.rawValue }
+        pending = mine
+        return profile
+    }
+
+    /// Opens the windows `profile` had open when Parallax last quit, if any were held back.
+    private func reopenDeferred(_ profile: BrowserProfile) -> Bool {
+        guard !profile.isPrivate, openHandler != nil else { return false }
+        let mine = deferred.filter { $0.profile == profile.rawValue }
+        guard !mine.isEmpty else { return false }
+        deferred.removeAll { $0.profile == profile.rawValue }
+        pending += mine
+        for _ in mine {
+            openHandler?(WindowRequest(profile: profile, token: UUID().uuidString).value)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     /// Windows of `profile`, including private windows opened from it.
@@ -514,6 +558,7 @@ final class AppModel: ObservableObject {
         profiles.remove(profile)
         settings.forgetAgentGrants(for: profile)
         pending.removeAll { $0.profile == profile.rawValue }
+        deferred.removeAll { $0.profile == profile.rawValue }
         contexts[profile] = nil
         // Open a window in another profile first, or closing the last window quits the app.
         if !keepsWindows { openWindow(profile: profiles.defaultProfile) }
@@ -645,6 +690,16 @@ struct WindowHost: View {
                     .modifier(ProfileColorScheme(settings: store.settings))
                     .background(WindowProfileTag(profile: store.ownerProfile.rawValue))
                     .onAppear { appear(store) }
+            } else if app.isChoosingProfile, request.token == nil {
+                // The launch window asks who is using Parallax, as Chrome's profile picker does.
+                ProfileChooser(profiles: app.profiles) { picked in
+                    let profile = app.chooseProfile(picked)
+                    store = app.claim(requested: profile)
+                }
+                .modifier(ProfileColorScheme(settings: app.settings))
+                .background(WindowProfileTag(profile: app.profiles.defaultProfile.rawValue))
+                .background(ChooserWindowSizing())
+                .onAppear(perform: installOpenHandler)
             } else {
                 Theme.window.onAppear {
                     if store == nil { store = app.claim(requested: request.profile, token: request.token) }
@@ -659,11 +714,15 @@ struct WindowHost: View {
         .onOpenURL { app.openIncoming($0) }
     }
 
-    private func appear(_ store: TabStore) {
+    private func installOpenHandler() {
         app.openHandler = { value in
             // SwiftUI builds the new window's views inside this call: build them with its theme.
             ThemeScope.run(app.theme(forWindowValue: value)) { openWindow(id: "browser", value: value) }
         }
+    }
+
+    private func appear(_ store: TabStore) {
+        installOpenHandler()
         guard !didStart else { return }
         didStart = true
         app.openRestoredWindows()
