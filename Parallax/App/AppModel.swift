@@ -682,7 +682,7 @@ struct WindowHost: View {
                     .modifier(ProfileTheme(settings: store.settings))
                     .onAppear { appear(store) }
             } else if app.isChoosingProfile, request.token == nil {
-                // The launch window asks who is using Parallax, as Chrome's profile picker does.
+                // The launch window asks which profile to open, as Chrome's profile picker does.
                 ProfileChooser(profiles: app.profiles) { picked in
                     let profile = app.chooseProfile(picked)
                     store = app.claim(requested: profile)

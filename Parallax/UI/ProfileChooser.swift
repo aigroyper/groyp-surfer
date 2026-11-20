@@ -14,8 +14,6 @@ struct ProfileChooser: View {
     @State private var newColor: ProfileColor = .green
     @FocusState private var nameFocused: Bool
 
-    private let columns = [GridItem(.adaptive(minimum: 148, maximum: 148), spacing: 16)]
-
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 36)
@@ -24,7 +22,7 @@ struct ProfileChooser: View {
                     .resizable()
                     .frame(width: 56, height: 56)
                     .accessibilityHidden(true)
-                Text("Who's using Parallax?")
+                Text("Choose a profile")
                     .font(theme.display(26))
                     .foregroundStyle(theme.text)
                 Text("Each profile keeps its own history, bookmarks, settings, cookies and site data.")
@@ -38,7 +36,7 @@ struct ProfileChooser: View {
                 composer
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 16) {
+                    FlowRow(spacing: 16, centered: true) {
                         ForEach(profiles.profiles) { info in
                             ProfileChooserCard(title: info.name, help: "Open \(info.name)") {
                                 ProfileAvatar(info: info, size: 64)

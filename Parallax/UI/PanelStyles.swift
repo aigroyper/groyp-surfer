@@ -52,8 +52,10 @@ struct PanelChipButton: View {
 }
 
 /// Lays children left to right and wraps to a new line when the row is full.
+/// With `centered`, each line sits in the middle of the available width.
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
+    var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
@@ -65,7 +67,7 @@ struct FlowRow: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
+            var x = bounds.minX + (centered ? ((bounds.width - row.width) / 2).rounded() : 0)
             for index in row.indices {
                 let size = subviews[index].sizeThatFits(.unspecified)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
