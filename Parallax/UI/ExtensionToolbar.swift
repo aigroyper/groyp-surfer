@@ -71,6 +71,7 @@ private func runAction(_ manager: ExtensionManager, id: String, store: TabStore,
 /// One extension's toolbar button: its icon for the current tab, with its badge.
 @available(macOS 15.4, *)
 private struct ExtensionActionButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var manager: ExtensionManager
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
@@ -93,7 +94,7 @@ private struct ExtensionActionButton: View {
                     if let icon {
                         Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
                     } else {
-                        Icon(.puzzle, size: 16).foregroundStyle(Theme.textSecondary)
+                        Icon(.puzzle, size: 16).foregroundStyle(theme.textSecondary)
                     }
                 }
                 .frame(width: 16, height: 16)
@@ -101,17 +102,17 @@ private struct ExtensionActionButton: View {
                 .opacity(enabled ? 1 : 0.45)
                 if let badge = action?.badgeText, !badge.isEmpty {
                     Text(badge)
-                        .font(.ui(9, .bold))
-                        .foregroundStyle(Theme.window)
+                        .font(theme.ui(9, .bold))
+                        .foregroundStyle(theme.window)
                         .lineLimit(1)
                         .padding(.horizontal, 3)
                         .frame(minWidth: 13, minHeight: 12)
-                        .background(Theme.controlShape.fill(Theme.text))
+                        .background(theme.controlShape.fill(theme.text))
                         .offset(x: 1, y: -1)
                 }
             }
-            .background(Theme.controlShape.fill(hovering ? Theme.surface : .clear))
-            .overlay(Theme.controlShape.stroke(hovering ? Theme.strokeStrong : .clear, lineWidth: 1))
+            .background(theme.controlShape.fill(hovering ? theme.surface : .clear))
+            .overlay(theme.controlShape.stroke(hovering ? theme.strokeStrong : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -132,6 +133,7 @@ private struct ExtensionActionButton: View {
 /// The puzzle-piece menu: every extension with its pin, and a link to the Extensions page.
 @available(macOS 15.4, *)
 private struct ExtensionsMenu: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var manager: ExtensionManager
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
@@ -142,31 +144,31 @@ private struct ExtensionsMenu: View {
         let _ = manager.actionRevision
         VStack(alignment: .leading, spacing: 0) {
             Text("Extensions")
-                .font(.ui(TypeScale.footnote, .semibold))
+                .font(theme.ui(TypeScale.footnote, .semibold))
                 .labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
             let running = manager.records.filter { manager.contexts[$0.id] != nil }
             if running.isEmpty {
                 Text(manager.records.isEmpty ? "No extensions yet." : "All extensions are turned off.")
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.textSecondary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
             }
             ForEach(running) { record in
                 MenuRow(manager: manager, store: store, tab: tab, record: record, anchor: anchor, dismiss: dismiss)
             }
-            Rectangle().fill(Theme.stroke).frame(height: 1).padding(.vertical, 6)
+            Rectangle().fill(theme.stroke).frame(height: 1).padding(.vertical, 6)
             Button {
                 dismiss()
                 store.open(.extensions)
             } label: {
                 HStack(spacing: 10) {
-                    Icon(.settings, size: 15).foregroundStyle(Theme.textSecondary)
-                    Text("Manage Extensions").font(.ui(TypeScale.callout)).foregroundStyle(Theme.text)
+                    Icon(.settings, size: 15).foregroundStyle(theme.textSecondary)
+                    Text("Manage Extensions").font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
                     Spacer()
                 }
                 .padding(.horizontal, 14)
@@ -181,6 +183,7 @@ private struct ExtensionsMenu: View {
     }
 
     private struct MenuRow: View {
+        @Environment(\.theme) private var theme
         @ObservedObject var manager: ExtensionManager
         @ObservedObject var store: TabStore
         @ObservedObject var tab: BrowserTab
@@ -201,8 +204,8 @@ private struct ExtensionsMenu: View {
                     HStack(spacing: 10) {
                         ExtensionIcon(image: action?.icon(for: CGSize(width: 18, height: 18)) ?? ext?.icon(for: CGSize(width: 18, height: 18)), size: 18)
                         Text(ext?.displayName ?? "Extension")
-                            .font(.ui(TypeScale.callout))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.callout))
+                            .foregroundStyle(theme.text)
                             .lineLimit(1)
                         Spacer(minLength: 6)
                     }
@@ -224,6 +227,7 @@ private struct ExtensionsMenu: View {
 
 /// An extension's icon, or the puzzle piece when it has none.
 struct ExtensionIcon: View {
+    @Environment(\.theme) private var theme
     let image: NSImage?
     var size: CGFloat = 32
 
@@ -232,7 +236,7 @@ struct ExtensionIcon: View {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
             } else {
-                Icon(.puzzle, size: size * 0.8).foregroundStyle(Theme.textSecondary)
+                Icon(.puzzle, size: size * 0.8).foregroundStyle(theme.textSecondary)
             }
         }
         .frame(width: size, height: size)

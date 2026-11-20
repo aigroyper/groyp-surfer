@@ -3,6 +3,7 @@ import SwiftUI
 /// The composer's usage button: a ring for how full the thread's context is. It opens the usage
 /// popover with this thread's tokens, speed and cost, and each signed-in CLI's plan limits.
 struct PanelUsageButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
     @State private var hovering = false
@@ -22,7 +23,7 @@ struct PanelUsageButton: View {
             PanelContextRing(fraction: fraction ?? 0, size: 18)
                 .opacity(fraction == nil ? 0.55 : 1)
                 .frame(width: 34, height: 38)
-                .background(Theme.controlShape.fill(open.wrappedValue ? Theme.surfaceHover : (hovering ? Theme.surface : .clear)))
+                .background(theme.controlShape.fill(open.wrappedValue ? theme.surfaceHover : (hovering ? theme.surface : .clear)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -45,15 +46,16 @@ struct PanelUsageButton: View {
 
 /// A thin ring, filled clockwise. Turns the warning color past 80%.
 struct PanelContextRing: View {
+    @Environment(\.theme) private var theme
     let fraction: Double
     var size: CGFloat = 18
 
     var body: some View {
         ZStack {
-            Circle().stroke(Theme.stroke, lineWidth: 2)
+            Circle().stroke(theme.stroke, lineWidth: 2)
             Circle()
                 .trim(from: 0, to: max(0.001, fraction))
-                .stroke(fraction > 0.8 ? Theme.warning : Theme.text, style: StrokeStyle(lineWidth: 2, lineCap: .butt))
+                .stroke(fraction > 0.8 ? theme.warning : theme.text, style: StrokeStyle(lineWidth: 2, lineCap: .butt))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
@@ -63,14 +65,15 @@ struct PanelContextRing: View {
 
 /// A straight meter: track and fill. Square ends, as the default theme is square.
 struct PanelMeter: View {
+    @Environment(\.theme) private var theme
     let fraction: Double
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Theme.surfaceHover)
+                Rectangle().fill(theme.surfaceHover)
                 Rectangle()
-                    .fill(fraction >= 0.9 ? Theme.danger : (fraction >= 0.75 ? Theme.warning : Theme.text))
+                    .fill(fraction >= 0.9 ? theme.danger : (fraction >= 0.75 ? theme.warning : theme.text))
                     .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }
@@ -80,6 +83,7 @@ struct PanelMeter: View {
 }
 
 struct PanelUsageList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
     @ObservedObject var plan: AssistantPlanUsage
@@ -96,13 +100,13 @@ struct PanelUsageList: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
+        VStack(alignment: .leading, spacing: theme.space.m) {
             thread
-            Rectangle().fill(Theme.stroke).frame(height: 1)
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Rectangle().fill(theme.stroke).frame(height: 1)
+            VStack(alignment: .leading, spacing: theme.space.m) {
                 Text("Plan limits")
                     .spaceLabel(9.5, tracking: 1.8, weight: .medium)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                 ForEach(backends, id: \.self) { backend in
                     PanelPlanRow(backend: backend, limits: plan.limits[backend],
                                  refreshing: plan.refreshing.contains(backend)) {
@@ -124,10 +128,10 @@ struct PanelUsageList: View {
     }
 
     private var thread: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             Text("This thread")
                 .spaceLabel(9.5, tracking: 1.8, weight: .medium)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             if let latest = panel.transcript.latestUsage, let total = panel.transcript.totalUsage {
                 if latest.context > 0 {
                     HStack {
@@ -136,10 +140,10 @@ struct PanelUsageList: View {
                         Text(latest.window > 0
                              ? "\(PanelUsageFormat.tokens(latest.context)) / \(PanelUsageFormat.tokens(latest.window))"
                              : PanelUsageFormat.tokens(latest.context))
-                            .font(.dataMono(TypeScale.footnote))
+                            .font(theme.dataMono(TypeScale.footnote))
                     }
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.text)
                     if latest.window > 0 {
                         PanelMeter(fraction: Double(latest.context) / Double(latest.window))
                     }
@@ -156,8 +160,8 @@ struct PanelUsageList: View {
                 }
             } else {
                 Text(panel.busy ? "Counting when this reply ends…" : "Send a message to see its tokens, speed, and cost.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -165,16 +169,17 @@ struct PanelUsageList: View {
 
     private func stat(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).foregroundStyle(Theme.textSecondary)
-            Spacer(minLength: Theme.Space.s)
-            Text(value).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.text)
+            Text(title).foregroundStyle(theme.textSecondary)
+            Spacer(minLength: theme.space.s)
+            Text(value).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.text)
         }
-        .font(.ui(TypeScale.callout))
+        .font(theme.ui(TypeScale.callout))
     }
 }
 
 /// One CLI's plan: a meter per window, or a line saying why there are no numbers.
 private struct PanelPlanRow: View {
+    @Environment(\.theme) private var theme
     let backend: String
     let limits: PlanLimits?
     let refreshing: Bool
@@ -196,23 +201,23 @@ private struct PanelPlanRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: theme.space.s) {
                 PanelMenuIcon.backend(backend).view
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .frame(width: 16, height: 16)
                 Text(AssistantCLI.info(backend)?.name ?? backend)
-                    .font(.ui(TypeScale.callout, .medium))
-                    .foregroundStyle(Theme.text)
-                Spacer(minLength: Theme.Space.s)
+                    .font(theme.ui(TypeScale.callout, .medium))
+                    .foregroundStyle(theme.text)
+                Spacer(minLength: theme.space.s)
                 if let fetched = limits?.fetched, !(limits?.windows.isEmpty ?? true) {
                     Text(Date().timeIntervalSince(fetched) < 60 ? "just now"
                          : Self.relative.localizedString(for: fetched, relativeTo: Date()))
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                 }
                 Button(action: refresh) {
                     Icon(.refreshCw, size: 12)
-                        .foregroundStyle(refreshing ? Theme.textTertiary : Theme.textSecondary)
+                        .foregroundStyle(refreshing ? theme.textTertiary : theme.textSecondary)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
@@ -225,24 +230,24 @@ private struct PanelPlanRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(window.label)
-                            Spacer(minLength: Theme.Space.s)
+                            Spacer(minLength: theme.space.s)
                             Text(PanelUsageFormat.percent(window.used) + " used")
-                                .font(.dataMono(TypeScale.footnote))
+                                .font(theme.dataMono(TypeScale.footnote))
                         }
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                         PanelMeter(fraction: window.used)
                         if let reset = resetLine(window) {
                             Text(reset)
-                                .font(.ui(TypeScale.caption))
-                                .foregroundStyle(Theme.textTertiary)
+                                .font(theme.ui(TypeScale.caption))
+                                .foregroundStyle(theme.textTertiary)
                         }
                     }
                 }
             } else {
                 Text(refreshing ? "Checking…" : (limits?.note.isEmpty == false ? limits!.note : defaultNote))
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

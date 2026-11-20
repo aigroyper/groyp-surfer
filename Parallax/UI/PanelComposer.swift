@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// `store` is not observed: this view only calls actions on it. Redraws come from the settings,
 /// the session, and the tab, so a tab-list or download change elsewhere does not rebuild the composer.
 struct PanelComposer: View {
+    @Environment(\.theme) private var theme
     let store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
@@ -29,35 +30,35 @@ struct PanelComposer: View {
     }
 
     /// Comet's box is much rounder than the rest of the chrome. Square themes stay square.
-    static var boxShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: (Theme.Radius.base * 2.2).rounded(), style: .continuous)
+    private var boxShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: (theme.radius.base * 2.2).rounded(), style: .continuous)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
+        VStack(alignment: .leading, spacing: theme.space.m) {
             // The tab the next message is about, just above the box. The add menu takes its place.
             if showsTabLine && !tab.isStartPage && !plusOpen {
                 sharing
-                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.horizontal, theme.space.l)
             }
             if let alert = panel.injectionAlert {
                 PanelInjectionCard(alert: alert, panel: panel)
-                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.horizontal, theme.space.l)
                     .transition(.opacity)
             }
             PanelWatchProposals(store: store)
-                .padding(.horizontal, Theme.Space.l)
+                .padding(.horizontal, theme.space.l)
             if !panel.attachmentNotice.isEmpty {
                 notice
             }
             if panel.mode == .computer && !plusOpen {
                 PanelComputerBanner(local: settings.assistantBackend == "local", settings: settings)
-                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.horizontal, theme.space.l)
                     .transition(.opacity)
             }
             if panel.hasTaskControl && !plusOpen {
                 PanelControlBanner(panel: panel)
-                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.horizontal, theme.space.l)
                     .transition(.opacity)
             }
             menuAndBox
@@ -84,7 +85,7 @@ struct PanelComposer: View {
 
     /// The add menu opens inside a darker card that also holds the box, so they read as one piece.
     private var menuAndBox: some View {
-        VStack(spacing: Theme.Space.m) {
+        VStack(spacing: theme.space.m) {
             if plusOpen {
                 PanelPlusMenu(store: store, panel: panel, tab: tab)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -94,31 +95,31 @@ struct PanelComposer: View {
         // The card reaches past the box on every side, so the box doesn't move when the menu opens.
         .background {
             if plusOpen {
-                Self.outerShape.fill(Theme.window)
-                    .overlay(Self.outerShape.strokeBorder(Theme.stroke))
-                    .padding(-Theme.Space.s)
+                outerShape.fill(theme.window)
+                    .overlay(outerShape.strokeBorder(theme.stroke))
+                    .padding(-theme.space.s)
             }
         }
     }
 
-    private static var outerShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: (Theme.Radius.base * 2.6).rounded(), style: .continuous)
+    private var outerShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: (theme.radius.base * 2.6).rounded(), style: .continuous)
     }
 
     /// Attachments, the text, and the controls along the bottom.
     private var box: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             if !panel.attachments.isEmpty {
                 PanelAttachmentStrip(panel: panel)
-                    .padding(.horizontal, Theme.Space.m)
-                    .padding(.top, Theme.Space.m)
+                    .padding(.horizontal, theme.space.m)
+                    .padding(.top, theme.space.m)
             }
             ZStack(alignment: .topLeading) {
                 if panel.draft.isEmpty {
                     Text(placeholder)
-                        .font(.ui(ComposerField.size))
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.leading, Theme.Space.xxs)
+                        .font(theme.ui(ComposerField.size))
+                        .foregroundStyle(theme.textTertiary)
+                        .padding(.leading, theme.space.xxs)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -139,26 +140,26 @@ struct PanelComposer: View {
                 .accessibilityLabel(placeholder)
             }
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
-            .padding(.horizontal, Theme.Space.l + Theme.Space.xxs)
-            .padding(.top, panel.attachments.isEmpty ? Theme.Space.l : Theme.Space.xxs)
+            .padding(.horizontal, theme.space.l + theme.space.xxs)
+            .padding(.top, panel.attachments.isEmpty ? theme.space.l : theme.space.xxs)
             controls
-                .padding(.horizontal, Theme.Space.m)
-                .padding(.bottom, Theme.Space.m)
+                .padding(.horizontal, theme.space.m)
+                .padding(.bottom, theme.space.m)
         }
-        .background(Self.boxShape.fill(Theme.surfaceRaised))
-        .overlay(Self.boxShape.strokeBorder(boxStroke, lineWidth: panel.mode == .computer && !dropTargeted ? 1.5 : 1))
+        .background(boxShape.fill(theme.surfaceRaised))
+        .overlay(boxShape.strokeBorder(boxStroke, lineWidth: panel.mode == .computer && !dropTargeted ? 1.5 : 1))
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: drop)
     }
 
     /// + on the left; the model picker and send on the right.
     private var controls: some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             PanelRoundButton(symbol: plusOpen ? .x : .plus, help: plusOpen ? "Close" : "Add images, files, or this tab",
                              filled: plusOpen) {
                 panel.openMenu = plusOpen ? nil : .plus
             }
             PanelModeToggle(panel: panel)
-            Spacer(minLength: Theme.Space.xs)
+            Spacer(minLength: theme.space.xs)
             PanelModelButton(store: store, settings: settings, panel: panel)
             sendButton
         }
@@ -166,18 +167,18 @@ struct PanelComposer: View {
 
     /// Computer mode draws the box in the text color, so the stronger mode is visible at a glance.
     private var boxStroke: Color {
-        if dropTargeted { return Theme.accentInk }
-        if panel.mode == .computer { return Theme.text }
-        return panel.draft.isEmpty ? Theme.stroke : Theme.strokeStrong
+        if dropTargeted { return theme.accentInk }
+        if panel.mode == .computer { return theme.text }
+        return panel.draft.isEmpty ? theme.stroke : theme.strokeStrong
     }
 
     private var sendButton: some View {
         let live = canSend || panel.busy
         return Button(action: panel.busy ? panel.stop : { panel.openMenu = nil; store.sendPanelDraft() }) {
             Icon(panel.busy ? .squareFill : .arrowUp, size: panel.busy ? 12 : 18)
-                .foregroundStyle(live ? Theme.window : Theme.textTertiary)
+                .foregroundStyle(live ? theme.window : theme.textTertiary)
                 .frame(width: 40, height: 40)
-                .background(sendShape.fill(live ? Theme.text : Theme.surfaceHover))
+                .background(sendShape.fill(live ? theme.text : theme.surfaceHover))
                 .contentShape(sendShape)
         }
         .buttonStyle(.plain)
@@ -186,20 +187,20 @@ struct PanelComposer: View {
         .accessibilityLabel(panel.busy ? "Stop" : "Send")
     }
 
-    private var sendShape: AnyShape { Theme.Radius.base > 0 ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
+    private var sendShape: AnyShape { theme.radius.base > 0 ? AnyShape(Circle()) : AnyShape(theme.controlShape) }
 
     private var notice: some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             Icon(.triangleAlert, size: 13)
-                .foregroundStyle(Theme.warning)
+                .foregroundStyle(theme.warning)
             Text(panel.attachmentNotice)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(2)
             Spacer(minLength: 0)
             PanelChipButton(symbol: .x, help: "Dismiss") { panel.attachmentNotice = "" }
         }
-        .padding(.horizontal, Theme.Space.l)
+        .padding(.horizontal, theme.space.l)
     }
 
     /// Files from Finder arrive as URLs; an image dragged out of a page arrives as image data.
@@ -238,8 +239,8 @@ struct PanelComposer: View {
             if shared {
                 tabIcon
                 Text(sharingTitle)
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if !quotedSnippet.isEmpty {
@@ -251,11 +252,11 @@ struct PanelComposer: View {
                     HStack(spacing: 10) {
                         tabIcon.opacity(0.55)
                         Text(tab.displayTitle)
-                            .font(.ui(TypeScale.callout))
+                            .font(theme.ui(TypeScale.callout))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -273,7 +274,7 @@ struct PanelComposer: View {
                 Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
             } else {
                 Icon(.globe, size: 16)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .frame(width: 20, height: 20)
@@ -296,6 +297,7 @@ struct PanelComposer: View {
 
 /// A 36 pt round icon button for the composer row. `filled` is the pressed look of the open + menu.
 struct PanelRoundButton: View {
+    @Environment(\.theme) private var theme
     let symbol: Lucide
     let help: String
     var filled = false
@@ -306,9 +308,9 @@ struct PanelRoundButton: View {
     var body: some View {
         Button(action: action) {
             Icon(symbol, size: 20)
-                .foregroundStyle(isEnabled ? (hovering || filled ? Theme.text : Theme.textSecondary) : Theme.textTertiary)
+                .foregroundStyle(isEnabled ? (hovering || filled ? theme.text : theme.textSecondary) : theme.textTertiary)
                 .frame(width: 38, height: 38)
-                .background(shape.fill(filled ? Theme.surfaceHover : (hovering && isEnabled ? Theme.surface : .clear)))
+                .background(shape.fill(filled ? theme.surfaceHover : (hovering && isEnabled ? theme.surface : .clear)))
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -318,16 +320,17 @@ struct PanelRoundButton: View {
         .accessibilityLabel(help)
     }
 
-    private var shape: AnyShape { Theme.Radius.base > 0 ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
+    private var shape: AnyShape { theme.radius.base > 0 ? AnyShape(Circle()) : AnyShape(theme.controlShape) }
 }
 
 /// Thumbnails for images and chips for files, each with a remove button on hover.
 private struct PanelAttachmentStrip: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: theme.space.s) {
                 ForEach(panel.attachments) { item in
                     PanelAttachmentTile(item: item) { panel.removeAttachment(item.id) }
                 }
@@ -338,16 +341,17 @@ private struct PanelAttachmentStrip: View {
 }
 
 private struct PanelAttachmentTile: View {
+    @Environment(\.theme) private var theme
     let item: PanelAttachment
     let remove: () -> Void
     @State private var hovering = false
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.Radius.base, style: .continuous)
+        RoundedRectangle(cornerRadius: theme.radius.base, style: .continuous)
     }
 
     /// Round on rounded themes, square on square ones.
-    private var removeShape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.base > 0 ? 9 : 0) }
+    private var removeShape: RoundedRectangle { RoundedRectangle(cornerRadius: theme.radius.base > 0 ? 9 : 0) }
 
     var body: some View {
         Group {
@@ -356,7 +360,7 @@ private struct PanelAttachmentTile: View {
                     if let thumb = item.thumbnail {
                         Image(nsImage: thumb).resizable().interpolation(.high).scaledToFill()
                     } else {
-                        Icon(.image, size: 20).foregroundStyle(Theme.textSecondary)
+                        Icon(.image, size: 20).foregroundStyle(theme.textSecondary)
                     }
                 }
                 .frame(width: 56, height: 56)
@@ -364,34 +368,34 @@ private struct PanelAttachmentTile: View {
             } else {
                 HStack(spacing: 10) {
                     Icon(.fileText, size: 20)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 34, height: 34)
-                        .background(Theme.controlShape.fill(Theme.surfaceHover))
+                        .background(theme.controlShape.fill(theme.surfaceHover))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
-                            .font(.ui(TypeScale.footnote, .medium))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.footnote, .medium))
+                            .foregroundStyle(theme.text)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(item.typeLabel)
-                            .font(.ui(TypeScale.caption))
-                            .foregroundStyle(Theme.textTertiary)
+                            .font(theme.ui(TypeScale.caption))
+                            .foregroundStyle(theme.textTertiary)
                     }
                     .frame(maxWidth: 140, alignment: .leading)
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 56)
-                .background(shape.fill(Theme.surface))
+                .background(shape.fill(theme.surface))
             }
         }
-        .overlay(shape.strokeBorder(Theme.stroke))
+        .overlay(shape.strokeBorder(theme.stroke))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
                 Icon(.x, size: 11)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .frame(width: 18, height: 18)
-                    .background(removeShape.fill(hovering ? Theme.window : Theme.window.opacity(0.85)))
-                    .overlay(removeShape.strokeBorder(hovering ? Theme.strokeStrong : Theme.stroke))
+                    .background(removeShape.fill(hovering ? theme.window : theme.window.opacity(0.85)))
+                    .overlay(removeShape.strokeBorder(hovering ? theme.strokeStrong : theme.stroke))
                     .contentShape(removeShape)
             }
             .buttonStyle(.plain)

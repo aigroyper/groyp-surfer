@@ -67,14 +67,15 @@ private final class AnchorView: NSView {
 /// The popup's look: the content on the surface color with a hairline border, cornered by the theme
 /// (square in the default theme).
 private struct PopupSurface<Content: View>: View {
+    @Environment(\.theme) private var theme
     let content: Content
     let onSize: (CGSize) -> Void
 
     var body: some View {
         content
-            .background(Theme.surface)
-            .clipShape(Theme.panelShape)
-            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            .background(theme.surface)
+            .clipShape(theme.panelShape)
+            .overlay(theme.panelShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
             .fixedSize()
             .background(GeometryReader { geo in
                 Color.clear
@@ -104,6 +105,8 @@ final class PopupController: NSObject, NSWindowDelegate {
 
     private var panel: PopupPanel?
     private var host: NSHostingView<AnyView>?
+    /// The parent window's theme, while the popup is open.
+    private var theme: ThemeManager?
     private var monitor: Any?
     private var keyMonitor: Any?
     /// Only one popup is open at a time, as with Chrome's bubbles and menus.
@@ -111,8 +114,8 @@ final class PopupController: NSObject, NSWindowDelegate {
     private var observers: [NSObjectProtocol] = []
 
     func show<V: View>(_ view: V) {
-        if let host {
-            host.rootView = AnyView(view)
+        if let host, let theme {
+            host.rootView = AnyView(ThemedRoot(manager: theme) { view })
             reposition()
             return
         }
@@ -126,14 +129,16 @@ final class PopupController: NSObject, NSWindowDelegate {
         }
         if let other = Self.current, other !== self { other.dismiss() }
         Self.current = self
-        let host = NSHostingView(rootView: AnyView(view))
+        // The popup is its own window, outside the parent's view tree: hand it the parent's theme.
+        let theme = ThemeManager.forWindow(parent)
+        self.theme = theme
+        let host = NSHostingView(rootView: AnyView(ThemedRoot(manager: theme) { view }))
         host.sizingOptions = [.intrinsicContentSize]
         let panel = PopupPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                                styleMask: [.borderless], backing: .buffered, defer: false)
         panel.contentView = host
-        // The popup is its own window: give it the parent's light or dark mode and theme.
+        // And the parent's light or dark mode.
         panel.appearance = parent.appearance
-        ThemeScope.patchHostingView(host)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -162,6 +167,7 @@ final class PopupController: NSObject, NSWindowDelegate {
         guard let panel else { return }
         self.panel = nil
         host = nil
+        theme = nil
         let parent = panel.parent
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)

@@ -3,6 +3,7 @@ import SwiftUI
 /// parallax://task-manager — every tab in every window with its memory and state, like Chrome's
 /// Task Manager. A background tab can be put to sleep or closed from here.
 struct TaskManagerPage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var query = ""
 
@@ -18,7 +19,7 @@ struct TaskManagerPage: View {
                 let rows = self.rows
                 VStack(alignment: .leading, spacing: 22) {
                     BrowserPageSection(title: "Parallax") {
-                        TaskRowLayout(icon: AnyView(Icon(.appWindowMac).foregroundStyle(Theme.textSecondary)),
+                        TaskRowLayout(icon: AnyView(Icon(.appWindowMac).foregroundStyle(theme.textSecondary)),
                                       title: "Browser", detail: "Windows, tabs and the assistant column",
                                       memory: TabMemory.appFootprint, status: "", actions: AnyView(EmptyView()))
                     }
@@ -33,8 +34,8 @@ struct TaskManagerPage: View {
                         }
                     }
                     Text("Tabs on the same site can share one process, so they show the same number. A sleeping tab uses no page memory until you open it.")
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -93,6 +94,7 @@ struct TaskManagerPage: View {
 }
 
 private struct TaskRowLayout: View {
+    @Environment(\.theme) private var theme
     let icon: AnyView
     let title: String
     let detail: String
@@ -104,18 +106,18 @@ private struct TaskRowLayout: View {
         HStack(spacing: 12) {
             icon.frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.ui(TypeScale.callout, .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(detail).font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.textTertiary)
+                Text(title).font(theme.ui(TypeScale.callout, .medium)).foregroundStyle(theme.text).lineLimit(1)
+                Text(detail).font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             Text(status)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .frame(width: 84, alignment: .leading)
             Text(memory.map(TabMemory.format) ?? "—")
-                .font(.dataMono(TypeScale.footnote))
-                .foregroundStyle((memory ?? 0) > TabMemory.warningBytes ? Theme.warning : Theme.textSecondary)
+                .font(theme.dataMono(TypeScale.footnote))
+                .foregroundStyle((memory ?? 0) > TabMemory.warningBytes ? theme.warning : theme.textSecondary)
                 .frame(width: 84, alignment: .trailing)
             actions
         }

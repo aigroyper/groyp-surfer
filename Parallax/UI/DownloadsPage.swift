@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// parallax://downloads — this window's downloads, by day, in a tab of its own.
 struct DownloadsPage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var downloads: DownloadManager
     @State private var query = ""
@@ -26,8 +27,8 @@ struct DownloadsPage: View {
             let items = filtered
             if downloads.blocksDownloads {
                 DownloadsBlockedBanner { store.showSettings(.security) }
-                    .clipShape(Theme.cardShape)
-                    .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+                    .clipShape(theme.cardShape)
+                    .overlay(theme.cardShape.strokeBorder(theme.stroke))
             }
             if items.isEmpty {
                 BrowserPageEmpty(symbol: .circleArrowDown,
@@ -56,6 +57,7 @@ struct DownloadsPage: View {
 }
 
 private struct DownloadPageRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var item: DownloadItem
     let downloads: DownloadManager
     let store: TabStore
@@ -70,9 +72,9 @@ private struct DownloadPageRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Button { downloads.open(item) } label: {
                     Text(item.filename)
-                        .font(.ui(TypeScale.callout, .medium))
-                        .foregroundStyle(item.state == .finished ? Theme.text : Theme.textSecondary)
-                        .strikethrough(item.state == .cancelled, color: Theme.textTertiary)
+                        .font(theme.ui(TypeScale.callout, .medium))
+                        .foregroundStyle(item.state == .finished ? theme.text : theme.textSecondary)
+                        .strikethrough(item.state == .cancelled, color: theme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -82,8 +84,8 @@ private struct DownloadPageRow: View {
                 if let source = item.sourceURL {
                     Button { openFromBrowserPage(source, store: store) } label: {
                         Text(source.absoluteString)
-                            .font(.dataMono(TypeScale.caption))
-                            .foregroundStyle(Theme.textTertiary)
+                            .font(theme.dataMono(TypeScale.caption))
+                            .foregroundStyle(theme.textTertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -93,11 +95,11 @@ private struct DownloadPageRow: View {
                 if item.state == .downloading || item.state == .paused {
                     ProgressView(value: item.fraction)
                         .progressViewStyle(.linear)
-                        .tint(Theme.accentInkMuted)
+                        .tint(theme.accentInkMuted)
                         .frame(maxWidth: 360)
                 }
                 Text(status)
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                     .foregroundStyle(statusColor)
                     .lineLimit(2)
             }
@@ -131,7 +133,7 @@ private struct DownloadPageRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
         .contextMenu {
             if item.state == .downloading { Button("Pause") { item.pause() } }
@@ -183,8 +185,8 @@ private struct DownloadPageRow: View {
 
     private var statusColor: Color {
         switch item.state {
-        case .failed: Theme.danger
-        default: Theme.textTertiary
+        case .failed: theme.danger
+        default: theme.textTertiary
         }
     }
 }

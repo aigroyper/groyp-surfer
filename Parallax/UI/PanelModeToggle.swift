@@ -3,6 +3,7 @@ import SwiftUI
 /// Comet's Search / Computer switch, at the left of the composer row next to +. The active mode
 /// shows its name; the other is just its icon. Square in square themes, like the other controls.
 struct PanelModeToggle: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
 
     var body: some View {
@@ -12,8 +13,8 @@ struct PanelModeToggle: View {
             }
         }
         .padding(2)
-        .background(Theme.controlShape.fill(Theme.surface))
-        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+        .background(theme.controlShape.fill(theme.surface))
+        .overlay(theme.controlShape.strokeBorder(theme.stroke))
         .animation(.easeOut(duration: 0.15), value: panel.mode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Assistant mode")
@@ -26,16 +27,16 @@ struct PanelModeToggle: View {
                 Icon(mode.symbol, size: 15)
                 if active {
                     Text(mode.title)
-                        .font(.ui(TypeScale.footnote, .medium))
+                        .font(theme.ui(TypeScale.footnote, .medium))
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
-            .foregroundStyle(active ? Theme.window : Theme.textSecondary)
+            .foregroundStyle(active ? theme.window : theme.textSecondary)
             .padding(.horizontal, active ? 10 : 8)
             .frame(height: 30)
-            .background(Theme.controlShape.fill(active ? Theme.text : .clear))
-            .contentShape(Theme.controlShape)
+            .background(theme.controlShape.fill(active ? theme.text : .clear))
+            .contentShape(theme.controlShape)
         }
         .buttonStyle(.plain)
         .help(mode.help)
@@ -46,6 +47,7 @@ struct PanelModeToggle: View {
 
 /// One line above the composer while Computer is on, so it is never on by surprise.
 struct PanelComputerBanner: View {
+    @Environment(\.theme) private var theme
     /// Local models don't get the Computer tools, so the banner says so instead of promising them.
     var local = false
     /// Auto mode (Settings → Assistant access), switchable here too.
@@ -60,19 +62,19 @@ struct PanelComputerBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             Icon(.laptop, size: 13)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
             Text(text)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(3)
             Spacer(minLength: 0)
             if !local {
                 HStack(spacing: 6) {
                     Text("Auto")
-                        .font(.ui(TypeScale.footnote, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.footnote, .medium))
+                        .foregroundStyle(theme.text)
                     SquareSwitch(isOn: $settings.assistantComputerAuto, label: "Auto mode")
                 }
                 .help("Auto mode: no approval popups in Computer mode. Also in Settings → Assistant access.")
@@ -85,15 +87,16 @@ struct PanelComputerBanner: View {
 /// Shown while the person has let the assistant take control for this task. Stop ends the turn;
 /// Take back control keeps it running but makes each later read and action ask again.
 struct PanelControlBanner: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             Icon(.hand, size: 13)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
             Text("The assistant is using your tabs for this task without asking.")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button("Take back control") { panel.revokeTaskControl() }

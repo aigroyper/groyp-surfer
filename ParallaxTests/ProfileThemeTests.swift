@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import SwiftUI
 @testable import Parallax
 
 /// Themes and light or dark mode belong to a profile; the saved-theme library is shared.
@@ -16,7 +17,7 @@ final class ProfileThemeTests: XCTestCase {
     override func tearDown() {
         for name in suites { UserDefaults.standard.removePersistentDomain(forName: name) }
         suites = []
-        ThemeScope.resolver = nil
+        ThemeManager.resolver = nil
         super.tearDown()
     }
 
@@ -130,44 +131,64 @@ final class ProfileThemeTests: XCTestCase {
 
     // MARK: Which theme the chrome reads
 
-    func testTokensReadTheManagerInScope() {
+    /// Two windows of different profiles, laid out together, each draw with their own theme, and
+    /// an edit to one profile's theme reaches only its own window. (The old global "current theme"
+    /// leaked one profile's theme onto the other's window when both updated at once.)
+    func testEachWindowReadsItsOwnProfilesTheme() {
         let a = ThemeManager(defaults: store(), directory: nil)
         let b = ThemeManager(defaults: store(), directory: nil)
         a.update { $0.cornerRadius = 4 }
         b.update { $0.cornerRadius = 16 }
-        ThemeScope.run(a) {
-            XCTAssertEqual(Theme.Radius.card, 4)
-            ThemeScope.run(b) { XCTAssertEqual(Theme.Radius.card, 16) }
-            XCTAssertEqual(Theme.Radius.card, 4)
-        }
+        let seenA = RadiusProbe.Box(), seenB = RadiusProbe.Box()
+        let hostA = NSHostingView(rootView: ThemedRoot(manager: a) { RadiusProbe(box: seenA) })
+        let hostB = NSHostingView(rootView: ThemedRoot(manager: b) { RadiusProbe(box: seenB) })
+        for host in [hostA, hostB] { host.frame = NSRect(x: 0, y: 0, width: 40, height: 40) }
+        func layOut() { for host in [hostA, hostB] { host.layoutSubtreeIfNeeded() } }
+        layOut()
+        XCTAssertEqual(seenA.radius, 4)
+        XCTAssertEqual(seenB.radius, 16)
+
+        a.update { $0.cornerRadius = 9 }
+        let settle = expectation(description: "views update")
+        DispatchQueue.main.async { layOut(); settle.fulfill() }
+        wait(for: [settle], timeout: 2)
+        XCTAssertEqual(seenA.radius, 9)
+        XCTAssertEqual(seenB.radius, 16, "an edit to one profile's theme leaves the other's window alone")
     }
 
-    func testPopupsAndSheetsUseTheirParentWindowsTheme() {
+    func testAppKitCodeFindsAWindowsThemeThroughPopupsAndSheets() {
         let a = ThemeManager(defaults: store(), directory: nil)
         let b = ThemeManager(defaults: store(), directory: nil)
         let first = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: [], backing: .buffered, defer: true)
         let second = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: [], backing: .buffered, defer: true)
         let popup = NSPanel(contentRect: .init(x: 0, y: 0, width: 10, height: 10), styleMask: [], backing: .buffered, defer: true)
-        first.isReleasedWhenClosed = false; second.isReleasedWhenClosed = false; popup.isReleasedWhenClosed = false
-        ThemeScope.resolver = { $0 === first ? a : $0 === second ? b : nil }
+        let stray = NSWindow(contentRect: .init(x: 0, y: 0, width: 10, height: 10), styleMask: [], backing: .buffered, defer: true)
+        for w in [first, second, popup, stray] { w.isReleasedWhenClosed = false }
+        ThemeManager.resolver = { $0 === first ? a : $0 === second ? b : nil }
         second.addChildWindow(popup, ordered: .above)
         defer { second.removeChildWindow(popup) }
-        XCTAssertTrue(ThemeScope.manager(for: first) === a)
-        XCTAssertTrue(ThemeScope.manager(for: popup) === b)
+        XCTAssertTrue(ThemeManager.forWindow(first) === a)
         XCTAssertTrue(ThemeManager.forWindow(second) === b)
-    }
-
-    func testNewWindowIsTaggedWithItsProfile() {
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: [], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        XCTAssertNil(ThemeScope.taggedProfile(window))
-        ThemeScope.tag(window, profile: "work")
-        XCTAssertEqual(ThemeScope.taggedProfile(window), "work")
+        XCTAssertTrue(ThemeManager.forWindow(popup) === b)
+        XCTAssertTrue(ThemeManager.forWindow(stray) === ThemeManager.shared)
+        XCTAssertTrue(ThemeManager.forWindow(nil) === ThemeManager.shared)
     }
 
     func testAppearanceMapsToAWindowColorScheme() {
         XCTAssertNil(AppAppearance.system.colorScheme)
         XCTAssertEqual(AppAppearance.light.colorScheme, .light)
         XCTAssertEqual(AppAppearance.dark.colorScheme, .dark)
+    }
+}
+
+/// Records the card radius it was drawn with.
+private struct RadiusProbe: View {
+    final class Box { var radius: CGFloat = -1 }
+    @Environment(\.theme) private var theme
+    let box: Box
+
+    var body: some View {
+        box.radius = theme.radius.card
+        return Color.clear
     }
 }

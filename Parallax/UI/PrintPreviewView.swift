@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Chrome-style print preview, drawn over the page: the pages on the left, choices on the right.
 struct PrintPreviewView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var job: PrintJob
     @State private var moreSettings = false
@@ -17,13 +18,13 @@ struct PrintPreviewView: View {
                 .onTapGesture { store.closePrintPreview() }
             HStack(spacing: 0) {
                 previewPane
-                Rectangle().fill(Theme.stroke).frame(width: 1)
+                Rectangle().fill(theme.stroke).frame(width: 1)
                 sidebar
             }
             .frame(maxWidth: 1180, maxHeight: 820)
-            .background(Theme.window)
-            .clipShape(Theme.panelShape)
-            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
+            .background(theme.window)
+            .clipShape(theme.panelShape)
+            .overlay(theme.panelShape.strokeBorder(theme.strokeStrong))
             .shadow(color: Theme.shadow.color, radius: Theme.shadow.radius, y: Theme.shadow.y)
             .padding(28)
         }
@@ -38,7 +39,7 @@ struct PrintPreviewView: View {
 
     private var previewPane: some View {
         ZStack {
-            Theme.surfaceRaised.opacity(0.5)
+            theme.surfaceRaised.opacity(0.5)
             if !job.pageImages.isEmpty {
                 ScrollView {
                     VStack(spacing: 18) {
@@ -72,18 +73,18 @@ struct PrintPreviewView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Print")
-                    .font(.display(22))
+                    .font(theme.display(22))
                     .labelCase(tracking: 1.2)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                 Spacer()
                 Text(pageCountText)
-                    .font(.dataMono(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
             }
             .padding(.horizontal, 20)
             .padding(.top, 22)
             .padding(.bottom, 14)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     field("Destination") {
@@ -107,8 +108,8 @@ struct PrintPreviewView: View {
                                 SettingsField(placeholder: "e.g. 1-5, 8, 11-13", text: $job.options.pageRange, mono: true)
                                 if !job.options.pageRange.isEmpty && job.selectedPages == nil && job.sourcePageCount > 0 {
                                     Text("Use page numbers from 1 to \(job.sourcePageCount).")
-                                        .font(.ui(TypeScale.footnote))
-                                        .foregroundStyle(Theme.danger)
+                                        .font(theme.ui(TypeScale.footnote))
+                                        .foregroundStyle(theme.danger)
                                 }
                             }
                         }
@@ -116,7 +117,7 @@ struct PrintPreviewView: View {
                     if job.destination != .pdf {
                         field("Copies") {
                             Stepper(value: $job.copies, in: 1...99) {
-                                Text("\(job.copies)").font(.dataMono(TypeScale.body)).foregroundStyle(Theme.text)
+                                Text("\(job.copies)").font(theme.dataMono(TypeScale.body)).foregroundStyle(theme.text)
                             }
                         }
                     }
@@ -129,11 +130,11 @@ struct PrintPreviewView: View {
                     Button { withAnimation(.easeOut(duration: 0.15)) { moreSettings.toggle() } } label: {
                         HStack {
                             Text("More settings")
-                                .font(.ui(TypeScale.body, .medium))
-                                .foregroundStyle(Theme.text)
+                                .font(theme.ui(TypeScale.body, .medium))
+                                .foregroundStyle(theme.text)
                             Spacer()
                             Icon(.chevronDown, size: 12)
-                                .foregroundStyle(Theme.textTertiary)
+                                .foregroundStyle(theme.textTertiary)
                                 .rotationEffect(.degrees(moreSettings ? 180 : 0))
                         }
                         .padding(.vertical, 6)
@@ -144,7 +145,7 @@ struct PrintPreviewView: View {
                 }
                 .padding(20)
             }
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Spacer()
@@ -157,14 +158,14 @@ struct PrintPreviewView: View {
                 }
                 Button("Print using system dialog…") { run(systemDialog: true) }
                     .buttonStyle(.plain)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .disabled(!canRun)
             }
             .padding(20)
         }
         .frame(width: 320)
-        .background(Theme.chrome)
+        .background(theme.chrome)
     }
 
     @ViewBuilder private var moreFields: some View {
@@ -196,8 +197,8 @@ struct PrintPreviewView: View {
                             .frame(width: 90)
                             .onChange(of: scaleText) { _, _ in applyScale() }
                         Text("%  (\(PrintOptions.scaleRange.lowerBound)–\(PrintOptions.scaleRange.upperBound))")
-                            .font(.ui(TypeScale.footnote))
-                            .foregroundStyle(Theme.textTertiary)
+                            .font(theme.ui(TypeScale.footnote))
+                            .foregroundStyle(theme.textTertiary)
                     }
                 }
             }
@@ -216,16 +217,16 @@ struct PrintPreviewView: View {
     private func field<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.ui(TypeScale.caption, .semibold))
+                .font(theme.ui(TypeScale.caption, .semibold))
                 .labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             content()
         }
     }
 
     private func optionToggle(_ title: String, _ isOn: Binding<Bool>) -> some View {
         HStack {
-            Text(title).font(.ui(TypeScale.body)).foregroundStyle(Theme.text)
+            Text(title).font(theme.ui(TypeScale.body)).foregroundStyle(theme.text)
             Spacer()
             SquareSwitch(isOn: isOn, label: title)
         }

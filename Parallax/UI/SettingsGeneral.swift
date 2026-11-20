@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - General
 
 struct GeneralSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @Binding var modal: SettingsModal?
@@ -42,7 +43,7 @@ struct GeneralSettings: View {
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
                 HStack(spacing: 12) {
-                    Text(SettingsPage.version).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Text(SettingsPage.version).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                     Button(updater.isUpdating ? "Updating…" : "Update from Source") { updater.update() }
                         .buttonStyle(SettingsButtonStyle())
                         .disabled(updater.isUpdating)
@@ -70,6 +71,7 @@ struct DefaultBrowserSettings: View {
 }
 
 struct SitesSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var sites: SiteSettingsStore
     @Binding var modal: SettingsModal?
@@ -87,7 +89,7 @@ struct SitesSettings: View {
                         Button("Allow") { store.setPopups(.allow, host: host) }
                         Button("Block") { store.setPopups(.deny, host: host) }
                     }
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                 }
                 RowDivider()
                 SettingsRow(title: "JavaScript", detail: "Let this site run its scripts. Turn it off and the page reloads without them.") {
@@ -112,8 +114,8 @@ struct SitesSettings: View {
             }
             if hosts.isEmpty && current == nil {
                 Text("Nothing remembered yet.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
             } else {
@@ -177,6 +179,7 @@ struct SitesSettings: View {
 
 /// Sites where ads and trackers are allowed, with Remove, and a field to add one.
 private struct AdExceptionsRows: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @State private var draft = ""
@@ -184,17 +187,17 @@ private struct AdExceptionsRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Allowed sites")
-                .font(.ui(TypeScale.footnote, .semibold))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote, .semibold))
+                .foregroundStyle(theme.textSecondary)
             if settings.adBlockExceptions.isEmpty {
                 Text("None. Ads and trackers are blocked everywhere.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
             }
             ForEach(settings.adBlockExceptions, id: \.self) { site in
                 HStack {
-                    Icon(.shieldOff, size: 13).foregroundStyle(Theme.textTertiary)
-                    Text(site).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Icon(.shieldOff, size: 13).foregroundStyle(theme.textTertiary)
+                    Text(site).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                     Spacer()
                     Button("Remove") {
                         settings.blockAds(on: site)
@@ -206,11 +209,11 @@ private struct AdExceptionsRows: View {
             HStack(spacing: 8) {
                 TextField("example.com", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Theme.controlShape.fill(Theme.window))
-                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .background(theme.controlShape.fill(theme.window))
+                    .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                     .onSubmit(add)
                 Button("Allow", action: add)
                     .buttonStyle(SettingsButtonStyle())

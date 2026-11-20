@@ -2,44 +2,10 @@ import SwiftUI
 import AppKit
 import CoreText
 
-/// Browser chrome tokens. Applies to Parallax's own UI only — web content is never recolored.
-/// Every value comes from the active theme (`ThemeManager`, Settings ▸ Appearance) and every color
-/// adapts to the effective appearance (dark or light). Reading a token inside a view's body
-/// subscribes that view to theme changes.
+/// The chrome's theme-independent constants. Everything a theme changes (colors, corners, density,
+/// fonts) belongs to a profile and comes from the window's environment: `@Environment(\.theme)`,
+/// see ThemeEnvironment.swift. Web content is never recolored.
 enum Theme {
-    static var tokens: ThemeTokens { ThemeManager.current.tokens }
-    static var spec: ThemeSpec { tokens.spec }
-
-    static var window: Color { tokens.color(.window) }
-    static var chrome: Color { tokens.color(.chrome) }
-    static var surface: Color { tokens.color(.surface) }
-    static var surfaceRaised: Color { tokens.color(.surfaceRaised) }
-    static var surfaceHover: Color { tokens.color(.surfaceHover) }
-    static var stroke: Color { tokens.color(.stroke) }
-    static var strokeStrong: Color { tokens.color(.strokeStrong) }
-
-    /// New-tab shortcut cards and the assistant column's cards.
-    static var card: Color { tokens.color(.card) }
-    static var cardHover: Color { tokens.color(.cardHover) }
-    static var cardStroke: Color { tokens.color(.cardStroke) }
-
-    static var text: Color { tokens.color(.text) }
-    static var textSecondary: Color { tokens.color(.textSecondary) }
-    /// Muted text. The built-in themes keep it about 4.5:1 or better on `surface`.
-    static var textTertiary: Color { tokens.color(.textTertiary) }
-
-    /// Accent: ink fading to grey in the default theme; any color in a custom one.
-    static var accentInk: Color { tokens.color(.accent) }
-    static var accentInkMuted: Color { tokens.color(.accentMuted) }
-    static var danger: Color { tokens.color(.danger) }
-    static var success: Color { tokens.color(.success) }
-    /// Rim drawn around the page while an assistant acts on it.
-    static var agentGlow: Color { tokens.color(.agentGlow) }
-    static var warning: Color { tokens.color(.warning) }
-
-    static var glow: LinearGradient { LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .leading, endPoint: .trailing) }
-    static var glowDiagonal: LinearGradient { LinearGradient(colors: [accentInk, accentInkMuted], startPoint: .topLeading, endPoint: .bottomTrailing) }
-
     /// Dims the page behind a modal surface (Settings, History, Tab Search).
     static let scrim = Color.black.opacity(0.45)
     /// Drop shadow under a floating surface.
@@ -53,52 +19,8 @@ enum Theme {
         var y: CGFloat
     }
 
-    /// Corner radii, from the theme's base radius. 0 (the default) is the square Parallax look.
-    enum Radius {
-        static var base: CGFloat { CGFloat(Theme.spec.cornerRadius) }
-        /// Fields, chips, buttons, row highlights.
-        static var control: CGFloat { (base * 0.6).rounded() }
-        /// Cards, menus and bubbles.
-        static var card: CGFloat { base }
-        /// Large floating surfaces: popups, sheets, the assistant column.
-        static var panel: CGFloat { (base * 1.25).rounded() }
-    }
-
-    static var controlShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.control, style: .continuous) }
-    static var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
-    static var panelShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
-    /// Large soft surfaces: the window frame and the assistant composer.
-    static var largeShape: RoundedRectangle { RoundedRectangle(cornerRadius: (Radius.base * 1.6).rounded(), style: .continuous) }
-    /// The rounded frame holding the toolbar, page and assistant column.
-    static var frameShape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
-    /// Gap between the window edge and that frame.
+    /// Gap between the window edge and the frame holding the toolbar, page and assistant column.
     static let frameInset: CGFloat = 8
-
-    /// Spacing scale, multiplied by the theme's density.
-    enum Space {
-        private static var k: CGFloat { Theme.spec.density.scale }
-        static var xxs: CGFloat { 2 * k }
-        static var xs: CGFloat { 4 * k }
-        static var s: CGFloat { 8 * k }
-        static var m: CGFloat { 12 * k }
-        static var l: CGFloat { 16 * k }
-        static var xl: CGFloat { 24 * k }
-    }
-
-    /// Toolbar row and address field heights for the theme's density.
-    static var toolbarHeight: CGFloat { spec.density.toolbarHeight }
-    static var fieldHeight: CGFloat { spec.density.fieldHeight }
-
-    /// Uppercase for the "console" label voice, or nil when the theme turns it off.
-    static var labelCase: Text.Case? { spec.fonts.uppercaseLabels ? .uppercase : nil }
-
-    /// AppKit twins, for views that set colors on NSView/NSWindow. They adapt to appearance;
-    /// views holding them should re-read them on `ThemeManager.didChange`.
-    static var windowNS: NSColor { tokens.nsColor(.window) }
-    static var textNS: NSColor { tokens.nsColor(.text) }
-    static var textSecondaryNS: NSColor { tokens.nsColor(.textSecondary) }
-    static var textTertiaryNS: NSColor { tokens.nsColor(.textTertiary) }
-    static var surfaceRaisedNS: NSColor { tokens.nsColor(.surfaceRaised) }
 }
 
 /// Fonts. The default theme uses the bundled typefaces (SIL OFL, see Resources/Fonts), mirroring
@@ -113,21 +35,6 @@ enum Typeface {
     static func registerBundledFonts() {
         let urls = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? []
         CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
-    }
-
-    /// The body font at a variable weight (400 regular, 600 semibold), scaled by the theme.
-    static func uiFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
-        nsFont(Theme.spec.fonts.body, size: size * CGFloat(Theme.spec.fonts.scale), weight: weight)
-    }
-
-    /// The face assistant replies are read in: the theme's reading font, else the body font.
-    static func readingFont(size: CGFloat, weight: CGFloat = 400) -> NSFont {
-        let fonts = Theme.spec.fonts
-        return nsFont(fonts.reading ?? fonts.body, size: size * CGFloat(fonts.scale), weight: weight)
-    }
-
-    static func monoFont(size: CGFloat) -> NSFont {
-        nsFont(Theme.spec.fonts.mono, size: size * CGFloat(Theme.spec.fonts.scale), weight: 400, mono: true)
     }
 
     static func nsFont(_ choice: FontChoice, size: CGFloat, weight: CGFloat, mono: Bool = false) -> NSFont {
@@ -189,50 +96,6 @@ enum TypeScale {
     }
 }
 
-extension Font {
-    /// A SwiftUI font for a theme font choice, scaled by the theme's size scale.
-    static func themed(_ choice: FontChoice, _ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle? = nil) -> Font {
-        let s = size * CGFloat(Theme.spec.fonts.scale)
-        let rel = style ?? TypeScale.style(for: size)
-        switch choice {
-        case .bundled(let name), .family(let name): return .custom(name, size: s, relativeTo: rel).weight(weight)
-        case .system: return .system(size: s, weight: weight)
-        case .systemRounded: return .system(size: s, weight: weight, design: .rounded)
-        case .systemSerif: return .system(size: s, weight: weight, design: .serif)
-        case .systemMono: return .system(size: s, weight: weight, design: .monospaced)
-        }
-    }
-
-    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        themed(Theme.spec.fonts.body, size, weight)
-    }
-    /// The display face (Aldrich by default). For the wordmark and headings at 13pt or more; small labels use `ui`.
-    static func display(_ size: CGFloat) -> Font {
-        themed(Theme.spec.fonts.display, size)
-    }
-    static func wordmark(_ size: CGFloat) -> Font { themed(Theme.spec.fonts.display, size, relativeTo: .largeTitle) }
-    static func dataMono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        themed(Theme.spec.fonts.mono, size, weight)
-    }
-}
-
-extension View {
-    /// Uppercase, widely tracked label: the console-readout voice used across the chrome.
-    func spaceLabel(_ size: CGFloat = TypeScale.caption, tracking: CGFloat = 1.6, weight: Font.Weight = .semibold) -> some View {
-        font(.ui(size, weight)).textCase(Theme.labelCase).tracking(Theme.labelCase == nil ? 0 : tracking)
-    }
-
-    /// The theme's label case with tracking. Tracking only applies to uppercase labels;
-    /// mixed-case text in a theme with uppercase labels off is left untracked.
-    func labelCase(tracking: CGFloat) -> some View {
-        textCase(Theme.labelCase).tracking(Theme.labelCase == nil ? 0 : tracking)
-    }
-
-    func themeShadow(_ token: Theme.ShadowToken = Theme.shadow) -> some View {
-        shadow(color: token.color, radius: token.radius, y: token.y)
-    }
-}
-
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
         self.init(.sRGB,
@@ -245,6 +108,7 @@ extension Color {
 
 /// A small icon button. Square in the toolbar; `round` gives the circular version the assistant column uses.
 struct ChromeButton: View {
+    @Environment(\.theme) private var theme
     private let symbol: Lucide
     /// Draws the Grok mark instead of `symbol`.
     private let assistantMark: Bool
@@ -266,7 +130,7 @@ struct ChromeButton: View {
         self.action = action
     }
 
-    private var shape: AnyShape { round ? AnyShape(Circle()) : AnyShape(Theme.controlShape) }
+    private var shape: AnyShape { round ? AnyShape(Circle()) : AnyShape(theme.controlShape) }
 
     var body: some View {
         Button(action: action) {
@@ -281,15 +145,15 @@ struct ChromeButton: View {
                     Icon(symbol, size: round ? 14 : 16)
                 }
             }
-            .foregroundStyle(isEnabled ? (hovering ? Theme.text : Theme.textSecondary) : Theme.textTertiary.opacity(0.6))
+            .foregroundStyle(isEnabled ? (hovering ? theme.text : theme.textSecondary) : theme.textTertiary.opacity(0.6))
             .frame(width: size, height: size)
             .background(
                 shape
-                    .fill(hovering && isEnabled ? Theme.surface : .clear)
+                    .fill(hovering && isEnabled ? theme.surface : .clear)
             )
             .overlay(
                 shape
-                    .stroke(hovering && isEnabled ? Theme.strokeStrong : .clear, lineWidth: 1)
+                    .stroke(hovering && isEnabled ? theme.strokeStrong : .clear, lineWidth: 1)
             )
             .contentShape(shape)
         }

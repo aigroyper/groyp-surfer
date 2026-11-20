@@ -4,6 +4,7 @@ import SwiftUI
 /// checks, which model judges it and the latest result. Each row's menu checks now, changes the
 /// interval or model, and stops it. A watch on a cloud model says once that a local one is recommended.
 struct PanelWatchList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject private var watches = TabWatches.shared
 
@@ -15,8 +16,8 @@ struct PanelWatchList: View {
                     if watches.active.count > 1 {
                         Button("Stop all") { for watch in watches.active { watches.stop(watch) } }
                             .buttonStyle(.plain)
-                            .font(.ui(TypeScale.footnote, .medium))
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(theme.ui(TypeScale.footnote, .medium))
+                            .foregroundStyle(theme.textSecondary)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -25,14 +26,15 @@ struct PanelWatchList: View {
                     PanelWatchRow(store: store, watch: watch)
                 }
             }
-            .padding(.horizontal, Theme.Space.s)
-            .padding(.bottom, Theme.Space.s)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
+            .padding(.horizontal, theme.space.s)
+            .padding(.bottom, theme.space.s)
+            .overlay(alignment: .bottom) { Rectangle().fill(theme.stroke).frame(height: 1) }
         }
     }
 }
 
 private struct PanelWatchRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var watch: TabWatch
     @State private var hovering = false
@@ -48,13 +50,13 @@ private struct PanelWatchRow: View {
                         statusIcon.frame(width: 16, height: 16)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(watch.title)
-                                .font(.ui(TypeScale.callout, watch.state == .matched ? .medium : .regular))
-                                .foregroundStyle(Theme.text)
+                                .font(theme.ui(TypeScale.callout, watch.state == .matched ? .medium : .regular))
+                                .foregroundStyle(theme.text)
                                 .lineLimit(1)
                             TimelineView(.periodic(from: .now, by: 15)) { _ in
                                 Text(summary)
-                                    .font(.ui(TypeScale.footnote))
-                                    .foregroundStyle(Theme.textTertiary)
+                                    .font(theme.ui(TypeScale.footnote))
+                                    .foregroundStyle(theme.textTertiary)
                                     .lineLimit(2)
                             }
                         }
@@ -78,7 +80,7 @@ private struct PanelWatchRow: View {
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 6)
-        .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.cardShape.fill(hovering ? theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Watch: \(watch.title). \(summary)")
@@ -108,10 +110,10 @@ private struct PanelWatchRow: View {
 
     private func cloudNote(_ judge: WatchJudge) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Icon(.cpu, size: 12).foregroundStyle(Theme.textTertiary)
+            Icon(.cpu, size: 12).foregroundStyle(theme.textTertiary)
             Text("Each change it finds is one \(judge.label) request. A local model is recommended: free, and the page stays on this Mac.")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let local {
@@ -159,7 +161,7 @@ private struct PanelWatchRow: View {
             Text("Waiting for: \(watch.condition)")
             Text("\(watch.checks) checks, \(watch.modelCalls) model calls")
         } label: {
-            Icon(.ellipsis, size: 14).foregroundStyle(Theme.textSecondary).frame(width: 22, height: 22)
+            Icon(.ellipsis, size: 14).foregroundStyle(theme.textSecondary).frame(width: 22, height: 22)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -181,15 +183,15 @@ private struct PanelWatchRow: View {
         case .checking, .asking:
             TimelineView(.animation) { context in
                 Icon(.circleDashed, size: 15)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) * 180))
             }
         case .waiting, .proposed:
-            Icon(.eye, size: 15).foregroundStyle(Theme.accentInk)
+            Icon(.eye, size: 15).foregroundStyle(theme.accentInk)
         case .matched:
-            Icon(.circleCheck, size: 15).foregroundStyle(Theme.text)
+            Icon(.circleCheck, size: 15).foregroundStyle(theme.text)
         case .stopped, .tabClosed:
-            Icon(.eyeOff, size: 15).foregroundStyle(Theme.textTertiary)
+            Icon(.eyeOff, size: 15).foregroundStyle(theme.textTertiary)
         }
     }
 }
@@ -208,6 +210,7 @@ struct PanelWatchProposals: View {
 }
 
 private struct PanelWatchProposalCard: View {
+    @Environment(\.theme) private var theme
     let store: TabStore
     @ObservedObject var watch: TabWatch
 
@@ -223,22 +226,22 @@ private struct PanelWatchProposalCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Icon(.eye, size: 14).foregroundStyle(Theme.accentInk)
+        VStack(alignment: .leading, spacing: theme.space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
+                Icon(.eye, size: 14).foregroundStyle(theme.accentInk)
                 Text("Watch for “\(watch.title)”?")
-                    .font(.ui(TypeScale.body, .semibold))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.body, .semibold))
+                    .foregroundStyle(theme.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(watch.request.isEmpty ? "Waiting for: \(watch.condition)" : "You asked: “\(watch.request)”")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: theme.space.s) {
                 Text(watch.host.isEmpty ? "This tab" : watch.host)
-                    .font(.ui(TypeScale.footnote, .medium))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote, .medium))
+                    .foregroundStyle(theme.textSecondary)
                 Menu {
                     ForEach(TabWatches.intervalChoices, id: \.self) { minutes in
                         Button(TabWatch.intervalText(minutes)) { watch.minutes = minutes }
@@ -261,8 +264,8 @@ private struct PanelWatchProposalCard: View {
             if let judge = watch.judge, !judge.isLocal {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("A local model is recommended: free, and the page stays on this Mac. Each change it finds is one \(judge.label) request.")
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let local {
                         Button("Use \(local.model)") { watch.judge = local }
@@ -272,9 +275,9 @@ private struct PanelWatchProposalCard: View {
             }
             Toggle("Switch to the tab when it happens", isOn: $watch.opensTab)
                 .toggleStyle(.checkbox)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
-            HStack(spacing: Theme.Space.s) {
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
+            HStack(spacing: theme.space.s) {
                 Spacer(minLength: 0)
                 Button("Cancel") { center.stop(watch) }
                     .buttonStyle(SettingsButtonStyle())
@@ -284,9 +287,9 @@ private struct PanelWatchProposalCard: View {
             }
             .padding(.top, 2)
         }
-        .padding(Theme.Space.m)
-        .background(Theme.cardShape.fill(Theme.surfaceRaised))
-        .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+        .padding(theme.space.m)
+        .background(theme.cardShape.fill(theme.surfaceRaised))
+        .overlay(theme.cardShape.strokeBorder(theme.stroke))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Suggested watch: \(watch.title)")
     }
@@ -297,7 +300,7 @@ private struct PanelWatchProposalCard: View {
             Text(text)
             Icon(.chevronDown, size: 9)
         }
-        .font(.ui(TypeScale.footnote, .medium))
-        .foregroundStyle(Theme.textSecondary)
+        .font(theme.ui(TypeScale.footnote, .medium))
+        .foregroundStyle(theme.textSecondary)
     }
 }

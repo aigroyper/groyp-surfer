@@ -203,7 +203,7 @@ final class ThemeManagerTests: XCTestCase {
         let file = try m.storeImage(png())
         XCTAssertEqual(try m.storeImage(png()), file, "same bytes, same file")
         m.update { $0.background.kind = .image; $0.background.imageFile = file; $0.name = "Wallpaper" }
-        XCTAssertNotNil(m.wallpaper)
+        XCTAssertNotNil(m.tokens.wallpaper)
         let data = try m.exportData(for: m.spec)
         let json = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertTrue(json.contains("imageData"))
@@ -216,7 +216,7 @@ final class ThemeManagerTests: XCTestCase {
         XCTAssertEqual(other.spec, imported)
         XCTAssertEqual(imported.background.kind, .image)
         XCTAssertNil(imported.background.imageData)
-        XCTAssertNotNil(other.wallpaper)
+        XCTAssertNotNil(other.tokens.wallpaper)
         XCTAssertNotEqual(imported.id, m.spec.id, "imports get their own id")
         // A second import of the same file doesn't collide by name.
         let again = try other.importTheme(data: data)
@@ -247,23 +247,18 @@ final class ThemeManagerTests: XCTestCase {
     }
 
     func testRadiusScale() {
-        // `Theme` reads the manager in scope.
-        let shared = ThemeManager(defaults: defaults, directory: nil)
-        ThemeScope.run(shared) { radiusChecks(shared) }
-    }
-
-    private func radiusChecks(_ shared: ThemeManager) {
-        shared.apply(ThemePresets.parallax)
-        shared.update { $0.cornerRadius = 0; $0.fonts.uppercaseLabels = true; $0.density = .standard }
-        XCTAssertEqual(Theme.Radius.control, 0)
-        XCTAssertEqual(Theme.Radius.panel, 0)
-        XCTAssertEqual(Theme.labelCase, .uppercase)
-        shared.update { $0.cornerRadius = 8; $0.fonts.uppercaseLabels = false; $0.density = .compact }
-        XCTAssertEqual(Theme.Radius.card, 8)
-        XCTAssertEqual(Theme.Radius.control, 5)
-        XCTAssertEqual(Theme.Radius.panel, 10)
-        XCTAssertNil(Theme.labelCase)
-        XCTAssertEqual(Theme.Space.l, 12)
-        XCTAssertEqual(Theme.toolbarHeight, 38)
+        let m = ThemeManager(defaults: defaults, directory: nil)
+        m.apply(ThemePresets.parallax)
+        m.update { $0.cornerRadius = 0; $0.fonts.uppercaseLabels = true; $0.density = .standard }
+        XCTAssertEqual(m.tokens.radius.control, 0)
+        XCTAssertEqual(m.tokens.radius.panel, 0)
+        XCTAssertEqual(m.tokens.labelCase, .uppercase)
+        m.update { $0.cornerRadius = 8; $0.fonts.uppercaseLabels = false; $0.density = .compact }
+        XCTAssertEqual(m.tokens.radius.card, 8)
+        XCTAssertEqual(m.tokens.radius.control, 5)
+        XCTAssertEqual(m.tokens.radius.panel, 10)
+        XCTAssertNil(m.tokens.labelCase)
+        XCTAssertEqual(m.tokens.space.l, 12)
+        XCTAssertEqual(m.tokens.toolbarHeight, 38)
     }
 }

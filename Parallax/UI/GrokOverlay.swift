@@ -362,6 +362,7 @@ final class GrokOverlay: NSObject, ObservableObject, WKUIDelegate, WKNavigationD
 /// open, laid out like it (same gaps, theme corners, a draggable left edge). When the window is too
 /// narrow to keep the page `BrowserWindowView.minimumPageWidth` wide, it floats over the page instead.
 struct GrokColumn: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var overlay: GrokOverlay
     @ObservedObject var prefs: GrokOverlayPrefs
     let open: Bool
@@ -398,13 +399,13 @@ struct GrokColumn: View {
             if open {
                 OverlayWebHost(overlay: overlay, focusRequest: overlay.focusRequest)
             } else {
-                Theme.chrome
+                theme.chrome
             }
         }
         .frame(width: cardWidth)
-        .background(Theme.chrome)
-        .clipShape(Theme.panelShape)
-        .overlay(Theme.panelShape.strokeBorder(edgeDragging ? Theme.strokeStrong : Theme.stroke)
+        .background(theme.chrome)
+        .clipShape(theme.panelShape)
+        .overlay(theme.panelShape.strokeBorder(edgeDragging ? theme.strokeStrong : theme.stroke)
             .allowsHitTesting(false))
     }
 
@@ -424,7 +425,7 @@ struct GrokColumn: View {
         .padding(.vertical, Self.inset)
         .overlay(alignment: .leading) {
             Capsule()
-                .fill(edgeDragging ? Theme.accentInk : Theme.textSecondary.opacity(0.55))
+                .fill(edgeDragging ? theme.accentInk : theme.textSecondary.opacity(0.55))
                 .frame(width: 4, height: 36)
                 .offset(x: (Self.inset - 4) / 2)
                 .opacity(edgeHovered || edgeDragging ? 1 : 0)

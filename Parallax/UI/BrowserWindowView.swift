@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct BrowserWindowView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject private var grok = GrokOverlay.shared
     @ObservedObject private var grokPrefs = GrokOverlayPrefs.shared
@@ -19,7 +20,7 @@ struct BrowserWindowView: View {
                     if let bookmarks = store.bookmarks {
                         BookmarksBarSlot(store: store, settings: store.settings, bookmarks: bookmarks)
                     }
-                    Rectangle().fill(Theme.stroke).frame(height: 1)
+                    Rectangle().fill(theme.stroke).frame(height: 1)
                     // One ZStack in both modes, so the web container keeps its identity when the layout
                     // switches. Wide windows dock the column beside the page; narrow ones float it over
                     // the page so the page never drops below `minimumPageWidth`.
@@ -27,6 +28,7 @@ struct BrowserWindowView: View {
                         let panelShown = store.assistantPanelOpen && !store.isSettingsVisible && !store.isAssistantPageVisible
                         let panelWidth = AssistantPanel.outerWidth(store.settings)
                         let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
+                        // The Grok column sits left of the assistant column, and docks only if the page still fits.
                         let grokShown = grok.isShown(in: store) && !store.isSettingsVisible && !store.isAssistantPageVisible
                         let grokWidth = GrokColumn.outerWidth(grokPrefs)
                         let assistantRoom = panelShown ? panelWidth : 0
@@ -44,8 +46,9 @@ struct BrowserWindowView: View {
                                     .allowsHitTesting(false)
                                 }
                                 .padding(.trailing, pageInset)
+                            // The docked cards' gaps take the window's color, like the bezel around the frame.
                             if pageInset > 0 {
-                                Theme.window.frame(width: pageInset)
+                                theme.window.frame(width: pageInset)
                             }
                             GrokColumn(overlay: grok, prefs: grokPrefs, open: grokShown,
                                        available: geo.size.width - assistantRoom)
@@ -61,15 +64,16 @@ struct BrowserWindowView: View {
                     }
                     .animation(.easeOut(duration: 0.18), value: store.assistantPanelOpen)
                     .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
+                    .animation(.easeOut(duration: 0.18), value: grok.isShown(in: store))
                 }
-                .background(Theme.chrome)
-                .clipShape(Theme.frameShape)
-                .overlay(Theme.frameShape.strokeBorder(Theme.stroke).allowsHitTesting(false))
+                .background(theme.chrome)
+                .clipShape(theme.frameShape)
+                .overlay(theme.frameShape.strokeBorder(theme.stroke).allowsHitTesting(false))
                 .padding(.horizontal, Theme.frameInset)
                 .padding(.bottom, Theme.frameInset)
             }
         }
-        .background(Theme.window)
+        .background(theme.window)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator(store: store))
         .overlay {
@@ -121,21 +125,22 @@ struct BrowserWindowView: View {
 
 /// Soft rim around the page (white on dark, ink on light). It stays inside the content area, so the address field and the assistant column stay clear.
 private struct AgentWindowGlow: View {
+    @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bright = false
 
     var body: some View {
         ZStack {
             Rectangle()
-                .strokeBorder(Theme.agentGlow, lineWidth: 28)
+                .strokeBorder(theme.agentGlow, lineWidth: 28)
                 .blur(radius: 18)
                 .opacity(0.55)
             Rectangle()
-                .strokeBorder(Theme.agentGlow, lineWidth: 12)
+                .strokeBorder(theme.agentGlow, lineWidth: 12)
                 .blur(radius: 7)
                 .opacity(0.8)
             Rectangle()
-                .strokeBorder(Theme.agentGlow.opacity(0.95), lineWidth: 1.5)
+                .strokeBorder(theme.agentGlow.opacity(0.95), lineWidth: 1.5)
         }
         .opacity(reduceMotion ? 0.85 : (bright ? 1 : 0.6))
         .allowsHitTesting(false)
@@ -282,7 +287,6 @@ private struct WindowConfigurator: NSViewRepresentable {
                 window.styleMask.insert(.fullSizeContentView)
                 // The theme follows this window's profile, not the app.
                 window.backgroundColor = store.settings.theme.tokens.nsColor(.window)
-                if let host = window.contentView { ThemeScope.patchHostingView(host) }
                 window.tabbingMode = .disallowed
                 window.isMovableByWindowBackground = false
                 WindowDragSwizzle.install(on: window)
@@ -355,6 +359,7 @@ private struct BookmarksBarSlot: View {
 
 /// Reader over the page, with text size and close controls.
 private struct ReaderOverlay: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let article: ReaderArticle
@@ -382,8 +387,8 @@ private struct ReaderOverlay: View {
                 ChromeButton(symbol: .x, help: "Hide Reader (⇧⌘R)", size: 28) { tab.readerArticle = nil }
             }
             .padding(4)
-            .background(Theme.cardShape.fill(Theme.surfaceRaised))
-            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .background(theme.cardShape.fill(theme.surfaceRaised))
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
             .padding(14)
         }
     }

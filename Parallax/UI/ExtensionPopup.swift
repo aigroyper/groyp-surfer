@@ -42,12 +42,13 @@ final class ExtensionPopup: NSObject, NSWindowDelegate {
         guard let webView = action.popupWebView else { return }
         self.action = action
         parent = window
+        let theme = ThemeManager.forWindow(window).tokens
         if let last = ExtensionHub.shared.lastAnchor, last.window === window {
             anchor = last.rect
         } else {
             // A keyboard command or a script opened it: drop from the window's top-right corner.
             let content = window.contentView?.bounds ?? .zero
-            anchor = NSRect(x: content.maxX - 80, y: content.maxY - Theme.toolbarHeight - 30, width: 28, height: 28)
+            anchor = NSRect(x: content.maxX - 80, y: content.maxY - theme.toolbarHeight - 30, width: 28, height: 28)
         }
 
         let panel = PopupWindow(contentRect: NSRect(origin: .zero, size: CGSize(width: 320, height: 200)),
@@ -61,10 +62,10 @@ final class ExtensionPopup: NSObject, NSWindowDelegate {
 
         let frame = NSView(frame: NSRect(origin: .zero, size: CGSize(width: 320, height: 200)))
         frame.wantsLayer = true
-        frame.layer?.backgroundColor = NSColor(Theme.surface).cgColor
-        frame.layer?.borderColor = NSColor(Theme.strokeStrong).cgColor
+        frame.layer?.backgroundColor = NSColor(theme.surface).cgColor
+        frame.layer?.borderColor = NSColor(theme.strokeStrong).cgColor
         frame.layer?.borderWidth = 1
-        frame.layer?.cornerRadius = Theme.Radius.panel
+        frame.layer?.cornerRadius = theme.radius.panel
         frame.layer?.masksToBounds = true
         // Inside the 1-point border, following the panel's size.
         webView.removeFromSuperview()

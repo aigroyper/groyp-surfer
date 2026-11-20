@@ -10,6 +10,7 @@ struct PanelPillStyle: ButtonStyle {
     }
 
     private struct PanelPillBody: View {
+        @Environment(\.theme) private var theme
         let configuration: ButtonStyleConfiguration
         let filled: Bool
         @Environment(\.isEnabled) private var isEnabled
@@ -17,14 +18,14 @@ struct PanelPillStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .spaceLabel(10, tracking: 1.6)
-                .foregroundStyle(filled && isEnabled ? Theme.window : (isEnabled ? Theme.text : Theme.textTertiary))
-                .padding(.horizontal, Theme.Space.m)
+                .foregroundStyle(filled && isEnabled ? theme.window : (isEnabled ? theme.text : theme.textTertiary))
+                .padding(.horizontal, theme.space.m)
                 .frame(height: 28)
                 .background(
-                    Theme.controlShape
-                        .fill(filled && isEnabled ? Theme.text : Color.clear)
+                    theme.controlShape
+                        .fill(filled && isEnabled ? theme.text : Color.clear)
                 )
-                .overlay(Theme.controlShape.strokeBorder(filled && isEnabled ? Color.clear : Theme.strokeStrong))
+                .overlay(theme.controlShape.strokeBorder(filled && isEnabled ? Color.clear : theme.strokeStrong))
                 .opacity(configuration.isPressed ? 0.75 : 1)
         }
     }
@@ -32,6 +33,7 @@ struct PanelPillStyle: ButtonStyle {
 
 /// The tiny × buttons inside the share chip.
 struct PanelChipButton: View {
+    @Environment(\.theme) private var theme
     let symbol: Lucide
     let help: String
     let action: () -> Void
@@ -39,7 +41,7 @@ struct PanelChipButton: View {
     var body: some View {
         Button(action: action) {
             Icon(symbol, size: 11)
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(theme.textSecondary)
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }

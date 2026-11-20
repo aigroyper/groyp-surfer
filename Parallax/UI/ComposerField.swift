@@ -20,7 +20,6 @@ enum ComposerCommand: Equatable {
 struct ComposerField: NSViewRepresentable {
     /// Comet's composer text is large. The placeholder drawn over the field uses the same size.
     static let size: CGFloat = TypeScale.headline
-    static var font: NSFont { Typeface.uiFont(size: size) }
 
     @Binding var text: String
     var focusToken: Int
@@ -62,9 +61,11 @@ struct ComposerField: NSViewRepresentable {
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.delegate = context.coordinator
-        textView.font = Self.font
-        textView.textColor = Theme.textNS
-        textView.insertionPointColor = Theme.textNS
+        let theme = context.environment.theme
+        context.coordinator.theme = theme
+        textView.font = theme.uiFont(size: Self.size)
+        textView.textColor = theme.textNS
+        textView.insertionPointColor = theme.textNS
         textView.typingAttributes = context.coordinator.typingAttributes
         textView.setAccessibilityLabel("Message")
 
@@ -92,9 +93,11 @@ struct ComposerField: NSViewRepresentable {
             guard let textView = coordinator?.textView else { return }
             coordinator?.publishHeight(textView)
         }
-        textView.font = Self.font
-        textView.textColor = Theme.textNS
-        textView.insertionPointColor = Theme.textNS
+        let theme = context.environment.theme
+        context.coordinator.theme = theme
+        textView.font = theme.uiFont(size: Self.size)
+        textView.textColor = theme.textNS
+        textView.insertionPointColor = theme.textNS
         textView.typingAttributes = context.coordinator.typingAttributes
         if textView.string != text {
             context.coordinator.updating = true
@@ -122,11 +125,13 @@ struct ComposerField: NSViewRepresentable {
         weak var textView: ComposerTextView?
         var appliedFocus = -1
         var updating = false
+        /// The window's theme, from the environment at the last update.
+        var theme = ThemeTokens.standard
 
         init(_ parent: ComposerField) { self.parent = parent }
 
         var typingAttributes: [NSAttributedString.Key: Any] {
-            [.font: ComposerField.font, .foregroundColor: Theme.textNS]
+            [.font: theme.uiFont(size: ComposerField.size), .foregroundColor: theme.textNS]
         }
 
         func textDidChange(_ notification: Notification) {

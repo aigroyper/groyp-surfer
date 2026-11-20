@@ -3,6 +3,7 @@ import AppKit
 
 /// The conversation in the assistant column: questions, what the assistant did, replies, and errors.
 struct PanelTranscriptView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var panel: AssistantSession
     /// An explicit open or closed choice for a turn's action list. Absent means open.
@@ -21,13 +22,13 @@ struct PanelTranscriptView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(turns) { turn in
                         if turn.id != turns.first?.id {
-                            Rectangle().fill(Theme.stroke).frame(height: 1)
+                            Rectangle().fill(theme.stroke).frame(height: 1)
                                 .padding(.vertical, 20)
                         }
                         turnBlock(turn, working: panel.busy && turn.id == turns.last?.id)
                     }
                 }
-                .padding(.horizontal, Theme.Space.l)
+                .padding(.horizontal, theme.space.l)
                 .padding(.vertical, 14)
             }
             .onChange(of: panel.transcript) { _, _ in scroll(proxy, to: anchor) }
@@ -62,7 +63,7 @@ struct PanelTranscriptView: View {
                     Text("Answer")
                         .spaceLabel(9.5, tracking: 2)
                 }
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(theme.textSecondary)
                 .accessibilityHidden(true)
                 .padding(.bottom, -4)
             }
@@ -70,7 +71,7 @@ struct PanelTranscriptView: View {
             if let last = turn.messages.last {
                 PanelMessage(source: turn.messages.map(\.text).joined(separator: "\n\n"), onOpenLink: openPanelLink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, Theme.Space.s)
+                    .padding(.trailing, theme.space.s)
                     .id(last.id)
             }
             ForEach(turn.errors) { error in
@@ -84,10 +85,10 @@ struct PanelTranscriptView: View {
 
     /// The question reads as the turn's title, with a hairline marker on the left.
     private func userBubble(_ item: PanelTranscript.Item) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             if !item.text.isEmpty {
                 SelectableText(
-                    attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, color: Theme.textNS, markdown: false),
+                    attributed: PanelMarkdown.rendered(item.text, size: TypeScale.headline, theme: theme, color: theme.textNS, markdown: false),
                     fillsWidth: true,
                     onOpenLink: openPanelLink
                 )
@@ -101,7 +102,7 @@ struct PanelTranscriptView: View {
         }
         .padding(.leading, 10)
         .overlay(alignment: .leading) {
-            Rectangle().fill(Theme.text).frame(width: 2)
+            Rectangle().fill(theme.text).frame(width: 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(item.id)
@@ -109,7 +110,7 @@ struct PanelTranscriptView: View {
 
     /// The pictures that went with the question, as square previews.
     private func sentImages(_ images: [PanelTranscript.SentImage]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.base, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: theme.radius.base, style: .continuous)
         return FlowRow(spacing: 6) {
             ForEach(Array(images.enumerated()), id: \.offset) { _, sent in
                 Image(nsImage: sent.image)
@@ -118,7 +119,7 @@ struct PanelTranscriptView: View {
                     .scaledToFill()
                     .frame(width: 72, height: 72)
                     .clipShape(shape)
-                    .overlay(shape.strokeBorder(Theme.stroke))
+                    .overlay(shape.strokeBorder(theme.stroke))
                     .help(sent.name)
                     .accessibilityLabel("Image: \(sent.name)")
             }
@@ -135,30 +136,30 @@ struct PanelTranscriptView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .font(.ui(TypeScale.caption))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.caption))
+                .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
                 .frame(maxWidth: 220)
-                .background(Theme.controlShape.fill(Theme.surfaceRaised))
+                .background(theme.controlShape.fill(theme.surfaceRaised))
             }
         }
     }
 
     /// A failure is not a reply. It gets its own callout with a way to retry or fix the setup.
     private func errorCallout(_ item: PanelTranscript.Item, turn: PanelTranscript.Turn) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
                 Icon(.triangleAlert, size: 14.5)
-                    .foregroundStyle(Theme.danger)
+                    .foregroundStyle(theme.danger)
                     .accessibilityHidden(true)
                 Text(item.text.isEmpty ? "Something went wrong." : item.text)
-                    .font(.ui(TypeScale.body))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: theme.space.s) {
                 if turn.user != nil {
                     Button("Retry") {
                         store.rerunPanel(turn.id, model: panel.launchModel, effort: panel.launchEffort)
@@ -170,15 +171,15 @@ struct PanelTranscriptView: View {
                     .buttonStyle(PanelPillStyle(filled: false))
             }
         }
-        .padding(Theme.Space.m)
+        .padding(theme.space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Theme.cardShape
-                .fill(Theme.danger.opacity(0.10))
+            theme.cardShape
+                .fill(theme.danger.opacity(0.10))
         )
         .overlay(
-            Theme.cardShape
-                .strokeBorder(Theme.danger.opacity(0.45))
+            theme.cardShape
+                .strokeBorder(theme.danger.opacity(0.45))
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Error: \(item.text)")
@@ -200,7 +201,7 @@ struct PanelTranscriptView: View {
     private func workSection(_ turn: PanelTranscript.Turn, working: Bool) -> some View {
         let expandable = turn.hasActions || turn.hasThoughts
         let open = actionsOpen[turn.id] ?? working
-        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+        return VStack(alignment: .leading, spacing: theme.space.s) {
             if expandable {
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) {
@@ -228,9 +229,9 @@ struct PanelTranscriptView: View {
                         ),
                         onOpenLink: openPanelLink
                     )
-                    .padding(.trailing, Theme.Space.s)
+                    .padding(.trailing, theme.space.s)
                 }
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                VStack(alignment: .leading, spacing: theme.space.xs) {
                     ForEach(turn.tools) { tool in
                         toolRow(tool)
                     }
@@ -242,7 +243,7 @@ struct PanelTranscriptView: View {
 
     @ViewBuilder
     private func workHeading(_ turn: PanelTranscript.Turn, working: Bool, open: Bool, showsChevron: Bool) -> some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             if working {
                 WorkingMark()
             }
@@ -257,8 +258,8 @@ struct PanelTranscriptView: View {
                 Icon(open ? .chevronDown : .chevronRight, size: 11)
             }
         }
-        .font(.ui(TypeScale.body, .medium))
-        .foregroundStyle(Theme.textSecondary)
+        .font(theme.ui(TypeScale.body, .medium))
+        .foregroundStyle(theme.textSecondary)
     }
 
     enum ToolStatus: Equatable {
@@ -291,13 +292,13 @@ struct PanelTranscriptView: View {
 
     private func toolRow(_ item: PanelTranscript.Item) -> some View {
         let status = ToolStatus(item.toolState)
-        return HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+        return HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
             Icon(status.symbol, size: 13)
-                .foregroundStyle(status == .denied ? Theme.danger : (status == .done ? Theme.success : Theme.textTertiary))
+                .foregroundStyle(status == .denied ? theme.danger : (status == .done ? theme.success : theme.textTertiary))
                 .accessibilityHidden(true)
             Text(status == .denied ? "Denied · \(item.line)" : item.line)
-                .font(.dataMono(TypeScale.caption))
-                .foregroundStyle(status == .denied ? Theme.danger : Theme.textSecondary)
+                .font(theme.dataMono(TypeScale.caption))
+                .foregroundStyle(status == .denied ? theme.danger : theme.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
@@ -307,7 +308,7 @@ struct PanelTranscriptView: View {
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
-            Rectangle().fill(Theme.stroke).frame(width: 1)
+            Rectangle().fill(theme.stroke).frame(width: 1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(status.spoken): \(item.line)")
@@ -329,16 +330,16 @@ struct PanelTranscriptView: View {
 
     /// Numbered source chips, like citations: index, host, and the full address on hover.
     private func sourcesRow(_ urls: [URL]) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             HStack(spacing: 6) {
                 Icon(.link, size: 11)
                 Text("Sources")
                     .spaceLabel(9.5, tracking: 2)
                 Text(String(format: "%02d", urls.count))
-                    .font(.dataMono(9.5))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(9.5))
+                    .foregroundStyle(theme.textTertiary)
             }
-            .foregroundStyle(Theme.textSecondary)
+            .foregroundStyle(theme.textSecondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(urls.enumerated()), id: \.element.absoluteString) { index, url in
@@ -378,7 +379,7 @@ struct PanelTranscriptView: View {
                     // A Menu label goes to AppKit, which draws an `Icon` at the asset's own
                     // 24-point size and ignores `.frame`. A pre-sized image matches the copy icon.
                     Lucide.refreshCw.image(size: 14.5)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
@@ -389,23 +390,23 @@ struct PanelTranscriptView: View {
                 .help("Run again. A different model starts a new session and keeps this transcript.")
                 .accessibilityLabel("Run again")
             }
-            Spacer(minLength: Theme.Space.s)
+            Spacer(minLength: theme.space.s)
             // Tokens, speed and cost for this reply, from the CLI's own report.
             if let line = panel.transcript.usageLine(turn: turn.id) {
                 Text(line)
-                    .font(.dataMono(9.5))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(9.5))
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
                     .help(usageHelp(turn.id))
-                    .padding(.trailing, Theme.Space.s)
+                    .padding(.trailing, theme.space.s)
             }
             if PanelLaunch.hasMenus(store.settings.assistantBackend),
                let label = turn.launchLabel(backend: store.settings.assistantBackend) {
                 Text(label.uppercased())
-                    .font(.dataMono(9.5))
+                    .font(theme.dataMono(9.5))
                     .tracking(0.8)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
             }
         }
@@ -429,7 +430,7 @@ struct PanelTranscriptView: View {
             copyResponse(turn)
         } label: {
             Icon(copied ? .check : .copy, size: 14.5)
-                .foregroundStyle(copied ? Theme.text : Theme.textTertiary)
+                .foregroundStyle(copied ? theme.text : theme.textTertiary)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
@@ -462,16 +463,17 @@ struct PanelTranscriptView: View {
 
 /// The working face: a light circle with two eyes, beside “Working for 1s”.
 struct WorkingMark: View {
+    @Environment(\.theme) private var theme
     var body: some View {
         Circle()
-            .fill(Theme.text)
+            .fill(theme.text)
             .frame(width: 18, height: 18)
             .overlay {
                 HStack(spacing: 3) {
                     Capsule().frame(width: 2.2, height: 5.5)
                     Capsule().frame(width: 2.2, height: 5.5)
                 }
-                .foregroundStyle(Theme.window)
+                .foregroundStyle(theme.window)
                 .offset(y: -0.4)
             }
             .accessibilityHidden(true)
@@ -480,6 +482,7 @@ struct WorkingMark: View {
 
 /// One source in the Sources row.
 private struct PanelSourceChip: View {
+    @Environment(\.theme) private var theme
     let index: Int
     let url: URL
     let action: () -> Void
@@ -489,17 +492,17 @@ private struct PanelSourceChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(String(format: "%02d", index))
-                    .font(.dataMono(9.5, .medium))
-                    .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                    .font(theme.dataMono(9.5, .medium))
+                    .foregroundStyle(hovering ? theme.text : theme.textTertiary)
                 Text((url.host() ?? url.absoluteString).replacingOccurrences(of: "www.", with: ""))
-                    .font(.ui(TypeScale.caption, .medium))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.caption, .medium))
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
             }
-            .padding(.horizontal, Theme.Space.s)
+            .padding(.horizontal, theme.space.s)
             .frame(height: 24)
-            .background(Theme.controlShape.fill(hovering ? Theme.cardHover : Theme.card))
-            .overlay(Theme.controlShape.strokeBorder(hovering ? Theme.strokeStrong : Theme.cardStroke))
+            .background(theme.controlShape.fill(hovering ? theme.cardHover : theme.card))
+            .overlay(theme.controlShape.strokeBorder(hovering ? theme.strokeStrong : theme.cardStroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -512,6 +515,7 @@ private struct PanelSourceChip: View {
 /// The model's reasoning, held to a few lines like Comet. A click on the preview opens all of it;
 /// Show less folds it back. While the turn runs the preview follows the newest lines.
 private struct PanelThoughts: View {
+    @Environment(\.theme) private var theme
     var source: String
     var working: Bool
     @Binding var expanded: Bool
@@ -528,8 +532,8 @@ private struct PanelThoughts: View {
 
     var body: some View {
         let collapsed = !expanded && overflows
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            PanelMessage(source: source, size: TypeScale.body, color: Theme.textTertiaryNS, onOpenLink: onOpenLink)
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            PanelMessage(source: source, size: TypeScale.body, color: theme.textTertiaryNS, onOpenLink: onOpenLink)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(
                     GeometryReader { proxy in
@@ -569,8 +573,8 @@ private struct PanelThoughts: View {
                         Text(expanded ? "Show less" : "Show more")
                         Icon(expanded ? .chevronUp : .chevronDown, size: 11)
                     }
-                    .font(.ui(TypeScale.caption, .medium))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.caption, .medium))
+                    .foregroundStyle(theme.textSecondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

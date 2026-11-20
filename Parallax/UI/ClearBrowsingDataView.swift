@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Chrome's Clear Browsing Data dialog (⇧⌘⌫): a time range and what to remove, for this profile.
 struct ClearBrowsingDataSheet: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var range: ClearDataRange = .lastHour
     @State private var choice = ClearDataChoice()
@@ -30,12 +31,12 @@ struct ClearBrowsingDataSheet: View {
                     RowDivider()
                     ToggleRow(title: "Cached images and files", isOn: $choice.cache)
                 }
-                .background(Theme.cardShape.fill(Theme.surface))
-                .clipShape(Theme.cardShape)
-                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+                .background(theme.cardShape.fill(theme.surface))
+                .clipShape(theme.cardShape)
+                .overlay(theme.cardShape.strokeBorder(theme.stroke))
                 Text(choice.cookies ? "Signs you out of most sites changed in this time. Only the \(store.ownerProfile.label) profile is cleared." : "Only the \(store.ownerProfile.label) profile is cleared.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Spacer()

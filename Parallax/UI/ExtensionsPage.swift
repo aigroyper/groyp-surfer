@@ -26,6 +26,7 @@ struct ExtensionsPage: View {
 
 @available(macOS 15.4, *)
 private struct ExtensionsPageContent: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var manager: ExtensionManager
     @State private var query = ""
@@ -38,13 +39,13 @@ private struct ExtensionsPageContent: View {
                 .help("Add an extension from a folder with a manifest.json, or a .zip of one")
         } content: {
             if let busy = manager.busy {
-                Text(busy).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                Text(busy).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
             }
             installed
             safariSection
             Text("Extensions run in this profile's windows only, never in private windows. Each profile keeps its own extensions and their data. Parallax can't talk to an extension's Mac app, so features that need the app (such as unlocking with Touch ID) may not work.")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textTertiary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { manager.refreshAvailable() }
@@ -83,8 +84,8 @@ private struct ExtensionsPageContent: View {
             if manager.available.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("No other Safari extensions found. Safari extensions come inside Mac apps: install one from the App Store (Bitwarden, 1Password for Safari, uBlock Origin Lite, and others), then come back here to add it.")
-                        .font(.ui(TypeScale.callout))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.callout))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Button("Open App Store") { openAppStore() }
@@ -128,6 +129,7 @@ private struct ExtensionsPageContent: View {
 
 @available(macOS 15.4, *)
 private struct AvailableRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var manager: ExtensionManager
     let appex: URL
     @State private var adding = false
@@ -139,9 +141,9 @@ private struct AvailableRow: View {
                 .resizable().frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 3) {
                 Text(appex.deletingPathExtension().lastPathComponent)
-                    .font(.ui(TypeScale.callout)).foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
                 Text("From \(app?.deletingPathExtension().lastPathComponent ?? "an app")")
-                    .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
             }
             Spacer(minLength: 12)
             Button(adding ? "Adding…" : "Add") {
@@ -161,6 +163,7 @@ private struct AvailableRow: View {
 
 @available(macOS 15.4, *)
 private struct ExtensionRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var manager: ExtensionManager
     @ObservedObject var store: TabStore
     let record: ExtensionRecord
@@ -175,23 +178,23 @@ private struct ExtensionRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(ext?.displayName ?? URL(fileURLWithPath: record.path).lastPathComponent)
-                            .font(.ui(TypeScale.callout, .semibold)).foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.callout, .semibold)).foregroundStyle(theme.text)
                         if let version = ext?.displayVersion ?? ext?.version {
-                            Text(version).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                            Text(version).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                         }
                     }
                     if let description = ext?.displayDescription, !description.isEmpty {
-                        Text(description).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Text(description).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(sourceLine).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                    Text(sourceLine).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary).lineLimit(1)
                     if let problem = manager.problems[record.id] {
                         HStack(spacing: 6) {
                             Icon(.triangleAlert, size: 13)
                             Text(problem).fixedSize(horizontal: false, vertical: true)
                         }
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.danger)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.danger)
                     }
                 }
                 Spacer(minLength: 12)
@@ -240,18 +243,18 @@ private struct ExtensionRow: View {
         let patterns = context.map { Array($0.grantedPermissionMatchPatterns.keys.map(\.string)) } ?? record.grantedPatterns
         let lines = Array(Set(granted.map(ExtensionLibrary.describe(permission:)))).sorted()
         VStack(alignment: .leading, spacing: 6) {
-            Text("Access").font(.ui(TypeScale.footnote, .semibold)).labelCase(tracking: 1).foregroundStyle(Theme.textTertiary)
+            Text("Access").font(theme.ui(TypeScale.footnote, .semibold)).labelCase(tracking: 1).foregroundStyle(theme.textTertiary)
             if let sites = ExtensionLibrary.siteSummary(patterns) {
-                Text("• " + sites).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                Text("• " + sites).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
             } else {
-                Text("• No site access until you click its button on a page").font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                Text("• No site access until you click its button on a page").font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
             }
             ForEach(lines, id: \.self) { line in
-                Text("• " + line).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                Text("• " + line).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
             }
             if let ext, let version = ext.manifest["manifest_version"] {
                 Text("Manifest version \(String(describing: version))")
-                    .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
             }
             if !patterns.isEmpty {
                 Button("Remove Site Access") { revokeSites(context: context) }

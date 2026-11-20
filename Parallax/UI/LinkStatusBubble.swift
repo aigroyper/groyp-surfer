@@ -3,6 +3,7 @@ import SwiftUI
 /// Chrome's status bubble: the address of the link under the pointer, in the page's bottom-left
 /// corner. It takes no clicks, so the page under it stays usable.
 struct LinkStatusBubble: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
 
     var body: some View {
@@ -10,13 +11,13 @@ struct LinkStatusBubble: View {
             if let link = tab.hoveredLink, !tab.isStartPage, tab.internalPage == nil {
                 Text(Self.display(link))
                     .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Theme.surfaceRaised, in: Theme.controlShape)
-                    .overlay(Theme.controlShape.stroke(Theme.stroke, lineWidth: 1))
+                    .background(theme.surfaceRaised, in: theme.controlShape)
+                    .overlay(theme.controlShape.stroke(theme.stroke, lineWidth: 1))
                     .frame(maxWidth: max(120, proxy.size.width * 0.6), alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)

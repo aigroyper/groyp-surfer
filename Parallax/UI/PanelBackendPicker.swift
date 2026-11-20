@@ -3,6 +3,7 @@ import SwiftUI
 /// Shown in the assistant column until a backend is connected: a cloud CLI, or a local server.
 /// Each card says where messages would go, so the cloud/local difference is visible before connecting.
 struct PanelBackendPicker: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
     @ObservedObject var settings: BrowserSettings
 
@@ -13,23 +14,23 @@ struct PanelBackendPicker: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                VStack(alignment: .leading, spacing: theme.space.s) {
                     Text("Connect an assistant")
-                        .font(.display(18))
+                        .font(theme.display(18))
                         .labelCase(tracking: 2.6)
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(theme.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text("Runs on this Mac · Choose where messages go")
                         .spaceLabel(9.5, tracking: 1.6, weight: .medium)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                 }
-                .padding(.bottom, Theme.Space.s)
+                .padding(.bottom, theme.space.s)
                 PanelSectionRule(title: "Backends", count: Self.backends.count)
                 if panel.status.hookMissing {
                     Text(panel.status.detail)
-                        .font(.ui(TypeScale.body))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.body))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(AssistantCLI.all, id: \.id) { cli in
@@ -38,7 +39,7 @@ struct PanelBackendPicker: View {
                 }
                 localCard
             }
-            .padding(Theme.Space.l)
+            .padding(theme.space.l)
         }
         // Ollama may have started since the last look; a quick check makes Connect ready without a click.
         .onAppear {
@@ -59,65 +60,65 @@ struct PanelBackendPicker: View {
     private func backendCard(name: String, where destination: String, backend: String, path: String,
                              install: String) -> some View {
         let signedOut = panel.needsSignIn(backend)
-        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+        return VStack(alignment: .leading, spacing: theme.space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.display(13)).labelCase(tracking: 1.8).foregroundStyle(Theme.text)
-                    HStack(spacing: Theme.Space.xs) {
+                    Text(name).font(theme.display(13)).labelCase(tracking: 1.8).foregroundStyle(theme.text)
+                    HStack(spacing: theme.space.xs) {
                         Text(path.isEmpty ? "Not found" : (signedOut ? "Not signed in" : "Found"))
-                            .foregroundStyle(path.isEmpty || signedOut ? Theme.textTertiary : Theme.success)
-                        Text("·").foregroundStyle(Theme.textTertiary)
+                            .foregroundStyle(path.isEmpty || signedOut ? theme.textTertiary : theme.success)
+                        Text("·").foregroundStyle(theme.textTertiary)
                         Label(destination, icon: .cloud)
                             .labelStyle(.titleAndIcon)
-                            .foregroundStyle(Theme.textSecondary)
+                            .foregroundStyle(theme.textSecondary)
                     }
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                 }
-                Spacer(minLength: Theme.Space.s)
+                Spacer(minLength: theme.space.s)
                 Button("Connect") { panel.connect(backend) }
                     .buttonStyle(PanelPillStyle(filled: !path.isEmpty && !signedOut))
                     .disabled(path.isEmpty || signedOut)
             }
             if signedOut {
                 Text(signIn(backend))
-                    .font(.dataMono(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             } else if !path.isEmpty {
                 Text(shortPath(path))
-                    .font(.dataMono(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
                 Text(install)
-                    .font(.dataMono(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.cardShape.fill(Theme.card))
-        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+        .background(theme.cardShape.fill(theme.card))
+        .overlay(theme.cardShape.strokeBorder(theme.cardStroke))
     }
 
     private var localCard: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Local model").font(.display(13)).labelCase(tracking: 1.8).foregroundStyle(Theme.text)
+                    Text("Local model").font(theme.display(13)).labelCase(tracking: 1.8).foregroundStyle(theme.text)
                     Text(panel.localChecked && !panel.localFound ? panel.localStatusText : panel.localBadge)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(panel.localFound ? theme.success : theme.textTertiary)
                         .lineLimit(2)
                     Label("On-device", icon: .laptop)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                 }
-                Spacer(minLength: Theme.Space.s)
+                Spacer(minLength: theme.space.s)
                 if panel.localStartable {
                     Button("Start") { panel.startLocal() }
                         .buttonStyle(PanelPillStyle(filled: true))
@@ -140,8 +141,8 @@ struct PanelBackendPicker: View {
                         ForEach(panel.status.localModels, id: \.self) { name in
                             Button(name) { settings.assistantLocalModel = name }
                                 .buttonStyle(.plain)
-                                .font(.dataMono(TypeScale.caption))
-                                .foregroundStyle(settings.assistantLocalModel == name ? Theme.text : Theme.textTertiary)
+                                .font(theme.dataMono(TypeScale.caption))
+                                .foregroundStyle(settings.assistantLocalModel == name ? theme.text : theme.textTertiary)
                         }
                     }
                 }
@@ -149,25 +150,25 @@ struct PanelBackendPicker: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.cardShape.fill(Theme.card))
-        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+        .background(theme.cardShape.fill(theme.card))
+        .overlay(theme.cardShape.strokeBorder(theme.cardStroke))
     }
 
     private func localField(_ placeholder: String, text: Binding<String>, mono: Bool = false, secure: Bool = false) -> some View {
         Group {
             if secure {
-                SecureField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                SecureField("", text: text, prompt: Text(placeholder).foregroundStyle(theme.textTertiary))
             } else {
-                TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                TextField("", text: text, prompt: Text(placeholder).foregroundStyle(theme.textTertiary))
             }
         }
         .textFieldStyle(.plain)
-        .font(mono ? .dataMono(TypeScale.footnote) : .ui(TypeScale.body))
-        .foregroundStyle(Theme.text)
+        .font(mono ? theme.dataMono(TypeScale.footnote) : theme.ui(TypeScale.body))
+        .foregroundStyle(theme.text)
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Theme.controlShape.fill(Theme.window))
-        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+        .background(theme.controlShape.fill(theme.window))
+        .overlay(theme.controlShape.strokeBorder(theme.stroke))
         .accessibilityLabel(placeholder)
     }
 

@@ -5,6 +5,7 @@ import AppKit
 
 /// A bookmark's site icon: the favicon when one can be had, else a globe. Folders get a folder.
 struct BookmarkIcon: View {
+    @Environment(\.theme) private var theme
     let url: URL?
     var size: CGFloat = 14
     @State private var image: NSImage?
@@ -15,7 +16,7 @@ struct BookmarkIcon: View {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
             } else {
                 Icon(.globe, size: size * 0.95)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
             }
         }
         .frame(width: size, height: size)
@@ -28,10 +29,11 @@ struct BookmarkIcon: View {
 }
 
 struct FolderIcon: View {
+    @Environment(\.theme) private var theme
     var size: CGFloat = 14
     var body: some View {
         Icon(.folder, size: size)
-            .foregroundStyle(Theme.textSecondary)
+            .foregroundStyle(theme.textSecondary)
             .frame(width: size, height: size)
     }
 }
@@ -86,6 +88,7 @@ struct BookmarkFolderPicker: View {
 
 /// The bubble under the star: "Bookmark added" with name, folder, Remove and Done.
 struct BookmarkBubble: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
     let url: URL
@@ -98,9 +101,9 @@ struct BookmarkBubble: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(store.bookmarkEditorIsNew ? "Bookmark added" : "Edit bookmark")
-                    .font(.display(15))
+                    .font(theme.display(15))
                     .labelCase(tracking: 1)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                 Spacer()
                 ChromeButton(symbol: .x, help: "Close", size: 22) { done() }
             }
@@ -117,8 +120,8 @@ struct BookmarkBubble: View {
                     store.showBookmarks()
                 }
                 .buttonStyle(.plain)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 Spacer()
                 Button("Remove") {
                     bookmarks.remove(url: url)
@@ -132,7 +135,7 @@ struct BookmarkBubble: View {
         }
         .padding(16)
         .frame(width: 340)
-        .background(Theme.surface)
+        .background(theme.surface)
         .onAppear {
             onNewTab = store.settings.shortcut(for: url) != nil
             guard !loaded, let saved = bookmarks.bookmark(for: url) else { return }
@@ -167,6 +170,7 @@ struct BookmarkBubble: View {
 
 /// Edits name, address and folder of a bookmark, or the name of a folder. Drawn over the window.
 struct BookmarkEditSheet: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
     let target: BookmarkEditTarget
@@ -189,7 +193,7 @@ struct BookmarkEditSheet: View {
                     FieldLabel("URL") { SettingsField(placeholder: "https://", text: $address, mono: true) { save() } }
                     if invalid {
                         Text("Enter a web address (http or https).")
-                            .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.danger)
+                            .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                     }
                 }
                 if case .newFolder = target {} else if case .folder = target {} else {
@@ -394,10 +398,11 @@ struct BookmarkFolderMenuItems: View {
 /// The strip under the toolbar (⇧⌘B). Bookmarks open on click; folders open as menus; what doesn't
 /// fit goes under », and Other bookmarks sits at the right end, as in Chrome.
 struct BookmarksBar: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
 
-    private static var font: NSFont { Typeface.uiFont(size: 12) }
+    private var font: NSFont { theme.uiFont(size: 12) }
     private static let maxItemWidth: CGFloat = 170
 
     var body: some View {
@@ -409,17 +414,17 @@ struct BookmarksBar: View {
             HStack(spacing: 2) {
                 if items.isEmpty {
                     Text("For quick access, put your bookmarks here on the bookmarks bar.")
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                     Button("Import bookmarks now…") { store.importBookmarks() }
                         .buttonStyle(.plain)
-                        .font(.ui(TypeScale.footnote, .medium))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote, .medium))
+                        .foregroundStyle(theme.textSecondary)
                         .padding(.leading, 6)
                 }
                 ForEach(items.prefix(fit)) { node in
-                    BarItem(store: store, bookmarks: bookmarks, node: node, width: Self.itemWidth(node))
+                    BarItem(store: store, bookmarks: bookmarks, node: node, width: itemWidth(node))
                 }
                 if fit < items.count {
                     Menu {
@@ -433,7 +438,7 @@ struct BookmarksBar: View {
                         }
                     } label: {
                         Icon(.chevronsRight, size: 12)
-                            .foregroundStyle(Theme.textSecondary)
+                            .foregroundStyle(theme.textSecondary)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -443,16 +448,16 @@ struct BookmarksBar: View {
                 }
                 Spacer(minLength: 0)
                 if otherCount > 0 {
-                    Rectangle().fill(Theme.stroke).frame(width: 1, height: 16).padding(.horizontal, 4)
+                    Rectangle().fill(theme.stroke).frame(width: 1, height: 16).padding(.horizontal, 4)
                     let other = BookmarkNode.folder(bookmarks.folder(BookmarkFolder.otherID)!)
-                    BarItem(store: store, bookmarks: bookmarks, node: other, width: Self.itemWidth(other))
+                    BarItem(store: store, bookmarks: bookmarks, node: other, width: itemWidth(other))
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: geo.size.height)
         }
         .frame(height: 30)
-        .background(Theme.chrome)
+        .background(theme.chrome)
         .contextMenu {
             Button("Add Page…") { store.bookmarkEdit = .newBookmark(in: BookmarkFolder.barID) }
             Button("Add Folder…") { store.bookmarkEdit = .newFolder(in: BookmarkFolder.barID) }
@@ -466,7 +471,7 @@ struct BookmarksBar: View {
     private func fittingCount(_ items: [BookmarkNode], width: CGFloat) -> Int {
         var used: CGFloat = 0
         for (i, node) in items.enumerated() {
-            let w = Self.itemWidth(node) + 2
+            let w = itemWidth(node) + 2
             if used + w > width { return i }
             used += w
         }
@@ -474,12 +479,13 @@ struct BookmarksBar: View {
     }
 
     /// Icon, gap, title and padding, capped like Chrome's bar buttons.
-    static func itemWidth(_ node: BookmarkNode) -> CGFloat {
+    private func itemWidth(_ node: BookmarkNode) -> CGFloat {
         let text = (node.title as NSString).size(withAttributes: [.font: font]).width
-        return min(maxItemWidth, ceil(text) + 14 + 6 + 16 + 2)
+        return min(Self.maxItemWidth, ceil(text) + 14 + 6 + 16 + 2)
     }
 
     private struct BarItem: View {
+        @Environment(\.theme) private var theme
         let store: TabStore
         @ObservedObject var bookmarks: BookmarkStore
         let node: BookmarkNode
@@ -524,14 +530,14 @@ struct BookmarksBar: View {
                 case .folder: FolderIcon()
                 }
                 Text(node.title)
-                    .font(.ui(12))
-                    .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+                    .font(theme.ui(12))
+                    .foregroundStyle(hovering ? theme.text : theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 8)
             .frame(width: width, height: 24, alignment: .leading)
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
             .contentShape(Rectangle())
         }
     }

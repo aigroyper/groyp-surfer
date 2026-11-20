@@ -29,6 +29,7 @@ struct RecordingToolbarButton: View {
 
 /// The red indicator shown while recording.
 private struct RecordingPill: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var recorder: MeetingRecorder
     let action: () -> Void
     @State private var hovering = false
@@ -37,11 +38,11 @@ private struct RecordingPill: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 RecordingDot()
-                Text("REC").font(.ui(TypeScale.caption, .bold)).labelCase(tracking: 1)
+                Text("REC").font(theme.ui(TypeScale.caption, .bold)).labelCase(tracking: 1)
                 if let started = recorder.startedAt {
                     TimelineView(.periodic(from: started, by: 1)) { context in
                         Text(MeetingRecorder.clock(context.date.timeIntervalSince(started)))
-                            .font(.dataMono(TypeScale.footnote))
+                            .font(theme.dataMono(TypeScale.footnote))
                             .monospacedDigit()
                     }
                 }
@@ -49,7 +50,7 @@ private struct RecordingPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Theme.controlShape.fill(Theme.danger.opacity(hovering ? 1 : 0.88)))
+            .background(theme.controlShape.fill(theme.danger.opacity(hovering ? 1 : 0.88)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -79,6 +80,7 @@ private struct RecordingDot: View {
 
 /// The panel under the record button: start with options, live levels and stop, or the saved file.
 struct RecordingPanel: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var recorder: MeetingRecorder
     let close: () -> Void
@@ -87,19 +89,19 @@ struct RecordingPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(recorder.isRecording ? "Recording" : "Record meeting audio")
-                    .font(.display(15))
+                    .font(theme.display(15))
                     .labelCase(tracking: 1)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                 Spacer()
                 ChromeButton(symbol: .x, help: "Close", size: 22) { close() }
             }
             if recorder.isRecording { recordingBody } else { idleBody }
             if let notice = recorder.notice {
                 HStack(alignment: .top, spacing: 8) {
-                    Icon(.triangleAlert, size: 13).foregroundStyle(Theme.danger)
+                    Icon(.triangleAlert, size: 13).foregroundStyle(theme.danger)
                     Text(notice)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -112,32 +114,32 @@ struct RecordingPanel: View {
 
     @ViewBuilder private var idleBody: some View {
         Text("Saves what Parallax plays, such as the other people in a call, together with your microphone, as one audio file on this Mac. No video, nothing uploaded.")
-            .font(.ui(TypeScale.footnote))
-            .foregroundStyle(Theme.textSecondary)
+            .font(theme.ui(TypeScale.footnote))
+            .foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Include my microphone").font(.ui(TypeScale.body)).foregroundStyle(Theme.text)
+                Text("Include my microphone").font(theme.ui(TypeScale.body)).foregroundStyle(theme.text)
                 Spacer()
                 SquareSwitch(isOn: $recorder.includesMicrophone, label: "Include my microphone")
             }
             HStack {
-                Text("Format").font(.ui(TypeScale.body)).foregroundStyle(Theme.text)
+                Text("Format").font(theme.ui(TypeScale.body)).foregroundStyle(theme.text)
                 Spacer()
                 SegmentedChoice(options: MeetingRecorder.Format.allCases, label: \.label, selection: $recorder.format)
             }
             HStack(spacing: 6) {
-                Icon(.folder, size: 12).foregroundStyle(Theme.textTertiary)
+                Icon(.folder, size: 12).foregroundStyle(theme.textTertiary)
                 Text(recorder.folderDisplayPath)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
                 Button("Change…") { recorder.chooseFolder(in: store.window) }
                     .buttonStyle(.plain)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         if let saved = recorder.lastSaved {
@@ -162,18 +164,18 @@ struct RecordingPanel: View {
 
     private func savedRow(_ url: URL) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Saved").font(.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+            Text("Saved").font(theme.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.2)
+                .foregroundStyle(theme.textTertiary)
             HStack(spacing: 8) {
-                Icon(.music, size: 14).foregroundStyle(Theme.textSecondary)
+                Icon(.music, size: 14).foregroundStyle(theme.textSecondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(url.lastPathComponent)
-                        .font(.ui(TypeScale.footnote, .semibold))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(theme.text)
                         .lineLimit(2)
                     Text(MeetingRecorder.clock(recorder.lastDuration))
-                        .font(.dataMono(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                 }
                 Spacer(minLength: 4)
                 Button("Show") { recorder.showLastInFinder() }
@@ -181,7 +183,7 @@ struct RecordingPanel: View {
                     .help("Show in Finder")
             }
             .padding(10)
-            .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+            .overlay(theme.controlShape.strokeBorder(theme.stroke))
         }
     }
 
@@ -189,21 +191,21 @@ struct RecordingPanel: View {
 
     @ViewBuilder private var recordingBody: some View {
         HStack(spacing: 8) {
-            RecordingDot(color: Theme.danger)
+            RecordingDot(color: theme.danger)
             if let started = recorder.startedAt {
                 TimelineView(.periodic(from: started, by: 1)) { context in
                     Text(MeetingRecorder.clock(context.date.timeIntervalSince(started)))
-                        .font(.dataMono(TypeScale.headline))
+                        .font(theme.dataMono(TypeScale.headline))
                         .monospacedDigit()
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(theme.text)
                 }
             }
             Spacer()
         }
         if let file = recorder.currentFile {
             Text(file.lastPathComponent)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(2)
         }
         VStack(alignment: .leading, spacing: 8) {
@@ -228,6 +230,7 @@ struct RecordingPanel: View {
 
 /// A source's live level, as a bar.
 private struct LevelMeter: View {
+    @Environment(\.theme) private var theme
     let title: String
     let symbol: Lucide
     let level: Float
@@ -235,19 +238,19 @@ private struct LevelMeter: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Icon(symbol, size: 12).foregroundStyle(Theme.textTertiary).frame(width: 14)
-            Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary).frame(width: 78, alignment: .leading)
+            Icon(symbol, size: 12).foregroundStyle(theme.textTertiary).frame(width: 14)
+            Text(title).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary).frame(width: 78, alignment: .leading)
             if isOn {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Rectangle().fill(Theme.surfaceRaised)
-                        Rectangle().fill(Theme.glow).frame(width: geo.size.width * CGFloat(Self.scale(level)))
+                        Rectangle().fill(theme.surfaceRaised)
+                        Rectangle().fill(theme.glow).frame(width: geo.size.width * CGFloat(Self.scale(level)))
                             .animation(.linear(duration: 0.12), value: level)
                     }
                 }
                 .frame(height: 6)
             } else {
-                Text("Off").font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                Text("Off").font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                 Spacer()
             }
         }

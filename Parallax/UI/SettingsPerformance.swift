@@ -17,6 +17,7 @@ struct SleepChoice: Identifiable, Hashable {
 
 /// Settings ▸ Performance: Chrome's Memory Saver (tab sleeping), keep-awake sites, memory warnings.
 struct PerformanceSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @State private var newSite = ""
@@ -33,8 +34,8 @@ struct PerformanceSettings: View {
             SettingsRow(title: "Sleeping now", detail: "Tabs in every window whose pages are unloaded.") {
                 HStack(spacing: 12) {
                     Text("\(sleepingCount)")
-                        .font(.dataMono(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.dataMono(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                     Button("Sleep Background Tabs Now") {
                         for window in store.app?.stores ?? [store] { window.sleepIdleTabs(force: true) }
                     }
@@ -65,11 +66,11 @@ struct PerformanceSettings: View {
             HStack(spacing: 10) {
                 TextField("example.com", text: $newSite)
                     .textFieldStyle(.plain)
-                    .font(.dataMono(TypeScale.footnote))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.dataMono(TypeScale.footnote))
+                    .foregroundStyle(theme.text)
                     .padding(.horizontal, 10)
                     .frame(height: 28)
-                    .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+                    .overlay(theme.controlShape.strokeBorder(theme.stroke))
                     .onSubmit(add)
                 Button("Add") { add() }
                     .buttonStyle(SettingsButtonStyle())

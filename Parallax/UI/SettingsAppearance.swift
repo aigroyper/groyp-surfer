@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// Settings ▸ Appearance: light/dark mode, theme presets, and the live theme editor.
 /// Edits apply to this profile's windows as you make them; the window itself is the preview.
 struct AppearanceSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @Binding var modal: SettingsModal?
@@ -64,35 +65,35 @@ struct AppearanceSettings: View {
 
     private func themeGrid(_ list: [ThemeSpec], heading: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(heading).spaceLabel(10).foregroundStyle(Theme.textTertiary)
+            Text(heading).spaceLabel(10).foregroundStyle(theme.textTertiary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
-                ForEach(list) { theme in
-                    ThemeTile(theme: theme, blurb: ThemePresets.blurbs[theme.id],
-                              isActive: theme.id == themes.spec.id,
-                              isModified: theme.id == themes.spec.id && theme != themes.spec) {
-                        themes.apply(theme)
+                ForEach(list) { spec in
+                    ThemeTile(spec: spec, blurb: ThemePresets.blurbs[spec.id],
+                              isActive: spec.id == themes.spec.id,
+                              isModified: spec.id == themes.spec.id && spec != themes.spec) {
+                        themes.apply(spec)
                     }
-                    .contextMenu { tileMenu(theme) }
+                    .contextMenu { tileMenu(spec) }
                 }
             }
         }
         .padding(14)
     }
 
-    @ViewBuilder private func tileMenu(_ theme: ThemeSpec) -> some View {
-        Button("Apply") { themes.apply(theme) }
-        Button("Export…") { export(theme) }
+    @ViewBuilder private func tileMenu(_ spec: ThemeSpec) -> some View {
+        Button("Apply") { themes.apply(spec) }
+        Button("Export…") { export(spec) }
         Button("Duplicate") {
-            let copy = theme.copy(named: ThemeManager.uniqueName("\(theme.name) Copy", in: themes.allThemes.map(\.name)))
+            let copy = spec.copy(named: ThemeManager.uniqueName("\(spec.name) Copy", in: themes.allThemes.map(\.name)))
             themes.upsert(copy)
             themes.apply(copy)
         }
-        if themes.isCustom(theme.id) {
+        if themes.isCustom(spec.id) {
             Divider()
             Button("Delete", role: .destructive) {
-                modal = .confirm(id: "delete-theme", title: "Delete \(theme.name)?",
+                modal = .confirm(id: "delete-theme", title: "Delete \(spec.name)?",
                                  text: "The theme is removed from this Mac. Export it first to keep a copy.",
-                                 confirm: "Delete") { themes.delete(id: theme.id) }
+                                 confirm: "Delete") { themes.delete(id: spec.id) }
             }
         }
     }
@@ -105,10 +106,10 @@ struct AppearanceSettings: View {
                             footer: preset ? "Editing a built-in theme saves your version as a new theme." : nil) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(themes.spec.name).font(.ui(TypeScale.callout, .semibold)).foregroundStyle(Theme.text)
+                    Text(themes.spec.name).font(theme.ui(TypeScale.callout, .semibold)).foregroundStyle(theme.text)
                     Text(dirty ? "Unsaved changes" : "Saved")
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(dirty ? Theme.warning : Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(dirty ? theme.warning : theme.textTertiary)
                 }
                 Spacer(minLength: 12)
                 if dirty {
@@ -149,8 +150,8 @@ struct AppearanceSettings: View {
                         .frame(width: 180)
                         .accessibilityLabel("Corner radius")
                     Text("\(Int(themes.spec.cornerRadius)) pt")
-                        .font(.dataMono(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.dataMono(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 44, alignment: .trailing)
                 }
             }
@@ -188,8 +189,8 @@ struct AppearanceSettings: View {
             if let warning = contrastWarning(palette) {
                 RowDivider()
                 HStack(spacing: 8) {
-                    Icon(.triangleAlert, size: 14).foregroundStyle(Theme.warning)
-                    Text(warning).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Icon(.triangleAlert, size: 14).foregroundStyle(theme.warning)
+                    Text(warning).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
@@ -198,11 +199,11 @@ struct AppearanceSettings: View {
             Button { showAllColors.toggle() } label: {
                 HStack {
                     Text(showAllColors ? "Fewer colors" : "All colors")
-                        .font(.ui(TypeScale.footnote, .semibold))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(theme.textSecondary)
                     Spacer()
                     Icon(showAllColors ? .chevronUp : .chevronDown, size: 12)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .contentShape(Rectangle())
@@ -221,7 +222,7 @@ struct AppearanceSettings: View {
         let value = themes.spec.palette(dark: dark)[role]
         return SettingsRow(title: role.label) {
             HStack(spacing: 10) {
-                Text(value.hex).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                Text(value.hex).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                 ColorPicker("", selection: Binding(
                     get: { Color(nsColor: value.ns) },
                     set: { new in
@@ -261,8 +262,8 @@ struct AppearanceSettings: View {
                         .frame(width: 180)
                         .accessibilityLabel("Text size")
                     Text("\(Int((themes.spec.fonts.scale * 100).rounded()))%")
-                        .font(.dataMono(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.dataMono(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 44, alignment: .trailing)
                 }
             }
@@ -285,7 +286,7 @@ struct AppearanceSettings: View {
                     }
                 }
             } label: {
-                Text(current.label).font(.themed(current, TypeScale.body))
+                Text(current.label).font(theme.font(current, TypeScale.body))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -354,22 +355,22 @@ struct AppearanceSettings: View {
         present(panel) { url in
             do {
                 let data = try Data(contentsOf: url)
-                let theme = try themes.importTheme(data: data)
-                original = original ?? theme
+                let spec = try themes.importTheme(data: data)
+                original = original ?? spec
             } catch {
                 modal = .message(title: "Couldn’t import theme", text: error.localizedDescription)
             }
         }
     }
 
-    private func export(_ theme: ThemeSpec) {
+    private func export(_ spec: ThemeSpec) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [Self.themeType]
-        panel.nameFieldStringValue = "\(theme.name).\(ThemeSpec.fileExtension)"
+        panel.nameFieldStringValue = "\(spec.name).\(ThemeSpec.fileExtension)"
         panel.prompt = "Export"
         present(panel) { url in
             do {
-                try themes.exportData(for: theme).write(to: url, options: .atomic)
+                try themes.exportData(for: spec).write(to: url, options: .atomic)
             } catch {
                 modal = .message(title: "Couldn’t export theme", text: error.localizedDescription)
             }
@@ -411,7 +412,8 @@ private enum PaletteSide: String, CaseIterable, Identifiable {
 
 /// A theme in the picker, drawn from its own palette (not the active theme's) so every tile shows its look.
 private struct ThemeTile: View {
-    let theme: ThemeSpec
+    @Environment(\.theme) private var theme
+    let spec: ThemeSpec
     /// What the preset looks like or what inspired it; nil for saved themes.
     var blurb: String?
     let isActive: Bool
@@ -423,52 +425,53 @@ private struct ThemeTile: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
-                ThemeMiniature(theme: theme, dark: colorScheme == .dark)
+                ThemeMiniature(spec: spec, dark: colorScheme == .dark)
                     .frame(height: 70)
                 HStack(spacing: 6) {
-                    Text(theme.name)
-                        .font(.ui(TypeScale.footnote, .semibold))
-                        .foregroundStyle(Theme.text)
+                    Text(spec.name)
+                        .font(theme.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(theme.text)
                         .lineLimit(1)
                     if isModified {
-                        Text("Edited").font(.ui(TypeScale.caption)).foregroundStyle(Theme.warning)
+                        Text("Edited").font(theme.ui(TypeScale.caption)).foregroundStyle(theme.warning)
                     }
                     Spacer(minLength: 0)
                     if isActive {
-                        Icon(.check, size: 12).foregroundStyle(Theme.text)
+                        Icon(.check, size: 12).foregroundStyle(theme.text)
                     }
                 }
                 HStack(spacing: 6) {
-                    ThemeSwatches(theme: theme)
+                    ThemeSwatches(spec: spec)
                     Text(blurb ?? shapeLabel)
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
             }
             .padding(8)
-            .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : Color.clear))
-            .overlay(Theme.cardShape.strokeBorder(isActive ? Theme.text.opacity(0.85) : Theme.stroke, lineWidth: isActive ? 1.5 : 1))
+            .background(theme.cardShape.fill(hovering ? theme.surfaceHover : Color.clear))
+            .overlay(theme.cardShape.strokeBorder(isActive ? theme.text.opacity(0.85) : theme.stroke, lineWidth: isActive ? 1.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(blurb.map { "\(theme.name): \($0)" } ?? theme.name)
-        .accessibilityLabel(blurb.map { "\(theme.name), \($0)" } ?? theme.name)
+        .help(blurb.map { "\(spec.name): \($0)" } ?? spec.name)
+        .accessibilityLabel(blurb.map { "\(spec.name), \($0)" } ?? spec.name)
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private var shapeLabel: String {
-        theme.cornerRadius == 0 ? "Square" : "\(Int(theme.cornerRadius)) pt corners"
+        spec.cornerRadius == 0 ? "Square" : "\(Int(spec.cornerRadius)) pt corners"
     }
 }
 
 /// The theme's accent and surface in both modes: dark on the left half of each dot, light on the right,
 /// so a tile shows both palettes whichever mode the picker is in.
 struct ThemeSwatches: View {
-    let theme: ThemeSpec
+    @Environment(\.theme) private var theme
+    let spec: ThemeSpec
 
     var body: some View {
         HStack(spacing: -3) {
@@ -480,23 +483,23 @@ struct ThemeSwatches: View {
 
     private func dot(_ role: ColorRole) -> some View {
         HStack(spacing: 0) {
-            Color(nsColor: theme.dark[role].ns)
-            Color(nsColor: theme.light[role].ns)
+            Color(nsColor: spec.dark[role].ns)
+            Color(nsColor: spec.light[role].ns)
         }
         .frame(width: 12, height: 12)
         .clipShape(Circle())
-        .overlay(Circle().strokeBorder(Theme.strokeStrong, lineWidth: 1))
+        .overlay(Circle().strokeBorder(theme.strokeStrong, lineWidth: 1))
     }
 }
 
 /// A tiny browser window in a theme's colors and corners.
 struct ThemeMiniature: View {
-    let theme: ThemeSpec
+    let spec: ThemeSpec
     let dark: Bool
 
     var body: some View {
-        let p = theme.palette(dark: dark)
-        let r = CGFloat(theme.cornerRadius) * 0.5
+        let p = spec.palette(dark: dark)
+        let r = CGFloat(spec.cornerRadius) * 0.5
         func c(_ role: ColorRole) -> Color { Color(nsColor: p[role].ns) }
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -539,7 +542,7 @@ struct ThemeMiniature: View {
     }
 
     @ViewBuilder private func backdrop(_ p: ThemePalette) -> some View {
-        let bg = theme.background
+        let bg = spec.background
         switch bg.kind {
         case .gradient:
             LinearGradient(colors: [Color(nsColor: bg.color.ns), Color(nsColor: bg.gradientEnd.ns)],
@@ -552,6 +555,7 @@ struct ThemeMiniature: View {
 
 /// Live preview of the active theme: real tokens, so it changes as you edit.
 private struct ThemePreviewCard: View {
+    @Environment(\.theme) private var theme
     @State private var on = true
 
     var body: some View {
@@ -564,31 +568,31 @@ private struct ThemePreviewCard: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 38)
-                .background(Theme.chrome)
+                .background(theme.chrome)
                 HStack(spacing: 8) {
-                    Icon(.chevronLeft, size: 14).foregroundStyle(Theme.textSecondary)
-                    Icon(.rotateCw, size: 14).foregroundStyle(Theme.textTertiary)
+                    Icon(.chevronLeft, size: 14).foregroundStyle(theme.textSecondary)
+                    Icon(.rotateCw, size: 14).foregroundStyle(theme.textTertiary)
                     HStack {
-                        Icon(.lock, size: 12).foregroundStyle(Theme.textTertiary)
-                        Text("parallax://settings/appearance").font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.text)
+                        Icon(.lock, size: 12).foregroundStyle(theme.textTertiary)
+                        Text("parallax://settings/appearance").font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.text)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: Theme.fieldHeight)
-                    .background(Theme.cardShape.fill(Theme.surface.opacity(0.6)))
-                    .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
-                    Icon(.ellipsisVertical, size: 14).foregroundStyle(Theme.textSecondary)
+                    .frame(height: theme.fieldHeight)
+                    .background(theme.cardShape.fill(theme.surface.opacity(0.6)))
+                    .overlay(theme.cardShape.strokeBorder(theme.stroke))
+                    Icon(.ellipsisVertical, size: 14).foregroundStyle(theme.textSecondary)
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 10)
-                .frame(height: Theme.toolbarHeight)
-                .background(Theme.chrome)
-                Rectangle().fill(Theme.stroke).frame(height: 1)
-                HStack(alignment: .top, spacing: Theme.Space.m) {
-                    VStack(alignment: .leading, spacing: Theme.Space.s) {
-                        Text("Heading").font(.display(17)).labelCase(tracking: 1).foregroundStyle(Theme.text)
-                        Text("Body text in the interface font.").font(.ui(TypeScale.body)).foregroundStyle(Theme.textSecondary)
-                        Text("Muted detail · 12:00 UTC").font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.textTertiary)
+                .frame(height: theme.toolbarHeight)
+                .background(theme.chrome)
+                Rectangle().fill(theme.stroke).frame(height: 1)
+                HStack(alignment: .top, spacing: theme.space.m) {
+                    VStack(alignment: .leading, spacing: theme.space.s) {
+                        Text("Heading").font(theme.display(17)).labelCase(tracking: 1).foregroundStyle(theme.text)
+                        Text("Body text in the interface font.").font(theme.ui(TypeScale.body)).foregroundStyle(theme.textSecondary)
+                        Text("Muted detail · 12:00 UTC").font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                         HStack(spacing: 8) {
                             Button("Primary") {}.buttonStyle(SettingsButtonStyle(kind: .primary))
                             Button("Secondary") {}.buttonStyle(SettingsButtonStyle())
@@ -597,23 +601,23 @@ private struct ThemePreviewCard: View {
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Menu").spaceLabel(10).foregroundStyle(Theme.textTertiary)
+                        Text("Menu").spaceLabel(10).foregroundStyle(theme.textTertiary)
                         ForEach(["New Tab", "History", "Downloads"], id: \.self) { item in
-                            Text(item).font(.ui(TypeScale.body)).foregroundStyle(Theme.text)
+                            Text(item).font(theme.ui(TypeScale.body)).foregroundStyle(theme.text)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .frame(width: 140, alignment: .leading)
-                                .background(Theme.controlShape.fill(item == "History" ? Theme.surfaceRaised : .clear))
+                                .background(theme.controlShape.fill(item == "History" ? theme.surfaceRaised : .clear))
                         }
                     }
                     .padding(8)
-                    .background(Theme.surface)
-                    .clipShape(Theme.panelShape)
-                    .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
+                    .background(theme.surface)
+                    .clipShape(theme.panelShape)
+                    .overlay(theme.panelShape.strokeBorder(theme.strokeStrong))
                     .themeShadow(Theme.shadowSmall)
                 }
-                .padding(Theme.Space.l)
+                .padding(theme.space.l)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.window)
+                .background(theme.window)
             }
             .allowsHitTesting(true)
         }
@@ -621,15 +625,15 @@ private struct ThemePreviewCard: View {
 
     private func previewTab(_ title: String, selected: Bool) -> some View {
         HStack(spacing: 6) {
-            Circle().fill(Theme.textTertiary).frame(width: 8, height: 8)
-            Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(selected ? Theme.text : Theme.textSecondary)
+            Circle().fill(theme.textTertiary).frame(width: 8, height: 8)
+            Text(title).font(theme.ui(TypeScale.footnote)).foregroundStyle(selected ? theme.text : theme.textSecondary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
         .frame(width: 140, height: 28)
-        .background(Theme.text.opacity(selected ? 0.07 : 0), in: Theme.controlShape)
+        .background(theme.text.opacity(selected ? 0.07 : 0), in: theme.controlShape)
         .overlay(alignment: .bottom) {
-            if selected { Rectangle().fill(Theme.text).frame(height: 2) }
+            if selected { Rectangle().fill(theme.text).frame(height: 2) }
         }
     }
 }
@@ -638,10 +642,11 @@ private struct ThemePreviewCard: View {
 
 /// The new-tab page background from the active theme (plain window color by default).
 struct ThemeBackdrop: View {
+    @Environment(\.theme) private var theme
     var body: some View {
-        let bg = Theme.spec.background
+        let bg = theme.spec.background
         ZStack {
-            Theme.window
+            theme.window
             switch bg.kind {
             case .none: EmptyView()
             case .color: Color(nsColor: bg.color.ns)
@@ -649,7 +654,7 @@ struct ThemeBackdrop: View {
                 LinearGradient(colors: [Color(nsColor: bg.color.ns), Color(nsColor: bg.gradientEnd.ns)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             case .image:
-                if let image = ThemeManager.current.wallpaper {
+                if let image = theme.wallpaper {
                     // The filled image is larger than the page. `clipped()` trims only the drawing,
                     // not the hit area, so laid out at its own size it covered the bookmarks bar.
                     Color.clear

@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct HistorySuggestions: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var hovered: HistoryEntry.ID?
 
@@ -12,32 +13,32 @@ struct HistorySuggestions: View {
                 let openTab = store.openTab(showing: entry.url) != nil
                 HStack(spacing: 10) {
                     Icon(openTab ? .copy : (store.isBookmarked(entry.url) ? .starFill : .clock), size: 13)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(entry.title.isEmpty ? entry.url.host() ?? entry.url.absoluteString : entry.title)
-                            .font(.ui(TypeScale.footnote, .medium))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.footnote, .medium))
+                            .foregroundStyle(theme.text)
                             .lineLimit(1)
                         Text(entry.url.absoluteString)
-                            .font(.dataMono(11))
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(theme.dataMono(11))
+                            .foregroundStyle(theme.textSecondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     if openTab {
                         Text("Switch to Tab")
                             .spaceLabel(9.5, tracking: 1.2)
-                            .foregroundStyle(Theme.text)
+                            .foregroundStyle(theme.text)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                            .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                     }
                 }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(index == store.suggestionIndex || hovered == entry.id
-                                ? Theme.surfaceRaised : Color.clear)
+                                ? theme.surfaceRaised : Color.clear)
                     .contentShape(Rectangle())
                     .onHover { inside in
                         if inside { hovered = entry.id } else if hovered == entry.id { hovered = nil }
@@ -52,9 +53,9 @@ struct HistorySuggestions: View {
                     .accessibilityAction { store.chooseSuggestion(entry) }
             }
         }
-        .background(Theme.surface)
-        .clipShape(Theme.panelShape)
-        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+        .background(theme.surface)
+        .clipShape(theme.panelShape)
+        .overlay(theme.panelShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
         .themeShadow(Theme.shadowSmall)
     }
 }
@@ -78,6 +79,7 @@ private struct SuggestionPressCatcher: NSViewRepresentable {
 }
 
 struct TabSearchOverlay: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @FocusState private var focused: Bool
     @State private var index = 0
@@ -90,21 +92,21 @@ struct TabSearchOverlay: View {
             VStack(spacing: 0) {
                 TextField("Search tabs", text: $store.tabSearchQuery)
                     .textFieldStyle(.plain)
-                    .font(.ui(14))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(14))
+                    .foregroundStyle(theme.text)
                     .focused($focused)
                     .onSubmit { pick(hits) }
                     .onExitCommand { store.isTabSearchVisible = false }
                     .onKeyPress(.downArrow) { index = min(max(0, hits.count - 1), index + 1); return .handled }
                     .onKeyPress(.upArrow) { index = max(0, index - 1); return .handled }
                     .padding(12)
-                Rectangle().fill(Theme.stroke).frame(height: 1)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                 ScrollView {
                     VStack(spacing: 0) {
                         if hits.isEmpty {
                             Text("No matching tabs")
-                                .font(.ui(TypeScale.footnote))
-                                .foregroundStyle(Theme.textSecondary)
+                                .font(theme.ui(TypeScale.footnote))
+                                .foregroundStyle(theme.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
                         }
@@ -114,26 +116,26 @@ struct TabSearchOverlay: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Text(hit.tab.displayTitle)
-                                        .font(.ui(13, .medium))
-                                        .foregroundStyle(Theme.text)
+                                        .font(theme.ui(13, .medium))
+                                        .foregroundStyle(theme.text)
                                         .lineLimit(1)
                                     Spacer(minLength: 8)
                                     if hit.tab.isHiddenFromStrip {
                                         // Picking it brings it back to the strip.
                                         Text("Hidden")
-                                            .font(.ui(TypeScale.caption, .semibold))
-                                            .foregroundStyle(Theme.textTertiary)
+                                            .font(theme.ui(TypeScale.caption, .semibold))
+                                            .foregroundStyle(theme.textTertiary)
                                     }
                                     if hit.profile != .personal {
                                         Text(hit.profile.label)
-                                            .font(.ui(TypeScale.caption, .semibold))
-                                            .foregroundStyle(Theme.textTertiary)
+                                            .font(theme.ui(TypeScale.caption, .semibold))
+                                            .foregroundStyle(theme.textTertiary)
                                     }
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(offset == index ? Theme.surfaceRaised : Color.clear)
+                                .background(offset == index ? theme.surfaceRaised : Color.clear)
                             }
                             .buttonStyle(.plain)
                         }
@@ -142,9 +144,9 @@ struct TabSearchOverlay: View {
                 .frame(maxHeight: 280)
             }
             .frame(maxWidth: 460)
-            .background(Theme.surface)
-            .clipShape(Theme.panelShape)
-            .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            .background(theme.surface)
+            .clipShape(theme.panelShape)
+            .overlay(theme.panelShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
             .themeShadow()
             .padding(.horizontal, 16)
         }

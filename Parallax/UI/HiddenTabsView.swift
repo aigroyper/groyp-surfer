@@ -5,6 +5,7 @@ import AppKit
 /// tab dragged onto it is hidden (it lights up while one is over it). A count shows how many
 /// are hidden, and a speaker shows when one of them is playing.
 struct HiddenTabsButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var hovering = false
     @State private var peekWork: DispatchWorkItem?
@@ -15,18 +16,18 @@ struct HiddenTabsButton: View {
         // Everything drawn here is decoration; the AppKit button on top takes the click. A SwiftUI
         // shape over it (even a clear outline) would make the hosting view take the click instead.
         Icon(.archive, size: 15)
-            .foregroundStyle(hovering || targeted || !hidden.isEmpty ? Theme.text : Theme.textSecondary)
+            .foregroundStyle(hovering || targeted || !hidden.isEmpty ? theme.text : theme.textSecondary)
             .frame(width: 28, height: 28)
-            .background(Theme.controlShape.fill(targeted ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
-            .overlay(Theme.controlShape.strokeBorder(targeted ? Theme.accentInk : .clear, lineWidth: 1.5))
+            .background(theme.controlShape.fill(targeted ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
+            .overlay(theme.controlShape.strokeBorder(targeted ? theme.accentInk : .clear, lineWidth: 1.5))
             .overlay(alignment: .topTrailing) {
                 if !hidden.isEmpty {
                     Text(hidden.count > 9 ? "9+" : "\(hidden.count)")
-                        .font(.dataMono(8.5))
-                        .foregroundStyle(Theme.window)
+                        .font(theme.dataMono(8.5))
+                        .foregroundStyle(theme.window)
                         .padding(.horizontal, 2.5)
                         .frame(minWidth: 11, minHeight: 11)
-                        .background(Theme.controlShape.fill(Theme.text))
+                        .background(theme.controlShape.fill(theme.text))
                         .offset(x: 1, y: -1)
                 }
             }
@@ -81,6 +82,7 @@ struct HiddenTabsButton: View {
 /// (icon, title, speaker) right under the button, inside the window. Click the button for the
 /// full list, where a tab can be brought back.
 struct HiddenTabsPeek: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     static let width: CGFloat = 260
 
@@ -88,14 +90,14 @@ struct HiddenTabsPeek: View {
         let hidden = store.hiddenTabs
         VStack(alignment: .leading, spacing: 0) {
             Text(hidden.isEmpty ? "No Hidden Tabs" : "Hidden Tabs")
-                .font(.ui(TypeScale.caption, .semibold))
+                .font(theme.ui(TypeScale.caption, .semibold))
                 .labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
                 .padding(.bottom, hidden.isEmpty ? 0 : 4)
             if hidden.isEmpty {
                 Text("Right-click a tab ▸ Hide Tab, or drag a tab here.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
@@ -104,17 +106,17 @@ struct HiddenTabsPeek: View {
             }
             if hidden.count > 8 {
                 Text("\(hidden.count - 8) more")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .padding(.top, 2)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(width: Self.width, alignment: .leading)
-        .background(Theme.surface)
-        .clipShape(Theme.panelShape)
-        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+        .background(theme.surface)
+        .clipShape(theme.panelShape)
+        .overlay(theme.panelShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
         .themeShadow(Theme.shadowSmall)
     }
 
@@ -126,20 +128,21 @@ struct HiddenTabsPeek: View {
 }
 
 private struct HiddenPeekRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
 
     var body: some View {
         HStack(spacing: 8) {
             TabIcon(tab: tab)
             Text(tab.displayTitle)
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
             if !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) {
                 Icon(tab.isAudioMuted ? .volumeX : .volume, size: 11)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         .frame(height: 24)
@@ -148,14 +151,15 @@ private struct HiddenPeekRow: View {
 
 /// The speaker on the hidden-tabs button, shown while this hidden tab is playing.
 private struct HiddenAudioMark: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
 
     var body: some View {
         if tab.isAudible && !tab.isAudioMuted {
             Icon(.volume, size: 9)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
                 .padding(1)
-                .background(Theme.controlShape.fill(Theme.window))
+                .background(theme.controlShape.fill(theme.window))
         }
     }
 }
@@ -164,6 +168,7 @@ private struct HiddenAudioMark: View {
 /// click puts it back on the strip and selects it. Also Show All, and Search Tabs, which this
 /// button used to open.
 struct HiddenTabsList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
 
     var body: some View {
@@ -171,15 +176,15 @@ struct HiddenTabsList: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Hidden Tabs")
-                    .font(.ui(TypeScale.caption, .semibold))
+                    .font(theme.ui(TypeScale.caption, .semibold))
                     .labelCase(tracking: 1.2)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                 Spacer()
                 if !hidden.isEmpty {
                     Button("Show All") { store.unhideAllTabs() }
                         .buttonStyle(.plain)
-                        .font(.ui(TypeScale.caption, .semibold))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.caption, .semibold))
+                        .foregroundStyle(theme.textSecondary)
                         .help("Put every hidden tab back on the strip")
                 }
             }
@@ -189,8 +194,8 @@ struct HiddenTabsList: View {
 
             if hidden.isEmpty {
                 Text("Right-click a tab and choose Hide Tab, or drag a tab here. It keeps running, so music keeps playing.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)
@@ -207,22 +212,22 @@ struct HiddenTabsList: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider().overlay(Theme.stroke).padding(.vertical, 6)
+            Divider().overlay(theme.stroke).padding(.vertical, 6)
             Button {
                 store.isHiddenTabsVisible = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { store.showTabSearch() }
             } label: {
                 HStack(spacing: 10) {
                     Icon(.search, size: 14.5)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 18)
                     Text("Search Tabs")
-                        .font(.ui(TypeScale.body))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.body))
+                        .foregroundStyle(theme.text)
                     Spacer(minLength: 8)
                     Text("⇧⌘A")
-                        .font(.dataMono(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 28)
@@ -237,6 +242,7 @@ struct HiddenTabsList: View {
 }
 
 private struct HiddenTabRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @State private var hovering = false
@@ -248,8 +254,8 @@ private struct HiddenTabRow: View {
                     TabIcon(tab: tab)
                         .frame(width: 18)
                     Text(tab.displayTitle)
-                        .font(.ui(TypeScale.body))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.body))
+                        .foregroundStyle(theme.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
@@ -265,7 +271,7 @@ private struct HiddenTabRow: View {
             if !tab.isStartPage && (tab.isAudible || tab.isAudioMuted) {
                 Button { store.toggleMute(tab) } label: {
                     Icon(tab.isAudioMuted ? .volumeX : .volume, size: 12)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -274,7 +280,7 @@ private struct HiddenTabRow: View {
             }
             Button { store.closeHiddenTab(tab) } label: {
                 Icon(.x, size: 12)
-                    .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                    .foregroundStyle(hovering ? theme.text : theme.textTertiary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -283,7 +289,7 @@ private struct HiddenTabRow: View {
             .accessibilityLabel("Close \(tab.displayTitle)")
         }
         .padding(.trailing, 4)
-        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
     }
 }

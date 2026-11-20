@@ -4,6 +4,7 @@ import SwiftUI
 /// which turns into × Assistant while the column is open. A neutral mark: the column may be
 /// Grok Build, Claude Code, or a local model.
 struct AskButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var hovering = false
 
@@ -14,13 +15,13 @@ struct AskButton: View {
             HStack(spacing: 6) {
                 Icon(open ? .x : .messageSquareMore, size: 15)
                 Text("Assistant")
-                    .font(.ui(TypeScale.body, .semibold))
+                    .font(theme.ui(TypeScale.body, .semibold))
             }
-            .foregroundStyle(open || hovering ? Theme.text : Theme.textSecondary)
+            .foregroundStyle(open || hovering ? theme.text : theme.textSecondary)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
-            .contentShape(Theme.controlShape)
+            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
+            .contentShape(theme.controlShape)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -34,6 +35,7 @@ struct AskButton: View {
 /// The Grok column's toggle, just left of Assistant: Grok's mark and "Grok", which turns into
 /// × Grok while the column is open in this window. Right-click for saved bots and chats.
 struct GrokButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject private var grok = GrokOverlay.shared
     @ObservedObject private var prefs = GrokOverlayPrefs.shared
@@ -50,13 +52,13 @@ struct GrokButton: View {
                     Image("GrokMark").resizable().renderingMode(.template).scaledToFit().frame(width: 14, height: 14)
                 }
                 Text("Grok")
-                    .font(.ui(TypeScale.body, .semibold))
+                    .font(theme.ui(TypeScale.body, .semibold))
             }
-            .foregroundStyle(open || hovering ? Theme.text : Theme.textSecondary)
+            .foregroundStyle(open || hovering ? theme.text : theme.textSecondary)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
-            .contentShape(Theme.controlShape)
+            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
+            .contentShape(theme.controlShape)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

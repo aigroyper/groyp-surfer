@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Grok Build, Claude Code, Codex, Cursor, or a local model for the assistant column.
 struct AssistantSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
@@ -40,8 +41,8 @@ struct AssistantSettings: View {
             localBackend
             if panel.status.hookMissing {
                 Text(panel.status.detail)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
             }
@@ -75,7 +76,7 @@ struct AssistantSettings: View {
             if !sitesWithGrants.isEmpty {
                 ForEach(sitesWithGrants, id: \.self) { host in
                     HStack {
-                        Text(AgentPermission.displayName(host)).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Text(AgentPermission.displayName(host)).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button("Remove") { store.settings.revokeAgent(host: host) }
                             .buttonStyle(SettingsButtonStyle())
@@ -88,8 +89,8 @@ struct AssistantSettings: View {
             if !store.settings.allowedCommands.isEmpty {
                 ForEach(store.settings.allowedCommands, id: \.self) { key in
                     HStack {
-                        Icon(.terminal, size: 13).foregroundStyle(Theme.textTertiary)
-                        Text(key).font(.dataMono(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                        Icon(.terminal, size: 13).foregroundStyle(theme.textTertiary)
+                        Text(key).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button("Remove") { store.settings.revokeCommand(key) }
                             .buttonStyle(SettingsButtonStyle())
@@ -114,8 +115,8 @@ struct AssistantSettings: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(audit.suffix(8)) { entry in
                     Text("\(entry.decision) \(entry.tool) \(entry.host)")
-                        .font(.dataMono(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                 }
                 HStack {
@@ -139,14 +140,14 @@ struct AssistantSettings: View {
                      footer: "Parallax adds this ahead of the first message in a chat. The column still shows only what you typed. A new chat picks up edits. {{tab_title}}, {{tab_url}}, and {{start_page}} fill in from the tab in the Sharing row. Clear the box to send nothing extra.") {
             VStack(alignment: .leading, spacing: 10) {
                 TextEditor(text: $preamble)
-                    .font(.ui(TypeScale.body))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.text)
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .frame(height: 280)
                     .clipped()
-                    .background(Theme.controlShape.fill(Theme.window))
-                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .background(theme.controlShape.fill(theme.window))
+                    .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                 HStack {
                     Spacer()
                     Button("Reset") { preamble = AssistantPreamble.defaultText }
@@ -168,16 +169,16 @@ struct AssistantSettings: View {
     private var blockedSites: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Never let the assistant use these sites")
-                .font(.ui(TypeScale.body))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(TypeScale.body))
+                .foregroundStyle(theme.text)
             Text("Blocks reading, screenshots, clicking, and opening pages on the site and its subdomains, in every profile. Use it for banking, mail, or work accounts.")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(settings.assistantBlockedSites, id: \.self) { site in
                 HStack {
-                    Icon(.ban, size: 13).foregroundStyle(Theme.textTertiary)
-                    Text(site).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                    Icon(.ban, size: 13).foregroundStyle(theme.textTertiary)
+                    Text(site).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                     Spacer()
                     Button("Remove") { settings.unblockAssistant(site: site) }
                         .buttonStyle(SettingsButtonStyle())
@@ -186,11 +187,11 @@ struct AssistantSettings: View {
             HStack(spacing: 8) {
                 TextField("bank.com", text: $blockDraft)
                     .textFieldStyle(.plain)
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Theme.controlShape.fill(Theme.window))
-                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .background(theme.controlShape.fill(theme.window))
+                    .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                     .onSubmit(addBlocked)
                 Button("Block", action: addBlocked)
                     .buttonStyle(SettingsButtonStyle())
@@ -208,9 +209,9 @@ struct AssistantSettings: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(settings.assistantInjectionIgnoredSites, id: \.self) { site in
                     HStack {
-                        Icon(.shieldOff, size: 13).foregroundStyle(Theme.textTertiary)
+                        Icon(.shieldOff, size: 13).foregroundStyle(theme.textTertiary)
                         Text("Warnings ignored on \(AgentPermission.displayName(site))")
-                            .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textSecondary)
+                            .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Button("Remove") { settings.unignoreInjectionWarnings(site: site) }
                             .buttonStyle(SettingsButtonStyle())
@@ -218,18 +219,18 @@ struct AssistantSettings: View {
                 }
                 if !injections.isEmpty {
                     Text("Caught recently")
-                        .font(.ui(TypeScale.footnote, .semibold))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote, .semibold))
+                        .foregroundStyle(theme.textSecondary)
                         .padding(.top, 4)
                     ForEach(injections.suffix(10).reversed()) { entry in
                         VStack(alignment: .leading, spacing: 1) {
                             Text("\(entry.outcome) · \(AgentPermission.displayName(entry.host)) · \(entry.how)")
-                                .font(.dataMono(TypeScale.caption))
-                                .foregroundStyle(Theme.textSecondary)
+                                .font(theme.dataMono(TypeScale.caption))
+                                .foregroundStyle(theme.textSecondary)
                                 .lineLimit(1)
                             Text("“\(entry.snippet)”")
-                                .font(.dataMono(TypeScale.caption))
-                                .foregroundStyle(Theme.textTertiary)
+                                .font(theme.dataMono(TypeScale.caption))
+                                .foregroundStyle(theme.textTertiary)
                                 .lineLimit(2)
                                 .textSelection(.enabled)
                         }
@@ -260,9 +261,9 @@ struct AssistantSettings: View {
             SettingsRow(title: "Local model", detail: panel.localStatusText) {
                 HStack(spacing: 8) {
                     Text(panel.localBadge)
-                        .font(.ui(TypeScale.caption, .semibold))
+                        .font(theme.ui(TypeScale.caption, .semibold))
                         .labelCase(tracking: 0.6)
-                        .foregroundStyle(panel.localFound ? Theme.success : Theme.textTertiary)
+                        .foregroundStyle(panel.localFound ? theme.success : theme.textTertiary)
                     if panel.localStartable {
                         Button("Start Ollama") { panel.startLocal() }
                             .buttonStyle(SettingsButtonStyle())
@@ -288,8 +289,8 @@ struct AssistantSettings: View {
                             ForEach(panel.status.localModels, id: \.self) { name in
                                 Button(name) { store.settings.assistantLocalModel = name }
                                     .buttonStyle(.plain)
-                                    .font(.dataMono(TypeScale.caption))
-                                    .foregroundStyle(store.settings.assistantLocalModel == name ? Theme.text : Theme.textSecondary)
+                                    .font(theme.dataMono(TypeScale.caption))
+                                    .foregroundStyle(store.settings.assistantLocalModel == name ? theme.text : theme.textSecondary)
                             }
                         }
                     }
@@ -306,9 +307,9 @@ struct AssistantSettings: View {
         return SettingsRow(title: cli.name, detail: path.isEmpty ? "Not found. \(cli.install)" : shortPath(path)) {
             HStack(spacing: 8) {
                 Text(path.isEmpty ? "Not found" : "Found")
-                    .font(.ui(TypeScale.caption, .semibold))
+                    .font(theme.ui(TypeScale.caption, .semibold))
                     .labelCase(tracking: 0.6)
-                    .foregroundStyle(path.isEmpty ? Theme.textTertiary : Theme.success)
+                    .foregroundStyle(path.isEmpty ? theme.textTertiary : theme.success)
                 Button(store.settings.assistantBackend == backend ? "Connected" : "Connect") {
                     panel.connect(backend)
                 }

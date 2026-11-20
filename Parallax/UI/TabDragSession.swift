@@ -309,7 +309,9 @@ final class TabGhostPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         alphaValue = 0.88
-        contentView = NSHostingView(rootView: TabGhostView(tab: tab, model: model))
+        // The ghost floats outside any window's view tree: give it the theme of the window it left.
+        let theme = ThemeManager.forWindow(tab.webView.window)
+        contentView = NSHostingView(rootView: ThemedRoot(manager: theme) { TabGhostView(tab: tab, model: model) })
         if tab.webView.window != nil {
             tab.webView.takeSnapshot(with: nil) { [weak model] image, _ in
                 MainActor.assumeIsolated { model?.snapshot = image }
@@ -342,21 +344,22 @@ private final class TabGhostModel: ObservableObject {
 }
 
 private struct TabGhostView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
     @ObservedObject var model: TabGhostModel
 
     var body: some View {
         if model.compact {
-            chip.background(Theme.surfaceRaised, in: Theme.controlShape)
-                .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            chip.background(theme.surfaceRaised, in: theme.controlShape)
+                .overlay(theme.controlShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
         } else {
             VStack(spacing: 0) {
                 chip
                     .padding(.leading, TabMetrics.leadingInset)
                     .frame(maxWidth: .infinity, minHeight: TabMetrics.barHeight, maxHeight: TabMetrics.barHeight, alignment: .leading)
-                Rectangle().fill(Theme.stroke).frame(height: 1)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                 ZStack(alignment: .top) {
-                    Theme.surface
+                    theme.surface
                     if let image = model.snapshot {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -365,9 +368,9 @@ private struct TabGhostView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             }
-            .background(Theme.window)
+            .background(theme.window)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.strokeStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.strokeStrong, lineWidth: 1))
         }
     }
 
@@ -377,7 +380,7 @@ private struct TabGhostView: View {
             if !tab.isPinned {
                 Text(tab.displayTitle)
                     .spaceLabel(10.5, tracking: 1.1, weight: .semibold)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -385,7 +388,7 @@ private struct TabGhostView: View {
         .padding(.horizontal, tab.isPinned ? 8 : 10)
         .frame(width: model.chipWidth, height: TabMetrics.tabHeight, alignment: tab.isPinned ? .center : .leading)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.text).frame(height: 2)
+            Rectangle().fill(theme.text).frame(height: 2)
         }
     }
 }

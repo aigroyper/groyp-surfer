@@ -48,6 +48,7 @@ struct NoteRequest: Equatable {
 
 /// The Notes tab: the page tree on the left, the block editor on the right.
 struct NotesPage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let tab: BrowserTab
     @ObservedObject private var library = NotesLibrary.shared
@@ -80,17 +81,17 @@ struct NotesPage: View {
                     VStack {
                         Spacer()
                         Text(error)
-                            .font(.ui(TypeScale.footnote))
-                            .foregroundStyle(Theme.window)
+                            .font(theme.ui(TypeScale.footnote))
+                            .foregroundStyle(theme.window)
                             .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Theme.controlShape.fill(Theme.danger))
+                            .background(theme.controlShape.fill(theme.danger))
                             .padding(16)
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.window)
+        .background(theme.window)
         .modifier(NoteTheme(editor: editor))
         .modifier(NoteExportHost(editor: editor, store: store))
         .onAppear(perform: appear)
@@ -147,9 +148,9 @@ struct NotesPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("Notes")
-                    .font(.display(17))
+                    .font(theme.display(17))
                     .labelCase(tracking: 1.2)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                 Spacer()
                 iconButton(.folderPlus, help: "New folder") { newFolder(in: nil) }
                 iconButton(.squarePen, help: "New page") { newPage(in: nil) }
@@ -167,8 +168,8 @@ struct NotesPage: View {
                     if query.isEmpty {
                         if library.tree.isEmpty {
                             Text("No notes yet")
-                                .font(.ui(TypeScale.footnote))
-                                .foregroundStyle(Theme.textTertiary)
+                                .font(theme.ui(TypeScale.footnote))
+                                .foregroundStyle(theme.textTertiary)
                                 .padding(.horizontal, 16).padding(.vertical, 10)
                         }
                         ForEach(library.tree) { node in
@@ -178,8 +179,8 @@ struct NotesPage: View {
                         let hits = library.search(query)
                         if hits.isEmpty {
                             Text("No notes match")
-                                .font(.ui(TypeScale.footnote))
-                                .foregroundStyle(Theme.textTertiary)
+                                .font(theme.ui(TypeScale.footnote))
+                                .foregroundStyle(theme.textTertiary)
                                 .padding(.horizontal, 16).padding(.vertical, 10)
                         }
                         ForEach(hits) { hit in searchRow(hit) }
@@ -187,43 +188,43 @@ struct NotesPage: View {
                     Color.clear.frame(height: 40)
                         .contentShape(Rectangle())
                         .dropDestination(for: String.self) { items, _ in drop(items, into: nil) } isTargeted: { dropTarget = $0 ? "" : nil }
-                        .overlay(alignment: .top) { if dropTarget == "" { Rectangle().fill(Theme.text).frame(height: 1.5) } }
+                        .overlay(alignment: .top) { if dropTarget == "" { Rectangle().fill(theme.text).frame(height: 1.5) } }
                 }
                 .padding(.horizontal, 6)
             }
             .scrollIndicators(.automatic)
 
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             folderFooter
         }
-        .background(Theme.chrome)
+        .background(theme.chrome)
     }
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Icon(.search, size: 13).foregroundStyle(Theme.textTertiary)
+            Icon(.search, size: 13).foregroundStyle(theme.textTertiary)
             TextField("Search notes", text: $query)
                 .textFieldStyle(.plain)
-                .font(.ui(TypeScale.body))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(TypeScale.body))
+                .foregroundStyle(theme.text)
                 .onExitCommand { query = "" }
             if !query.isEmpty {
-                Button { query = "" } label: { Icon(.circleX, size: 13).foregroundStyle(Theme.textTertiary) }
+                Button { query = "" } label: { Icon(.circleX, size: 13).foregroundStyle(theme.textTertiary) }
                     .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Theme.controlShape.fill(Theme.surface))
-        .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+        .background(theme.controlShape.fill(theme.surface))
+        .overlay(theme.controlShape.strokeBorder(theme.stroke))
     }
 
     private var folderFooter: some View {
         HStack(spacing: 6) {
-            Icon(.folder, size: 13).foregroundStyle(Theme.textTertiary)
+            Icon(.folder, size: 13).foregroundStyle(theme.textTertiary)
             Text(library.displayPath)
-                .font(.ui(TypeScale.caption))
-                .foregroundStyle(Theme.textTertiary)
+                .font(theme.ui(TypeScale.caption))
+                .foregroundStyle(theme.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(library.root.path)
@@ -235,7 +236,7 @@ struct NotesPage: View {
                     Button("Use ~/Documents/Parallax Notes") { library.useDefaultFolder() }
                 }
             } label: {
-                Icon(.ellipsis, size: 14).foregroundStyle(Theme.textSecondary)
+                Icon(.ellipsis, size: 14).foregroundStyle(theme.textSecondary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -249,7 +250,7 @@ struct NotesPage: View {
     private func iconButton(_ icon: Lucide, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Icon(icon, size: 15)
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(theme.textSecondary)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
@@ -287,8 +288,8 @@ struct NotesPage: View {
             if expanded.contains(node.id) {
                 if node.children.isEmpty, node.kind == .folder {
                     Text("Empty")
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .padding(.leading, CGFloat(depth + 1) * 14 + 30)
                         .frame(height: 24)
                 }
@@ -332,15 +333,15 @@ struct NotesPage: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Icon(.fileText, size: 14).foregroundStyle(Theme.textSecondary)
-                    Text(hit.node.name).font(.ui(TypeScale.body)).foregroundStyle(Theme.text).lineLimit(1)
+                    Icon(.fileText, size: 14).foregroundStyle(theme.textSecondary)
+                    Text(hit.node.name).font(theme.ui(TypeScale.body)).foregroundStyle(theme.text).lineLimit(1)
                 }
                 let path = library.relativePath(of: hit.node.url.deletingLastPathComponent())
                 if !path.isEmpty, !path.hasPrefix("/") {
-                    Text(path).font(.ui(TypeScale.caption)).foregroundStyle(Theme.textTertiary).lineLimit(1).padding(.leading, 22)
+                    Text(path).font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textTertiary).lineLimit(1).padding(.leading, 22)
                 }
                 if let snippet = hit.snippet {
-                    Text(snippet).font(.ui(TypeScale.caption)).foregroundStyle(Theme.textSecondary).lineLimit(2).padding(.leading, 22)
+                    Text(snippet).font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textSecondary).lineLimit(2).padding(.leading, 22)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -352,10 +353,10 @@ struct NotesPage: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
-            Icon(.notebookPen, size: 36).foregroundStyle(Theme.textTertiary)
+            Icon(.notebookPen, size: 36).foregroundStyle(theme.textTertiary)
             Text(library.problem ?? "Pick a note, or start a new one.")
-                .font(.ui(TypeScale.callout))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.callout))
+                .foregroundStyle(theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
             HStack(spacing: 8) {
@@ -367,7 +368,7 @@ struct NotesPage: View {
             .fixedSize()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.window)
+        .background(theme.window)
     }
 
     // MARK: Actions
@@ -468,6 +469,7 @@ struct NotesPage: View {
 
 /// A .md file from anywhere on the Mac, rendered and editable, saved back to the same file.
 struct MarkdownFilePage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let tab: BrowserTab
     let url: URL
@@ -484,17 +486,17 @@ struct MarkdownFilePage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Icon(.fileText, size: 14).foregroundStyle(Theme.textSecondary)
+                Icon(.fileText, size: 14).foregroundStyle(theme.textSecondary)
                 Text(displayPath)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(url.path)
                 Spacer()
                 Text("Saved to this file as you type")
-                    .font(.ui(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
                     Label { Text("Show in Finder") } icon: { Icon(.folderOpen, size: 13) }
                 }
@@ -509,23 +511,23 @@ struct MarkdownFilePage: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 44)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             ZStack {
                 NoteEditorView(controller: editor)
                 if let error = editor.error {
                     VStack {
                         Spacer()
                         Text(error)
-                            .font(.ui(TypeScale.footnote))
-                            .foregroundStyle(Theme.window)
+                            .font(theme.ui(TypeScale.footnote))
+                            .foregroundStyle(theme.window)
                             .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Theme.controlShape.fill(Theme.danger))
+                            .background(theme.controlShape.fill(theme.danger))
                             .padding(16)
                     }
                 }
             }
         }
-        .background(Theme.window)
+        .background(theme.window)
         .modifier(NoteTheme(editor: editor))
         .modifier(NoteExportHost(editor: editor, store: store))
         .onAppear {
@@ -560,19 +562,18 @@ struct MarkdownFilePage: View {
 
 /// Passes the window's theme to the editor page, and again whenever it changes.
 private struct NoteTheme: ViewModifier {
+    @Environment(\.theme) private var theme
     let editor: NoteEditorController
 
     func body(content: Content) -> some View {
-        let tokens = Theme.tokens
-        let fonts = Theme.spec.fonts
-        let key = "\(Theme.spec.id)|\(Theme.windowNS.description)|\(Theme.textNS.description)|\(fonts.scale)|\(Theme.spec.cornerRadius)"
-        return content
-            .onAppear { editor.applyTheme(tokens, fonts: fonts) }
-            .onChange(of: key) { _, _ in editor.applyTheme(Theme.tokens, fonts: Theme.spec.fonts) }
+        content
+            .onAppear { editor.applyTheme(theme, fonts: theme.spec.fonts) }
+            .onChange(of: theme) { _, new in editor.applyTheme(new, fonts: new.spec.fonts) }
     }
 }
 
 private struct NoteTreeRow: View {
+    @Environment(\.theme) private var theme
     let node: NoteNode
     let depth: Int
     let isSelected: Bool
@@ -597,7 +598,7 @@ private struct NoteTreeRow: View {
             Color.clear.frame(width: CGFloat(depth) * 14, height: 1)
             Button(action: onToggle) {
                 Icon(isExpanded ? .chevronDown : .chevronRight, size: 12)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .frame(width: 18, height: 22)
                     .contentShape(Rectangle())
             }
@@ -605,31 +606,31 @@ private struct NoteTreeRow: View {
             .opacity(hasChildren ? 1 : 0)
             .disabled(!hasChildren)
             Icon(node.kind == .folder ? (isExpanded ? .folderOpen : .folder) : .fileText, size: 14)
-                .foregroundStyle(isSelected ? Theme.text : Theme.textSecondary)
+                .foregroundStyle(isSelected ? theme.text : theme.textSecondary)
             if isRenaming {
                 TextField("Name", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(.ui(TypeScale.body))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.text)
                     .focused($fieldFocused)
                     .onSubmit { onRename(draft) }
                     .onExitCommand { onCancelRename() }
                     .onAppear { draft = node.name; fieldFocused = true }
                     .onChange(of: fieldFocused) { _, focused in if !focused { onRename(draft) } }
                     .padding(.horizontal, 4)
-                    .background(Theme.controlShape.fill(Theme.surface))
-                    .overlay(Theme.controlShape.strokeBorder(Theme.text))
+                    .background(theme.controlShape.fill(theme.surface))
+                    .overlay(theme.controlShape.strokeBorder(theme.text))
             } else {
                 Text(node.name)
-                    .font(.ui(TypeScale.body, isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Theme.text : Theme.textSecondary)
+                    .font(theme.ui(TypeScale.body, isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? theme.text : theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 2)
             if hovering && !isRenaming {
                 Menu { menu() } label: {
-                    Icon(.ellipsis, size: 13).foregroundStyle(Theme.textTertiary).frame(width: 20, height: 20)
+                    Icon(.ellipsis, size: 13).foregroundStyle(theme.textTertiary).frame(width: 20, height: 20)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -637,7 +638,7 @@ private struct NoteTreeRow: View {
                 .help("More")
                 if node.kind == .folder {
                 Button(action: onAdd) {
-                    Icon(.plus, size: 13).foregroundStyle(Theme.textTertiary).frame(width: 20, height: 20).contentShape(Rectangle())
+                    Icon(.plus, size: 13).foregroundStyle(theme.textTertiary).frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Add a page to this folder")
@@ -647,9 +648,9 @@ private struct NoteTreeRow: View {
         .padding(.trailing, 6)
         .frame(height: 28)
         .background(
-            Theme.controlShape.fill(isSelected ? Theme.surfaceHover : hovering ? Theme.surface : .clear)
+            theme.controlShape.fill(isSelected ? theme.surfaceHover : hovering ? theme.surface : .clear)
         )
-        .overlay(isDropTarget ? Theme.controlShape.strokeBorder(Theme.text, lineWidth: 1.5) : nil)
+        .overlay(isDropTarget ? theme.controlShape.strokeBorder(theme.text, lineWidth: 1.5) : nil)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onBeginRename() }
         .onTapGesture(perform: onSelect)
@@ -669,12 +670,13 @@ private struct NoteRowButtonStyle: ButtonStyle {
     }
 
     private struct Styled: View {
+        @Environment(\.theme) private var theme
         let configuration: Configuration
         let selected: Bool
         @State private var hovering = false
         var body: some View {
             configuration.label
-                .background(Theme.controlShape.fill(selected ? Theme.surfaceHover : hovering ? Theme.surface : .clear))
+                .background(theme.controlShape.fill(selected ? theme.surfaceHover : hovering ? theme.surface : .clear))
                 .opacity(configuration.isPressed ? 0.7 : 1)
                 .onHover { hovering = $0 }
         }
@@ -683,12 +685,13 @@ private struct NoteRowButtonStyle: ButtonStyle {
 
 /// The thin line between the tree and the editor; drag it to change the tree's width.
 private struct SidebarResizer: View {
+    @Environment(\.theme) private var theme
     @Binding var width: Double
     @State private var start: Double?
 
     var body: some View {
         Rectangle()
-            .fill(Theme.stroke)
+            .fill(theme.stroke)
             .frame(width: 1)
             .overlay(
                 Color.clear

@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Annotate over a PDF tab: PDFKit's view of the same file with a tool bar on top.
 struct PDFMarkupOverlay: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject var session: PDFMarkupSession
@@ -10,12 +11,12 @@ struct PDFMarkupOverlay: View {
     var body: some View {
         VStack(spacing: 0) {
             toolBar
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             PDFMarkupCanvas(session: session) { point, page, existing in
                 askForNote(at: point, on: page, editing: existing)
             }
         }
-        .background(Theme.window)
+        .background(theme.window)
     }
 
     private var toolBar: some View {
@@ -25,13 +26,13 @@ struct PDFMarkupOverlay: View {
                     session.tool = tool
                 }
             }
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 6)
+            Rectangle().fill(theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 6)
             ForEach(PDFMarkupSession.palette.indices, id: \.self) { index in
                 let entry = PDFMarkupSession.palette[index]
                 Button { session.colorIndex = index } label: {
                     Circle().fill(Color(nsColor: entry.color))
                         .frame(width: 14, height: 14)
-                        .overlay(Circle().strokeBorder(Theme.text.opacity(session.colorIndex == index ? 0.9 : 0.15),
+                        .overlay(Circle().strokeBorder(theme.text.opacity(session.colorIndex == index ? 0.9 : 0.15),
                                                        lineWidth: session.colorIndex == index ? 2 : 1))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -40,15 +41,15 @@ struct PDFMarkupOverlay: View {
                 .help(entry.name)
                 .accessibilityLabel("\(entry.name) color")
             }
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 6)
+            Rectangle().fill(theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 6)
             ChromeButton(symbol: .undo, help: "Undo (⌘Z)", isEnabled: session.canUndo) { session.undo() }
                 .keyboardShortcut("z", modifiers: .command)
             ChromeButton(symbol: .redo, help: "Redo (⇧⌘Z)", isEnabled: session.canRedo) { session.redo() }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
             Spacer()
             Text(session.hasUnsavedChanges ? "Not saved" : (session.canUndo ? "Saved" : hint))
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .padding(.trailing, 8)
             Button("Save…") { store.savePDFMarkup(session, tab: tab) }
@@ -60,7 +61,7 @@ struct PDFMarkupOverlay: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 40)
-        .background(Theme.chrome)
+        .background(theme.chrome)
     }
 
     private var hint: String {
@@ -96,6 +97,7 @@ struct PDFMarkupOverlay: View {
 }
 
 private struct ToolButton: View {
+    @Environment(\.theme) private var theme
     let symbol: Lucide
     let help: String
     let selected: Bool
@@ -105,10 +107,10 @@ private struct ToolButton: View {
     var body: some View {
         Button(action: action) {
             Icon(symbol, size: 15)
-                .foregroundStyle(selected ? Theme.text : Theme.textSecondary)
+                .foregroundStyle(selected ? theme.text : theme.textSecondary)
                 .frame(width: 28, height: 28)
-                .background(Theme.controlShape.fill(selected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
-                .overlay(Theme.controlShape.strokeBorder(selected ? Theme.strokeStrong : .clear))
+                .background(theme.controlShape.fill(selected ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
+                .overlay(theme.controlShape.strokeBorder(selected ? theme.strokeStrong : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

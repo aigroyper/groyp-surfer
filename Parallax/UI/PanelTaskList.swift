@@ -4,6 +4,7 @@ import SwiftUI
 /// A row shows the task's question and whether it is working, waiting on the person, or done.
 /// Clicking it puts that task in the column; the button on the right stops or dismisses it.
 struct PanelTaskList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
 
     var body: some View {
@@ -16,14 +17,15 @@ struct PanelTaskList: View {
                     PanelTaskRow(store: store, task: task)
                 }
             }
-            .padding(.horizontal, Theme.Space.s)
-            .padding(.bottom, Theme.Space.s)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
+            .padding(.horizontal, theme.space.s)
+            .padding(.bottom, theme.space.s)
+            .overlay(alignment: .bottom) { Rectangle().fill(theme.stroke).frame(height: 1) }
         }
     }
 }
 
 private struct PanelTaskRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var task: AssistantSession
     @State private var hovering = false
@@ -53,12 +55,12 @@ private struct PanelTaskRow: View {
                         .frame(width: 16, height: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(task.taskTitle)
-                            .font(.ui(TypeScale.callout, state == .done ? .medium : .regular))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.callout, state == .done ? .medium : .regular))
+                            .foregroundStyle(theme.text)
                             .lineLimit(1)
                         Text(detail)
-                            .font(.ui(TypeScale.footnote))
-                            .foregroundStyle(state == .waiting ? Theme.text : Theme.textTertiary)
+                            .font(theme.ui(TypeScale.footnote))
+                            .foregroundStyle(state == .waiting ? theme.text : theme.textTertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -78,7 +80,7 @@ private struct PanelTaskRow: View {
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 6)
-        .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.cardShape.fill(hovering ? theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(task.taskTitle), \(detail)")
@@ -89,15 +91,15 @@ private struct PanelTaskRow: View {
         case .working:
             TimelineView(.animation) { context in
                 Icon(.circleDashed, size: 15)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) * 180))
             }
         case .waiting:
-            Icon(.triangleAlert, size: 15).foregroundStyle(Theme.text)
+            Icon(.triangleAlert, size: 15).foregroundStyle(theme.text)
         case .done:
-            Icon(.circleCheck, size: 15).foregroundStyle(Theme.text)
+            Icon(.circleCheck, size: 15).foregroundStyle(theme.text)
         case .stopped:
-            Icon(.circleX, size: 15).foregroundStyle(Theme.textTertiary)
+            Icon(.circleX, size: 15).foregroundStyle(theme.textTertiary)
         }
     }
 }

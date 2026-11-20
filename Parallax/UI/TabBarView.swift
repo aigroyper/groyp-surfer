@@ -112,6 +112,7 @@ enum TabDrag {
 }
 
 struct TabBarView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var plusHovering = false
     @State private var receivingDrop = false
@@ -175,10 +176,10 @@ struct TabBarView: View {
                         // window drag was swallowing the first click.
                         TitlebarButton(help: "New Tab (⌘T)", onHover: { plusHovering = $0 }) { store.newTab() }
                             .frame(width: TabMetrics.newTabWidth, height: 26)
-                            .background(Theme.controlShape.strokeBorder(plusHovering ? Theme.strokeStrong : .clear))
+                            .background(theme.controlShape.strokeBorder(plusHovering ? theme.strokeStrong : .clear))
                             .overlay {
                                 Icon(.plus, size: 14.5)
-                                    .foregroundStyle(plusHovering ? Theme.text : Theme.textSecondary)
+                                    .foregroundStyle(plusHovering ? theme.text : theme.textSecondary)
                                     .allowsHitTesting(false)
                             }
                             .offset(x: store.newTabButtonOffset)
@@ -209,7 +210,7 @@ struct TabBarView: View {
             if store.profile.isPrivate {
                 Text("PRIVATE")
                     .spaceLabel(10, tracking: 2.4)
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(theme.warning)
                     .fixedSize()
                     .padding(.horizontal, 4)
             }
@@ -222,7 +223,7 @@ struct TabBarView: View {
         .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 8)
         .frame(height: TabMetrics.barHeight)
-        .background(receivingDrop ? Theme.surfaceRaised : Theme.window)
+        .background(receivingDrop ? theme.surfaceRaised : theme.window)
         .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: $receivingDrop) { providers in
             LinkDrop.open(providers, opened: { url in
                 store.newTab(url: url, select: true, focusAddressBar: false)
@@ -238,6 +239,7 @@ struct TabBarView: View {
 /// A small control at the right end of the strip. The strip sits in the title bar, so an
 /// AppKit control takes the click (a SwiftUI button loses its first click to the window drag).
 private struct StripCornerButton<Content: View>: View {
+    @Environment(\.theme) private var theme
     let help: String
     let action: () -> Void
     @ViewBuilder let content: (Bool) -> Content
@@ -246,7 +248,7 @@ private struct StripCornerButton<Content: View>: View {
     var body: some View {
         content(hovering)
             .frame(width: 28, height: 28)
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
             .background {
                 TitlebarButton(help: help, onHover: { hovering = $0 }, action: action)
             }
@@ -258,6 +260,7 @@ private struct StripCornerButton<Content: View>: View {
 }
 
 private struct TabPill: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let width: CGFloat
@@ -285,26 +288,26 @@ private struct TabPill: View {
                     }
                     if store.isAgentWorking(in: tab) {
                         Icon(.sparkles, size: 12)
-                            .foregroundStyle(Theme.accentInk)
+                            .foregroundStyle(theme.accentInk)
                             .help("The assistant is working in this tab")
                             .accessibilityLabel("The assistant is working in this tab")
                     }
                     if !watches.watches(on: tab.id).isEmpty {
                         Icon(.eye, size: 12)
-                            .foregroundStyle(Theme.accentInk)
+                            .foregroundStyle(theme.accentInk)
                             .help("Watched: " + watches.watches(on: tab.id).map(\.title).joined(separator: ", "))
                             .accessibilityLabel("Watched by the assistant")
                     }
                     if inSplit && !tab.isPinned {
                         Icon(.columns2, size: 12)
-                            .foregroundStyle(isSelected || splitShown ? Theme.text : Theme.textTertiary)
+                            .foregroundStyle(isSelected || splitShown ? theme.text : theme.textTertiary)
                             .help("In a split view")
                             .accessibilityLabel("In a split view")
                     }
                     if !tab.isPinned {
                         Text(tab.displayTitle)
-                            .font(.ui(TypeScale.body, .regular))
-                            .foregroundStyle(isSelected || splitShown || tabHovered ? Theme.text : Theme.textSecondary)
+                            .font(theme.ui(TypeScale.body, .regular))
+                            .foregroundStyle(isSelected || splitShown || tabHovered ? theme.text : theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -370,7 +373,7 @@ private struct TabPill: View {
                         .frame(width: 16, height: 16)
                         .overlay {
                             Icon(tab.isAudioMuted ? .volumeX : .volume, size: 11)
-                                .foregroundStyle(Theme.textSecondary)
+                                .foregroundStyle(theme.textSecondary)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -387,10 +390,10 @@ private struct TabPill: View {
         .frame(width: width, height: TabMetrics.tabHeight)
         // Selected: a raised, softly outlined pill. Others are bare text that lifts on hover.
         .background(
-            Theme.cardShape.fill(isSelected ? Theme.surfaceRaised
-                                 : (splitShown ? Theme.surfaceRaised.opacity(0.55) : (tabHovered ? Theme.surfaceHover : .clear)))
+            theme.cardShape.fill(isSelected ? theme.surfaceRaised
+                                 : (splitShown ? theme.surfaceRaised.opacity(0.55) : (tabHovered ? theme.surfaceHover : .clear)))
         )
-        .overlay(Theme.cardShape.strokeBorder(isSelected ? Theme.stroke : (splitShown ? Theme.stroke.opacity(0.6) : .clear)))
+        .overlay(theme.cardShape.strokeBorder(isSelected ? theme.stroke : (splitShown ? theme.stroke.opacity(0.6) : .clear)))
         // A grouped tab carries its group's color along the bottom edge, as Chrome's group line.
         .overlay(alignment: .bottom) {
             if let group = store.group(of: tab) {
@@ -460,6 +463,7 @@ private struct TabPill: View {
 /// A tab's close button: a bare X that gets a background under the pointer and a stronger one
 /// while pressed. The shape follows the theme's control radius (square at radius 0).
 private struct TabCloseButton: View {
+    @Environment(\.theme) private var theme
     @Binding var hovering: Bool
     let action: () -> Void
     @State private var pressed = false
@@ -470,17 +474,17 @@ private struct TabCloseButton: View {
                        onPressChange: { pressed = $0 },
                        action: action)
             .frame(width: 22, height: 22)
-            .background(Theme.controlShape.fill(fill).allowsHitTesting(false))
+            .background(theme.controlShape.fill(fill).allowsHitTesting(false))
             .overlay {
                 Icon(.x, size: 12)
-                    .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+                    .foregroundStyle(hovering ? theme.text : theme.textSecondary)
                     .allowsHitTesting(false)
             }
     }
 
     private var fill: Color {
-        if pressed { return Theme.text.opacity(0.18) }
-        return hovering ? Theme.text.opacity(0.09) : .clear
+        if pressed { return theme.text.opacity(0.18) }
+        return hovering ? theme.text.opacity(0.09) : .clear
     }
 }
 
@@ -500,21 +504,22 @@ private func menuItem(_ title: String, _ run: @escaping () -> Void) -> NSMenuIte
 }
 
 struct TabIcon: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
 
     var body: some View {
         Group {
             if let page = tab.internalPage {
-                Icon(page.symbol, size: 13).foregroundStyle(Theme.textSecondary)
+                Icon(page.symbol, size: 13).foregroundStyle(theme.textSecondary)
             } else if tab.isLoading && tab.favicon == nil {
                 ProgressView().controlSize(.mini).scaleEffect(0.8)
             } else if let icon = tab.favicon {
                 Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .clipShape(Rectangle())
             } else if GrokLink.isGrok(tab.displayURL) {
-                Icon(.sparkles, size: 13).foregroundStyle(Theme.glowDiagonal)
+                Icon(.sparkles, size: 13).foregroundStyle(theme.glowDiagonal)
             } else {
-                Icon(.globe, size: 13).foregroundStyle(Theme.textTertiary)
+                Icon(.globe, size: 13).foregroundStyle(theme.textTertiary)
             }
         }
         .frame(width: 15, height: 15)
@@ -526,6 +531,7 @@ struct TabIcon: View {
 /// Chrome's tab hover card, shown right under the hovered tab: the title, the site, a picture of
 /// an inactive page, and a footer with the tab's memory use (or that it is sleeping).
 struct TabHoverCard: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
     let isSelected: Bool
 
@@ -535,14 +541,14 @@ struct TabHoverCard: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(tab.displayTitle)
-                    .font(.ui(TypeScale.footnote, .semibold))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.footnote, .semibold))
+                    .foregroundStyle(theme.text)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let site = siteText {
                     Text(site)
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -561,35 +567,35 @@ struct TabHoverCard: View {
                     .opacity(tab.isAsleep ? 0.6 : 1)
             }
             if let footer {
-                Rectangle().fill(Theme.stroke).frame(height: 1)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                 footer
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.text.opacity(0.03))
+                    .background(theme.text.opacity(0.03))
             }
         }
         .frame(width: Self.width, alignment: .leading)
-        .background(Theme.surfaceRaised)
-        .clipShape(Theme.cardShape)
-        .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+        .background(theme.surfaceRaised)
+        .clipShape(theme.cardShape)
+        .overlay(theme.cardShape.strokeBorder(theme.stroke))
         .themeShadow()
         .allowsHitTesting(false)
     }
 
     private var footer: AnyView? {
         if tab.isAsleep {
-            return AnyView(row(.moon, "Sleeping to save memory", Theme.textSecondary))
+            return AnyView(row(.moon, "Sleeping to save memory", theme.textSecondary))
         }
         guard let bytes = TabMemory.footprint(of: tab) else { return nil }
         return AnyView(row(.gauge, "Memory usage: \(TabMemory.format(bytes))",
-                           bytes > TabMemory.warningBytes ? Theme.warning : Theme.textSecondary))
+                           bytes > TabMemory.warningBytes ? theme.warning : theme.textSecondary))
     }
 
     private func row(_ icon: Lucide, _ text: String, _ color: Color) -> some View {
         HStack(spacing: 7) {
             Icon(icon, size: 12)
-            Text(text).font(.ui(TypeScale.caption))
+            Text(text).font(theme.ui(TypeScale.caption))
         }
         .foregroundStyle(color)
     }
@@ -618,6 +624,7 @@ struct TabHoverCard: View {
 /// A tab group's label in the strip. Click collapses or expands the group; right-click (or a
 /// click on an unnamed group's dot while it's new) opens the editor: name, color and actions.
 struct TabGroupChip: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let group: TabGroup
     @State private var hovering = false
@@ -637,20 +644,20 @@ struct TabGroupChip: View {
                     Rectangle().fill(group.color.color).frame(width: 10, height: 10)
                 } else {
                     Text(group.title)
-                        .font(.ui(11, .semibold))
+                        .font(theme.ui(11, .semibold))
                         .foregroundStyle(Color.black.opacity(0.85))
                         .lineLimit(1)
                 }
                 if group.collapsed {
                     Text("\(store.tabs(in: group.id).count)")
-                        .font(.dataMono(10))
-                        .foregroundStyle(group.title.isEmpty ? Theme.textSecondary : Color.black.opacity(0.7))
+                        .font(theme.dataMono(10))
+                        .foregroundStyle(group.title.isEmpty ? theme.textSecondary : Color.black.opacity(0.7))
                 }
             }
             .padding(.horizontal, group.title.isEmpty ? 0 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.controlShape.fill(group.title.isEmpty ? Color.clear : group.color.color.opacity(hovering ? 1 : 0.9)))
-            .overlay(Theme.controlShape.strokeBorder(group.title.isEmpty ? group.color.color.opacity(hovering ? 1 : 0.6) : .clear))
+            .background(theme.controlShape.fill(group.title.isEmpty ? Color.clear : group.color.color.opacity(hovering ? 1 : 0.9)))
+            .overlay(theme.controlShape.strokeBorder(group.title.isEmpty ? group.color.color.opacity(hovering ? 1 : 0.6) : .clear))
             .allowsHitTesting(false)
         }
         .windowPopup(isPresented: editing, alignment: .leading) {
@@ -678,6 +685,7 @@ struct TabGroupChip: View {
 
 /// Chrome's group editor bubble: name, color, and New Tab in Group / Ungroup / Close Group.
 struct TabGroupEditor: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let groupID: UUID
     @State private var name = ""
@@ -688,11 +696,11 @@ struct TabGroupEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             TextField("Name this group", text: $name)
                 .textFieldStyle(.plain)
-                .font(.ui(TypeScale.callout))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(TypeScale.callout))
+                .foregroundStyle(theme.text)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .overlay(Theme.controlShape.strokeBorder(focused ? Theme.text.opacity(0.85) : Theme.stroke))
+                .overlay(theme.controlShape.strokeBorder(focused ? theme.text.opacity(0.85) : theme.stroke))
                 .focused($focused)
                 .onSubmit { store.editingGroupID = nil }
                 .onChange(of: name) { _, value in store.updateGroup(groupID) { $0.title = value } }
@@ -701,7 +709,7 @@ struct TabGroupEditor: View {
                     Button { store.updateGroup(groupID) { $0.color = color } } label: {
                         Rectangle().fill(color.color)
                             .frame(width: 20, height: 20)
-                            .overlay(Theme.controlShape.strokeBorder(Theme.text, lineWidth: group?.color == color ? 2 : 0).padding(-3))
+                            .overlay(theme.controlShape.strokeBorder(theme.text, lineWidth: group?.color == color ? 2 : 0).padding(-3))
                     }
                     .buttonStyle(.plain)
                     .help(color.label)
@@ -709,7 +717,7 @@ struct TabGroupEditor: View {
                 }
             }
             .padding(.vertical, 3)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             VStack(alignment: .leading, spacing: 2) {
                 row("New Tab in Group", .plus) { store.editingGroupID = nil; store.newTab(inGroup: groupID) }
                 row("Ungroup", .pictureInPicture) { store.ungroup(groupID) }
@@ -718,7 +726,7 @@ struct TabGroupEditor: View {
         }
         .padding(14)
         .frame(width: 280)
-        .background(Theme.surface)
+        .background(theme.surface)
         .onAppear {
             name = group?.title ?? ""
             focused = true
@@ -728,8 +736,8 @@ struct TabGroupEditor: View {
     private func row(_ title: String, _ symbol: Lucide, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Icon(symbol, size: 15).frame(width: 16).foregroundStyle(Theme.textSecondary)
-                Text(title).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.text)
+                Icon(symbol, size: 15).frame(width: 16).foregroundStyle(theme.textSecondary)
+                Text(title).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.text)
                 Spacer()
             }
             .padding(.horizontal, 6).padding(.vertical, 6)

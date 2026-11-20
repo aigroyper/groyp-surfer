@@ -280,6 +280,7 @@ private final class LoadWaiter: NSObject, WKNavigationDelegate {
 
 /// Export, drawn inside the window as Parallax's other dialogs are.
 struct NoteExportDialog: View {
+    @Environment(\.theme) private var theme
     @Binding var options: NoteExportOptions
     let onCancel: () -> Void
     let onExport: () -> Void
@@ -305,13 +306,13 @@ struct NoteExportDialog: View {
                             HStack(spacing: 8) {
                                 SettingsField(placeholder: "100", text: $scaleText, mono: true, onSubmit: onExport)
                                     .frame(width: 90)
-                                Text("%").font(.ui(TypeScale.body)).foregroundStyle(Theme.textSecondary)
+                                Text("%").font(theme.ui(TypeScale.body)).foregroundStyle(theme.textSecondary)
                             }
                         }
                     }
                     Text(footnote)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Spacer()

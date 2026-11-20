@@ -28,8 +28,8 @@ import WebKit
 ///   clickhidden | hoverhidden | clickhiddenrow:<n> – real click / hover on the hidden-tabs button, click a list row
 ///   wait:<seconds>
 ///   snap:<name>        – save <container tmp>/ng-automation/<name>.png (the current window)
-///   use:<n> | profilewindow[:<id>] | themes | themeprobe – target window n / open a window in a new profile
-///                      (or <id>) / log each window's theme / log theme reads made without a window
+///   use:<n> | profilewindow[:<id>] | themes – target window n / open a window in a new profile
+///                      (or <id>) / log each window's theme
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
 ///   copy:<text> | clip – set / log the clipboard
 ///   fill | passwords   – Fill from Clipboard / Open Passwords (same as the menu items)
@@ -152,9 +152,6 @@ enum DebugAutomation {
                     // Opens a window in the Work profile (or the profile named by id).
                     if arg.isEmpty { _ = store.app?.createProfile(name: "Automation") }
                     else { store.app?.openWindow(profile: BrowserProfile(rawValue: arg) ?? .work) }
-                case "themeprobe":
-                    log("  unscoped reads \(ThemeProbe.unscoped), passes with two themes waiting \(ThemeProbe.multi), forced \(ThemeProbe.forced)")
-                    ThemeProbe.unscoped = 0; ThemeProbe.multi = 0; ThemeProbe.forced = 0
                 case "themes":
                     for (i, s) in (store.app?.stores ?? [store]).enumerated() {
                         log("window \(i) \(s.profile.rawValue) theme=\(s.settings.theme.spec.id) mode=\(s.settings.appearance.rawValue) windowAppearance=\(s.window?.appearance?.name.rawValue ?? "nil") bg=\(s.window.map { ThemeManager.forWindow($0).spec.id } ?? "-")")

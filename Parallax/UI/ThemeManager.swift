@@ -3,14 +3,18 @@ import AppKit
 import Observation
 import CryptoKit
 
-/// Resolved values of the active theme, rebuilt once per change so token reads stay cheap.
+/// Resolved values of one profile's theme, rebuilt once per change so token reads stay cheap.
+/// Views get them from the environment (`@Environment(\.theme)`, see ThemeEnvironment.swift).
 struct ThemeTokens {
     let spec: ThemeSpec
     let colors: [ColorRole: Color]
     let nsColors: [ColorRole: NSColor]
+    /// The new-tab background image, when the theme has one.
+    let wallpaper: NSImage?
 
-    init(spec: ThemeSpec) {
+    init(spec: ThemeSpec, wallpaper: NSImage? = nil) {
         self.spec = spec
+        self.wallpaper = spec.background.kind == .image ? wallpaper : nil
         var colors: [ColorRole: Color] = [:]
         var ns: [ColorRole: NSColor] = [:]
         for role in ColorRole.allCases {
@@ -34,8 +38,8 @@ struct ThemeTokens {
 /// Each profile has its own active theme (stored in the profile's settings suite), so changing
 /// the theme in one profile's window leaves the others alone. The saved-theme library is
 /// app-wide: a theme saved or imported in one profile is offered in all of them.
-/// `Theme.*` tokens read `ThemeManager.current.tokens` (see `ThemeScope`), so SwiftUI re-renders
-/// the views that used them when this profile's theme changes.
+/// Each window's root hands its profile's `tokens` to its views through the environment
+/// (`ProfileTheme`), so SwiftUI re-renders that window's views when this profile's theme changes.
 @Observable
 final class ThemeManager {
     /// A standalone theme for code that runs with no profile at all: unit tests, and the
@@ -54,22 +58,21 @@ final class ThemeManager {
         return d
     }
 
-    /// The theme to draw with now: the window being laid out or handling an event, else the
-    /// key window's, else the default profile's.
-    static var current: ThemeManager {
-        if let scoped = ThemeScope.stack.last ?? ThemeScope.ambient { return scoped }
-        #if DEBUG
-        ThemeProbe.unscoped += 1
-        #endif
-        if let key = ThemeScope.manager(for: NSApp?.keyWindow ?? NSApp?.mainWindow) { return key }
-        return fallback?() ?? shared
+    /// Finds the theme of a browser window. Set by the app model; nil in unit tests.
+    nonisolated(unsafe) static var resolver: ((NSWindow) -> ThemeManager?)?
+
+    /// The theme of `window`, following child windows (popups) and sheets to their parent, for
+    /// AppKit code that has no SwiftUI environment. `shared` for a window of no profile.
+    static func forWindow(_ window: NSWindow?) -> ThemeManager {
+        var w = window
+        var hops = 0
+        while let current = w, hops < 8 {
+            if let manager = resolver?(current) { return manager }
+            w = current.parent ?? current.sheetParent
+            hops += 1
+        }
+        return shared
     }
-
-    /// The default profile's theme, used when no window is in play. Set by the app model.
-    nonisolated(unsafe) static var fallback: (() -> ThemeManager?)?
-
-    /// The theme of `window` (a browser window or one of its popups), else `current`.
-    static func forWindow(_ window: NSWindow?) -> ThemeManager { ThemeScope.manager(for: window) ?? current }
 
     /// Posted after a profile's active theme changes, for AppKit views that cache colors or
     /// fonts. The object is the `ThemeManager` that changed.
@@ -86,7 +89,6 @@ final class ThemeManager {
     /// App-wide settings: the saved-theme library. The same store as `defaults` for Personal.
     @ObservationIgnored private let library: UserDefaults
     @ObservationIgnored private let directory: URL?
-    @ObservationIgnored private var wallpaperCache: (file: String, image: NSImage)?
 
     enum Keys {
         static let active = "theme.active"
@@ -103,6 +105,7 @@ final class ThemeManager {
         let active = defaults.data(forKey: Keys.active).flatMap { try? decoder.decode(ThemeSpec.self, from: $0) }
         tokens = ThemeTokens(spec: active.flatMap(Self.migrate) ?? ThemePresets.parallax)
         customThemes = self.library.data(forKey: Keys.custom).flatMap { try? decoder.decode([ThemeSpec].self, from: $0) } ?? []
+        tokens = ThemeTokens(spec: tokens.spec, wallpaper: loadWallpaper(for: tokens.spec))
         Self.peers.removeAll { $0.value == nil }
         Self.peers.append(Weak(value: self))
     }
@@ -146,9 +149,8 @@ final class ThemeManager {
     /// Makes `spec` the active theme and saves it. Cheap enough to call on every slider tick.
     func apply(_ spec: ThemeSpec) {
         guard spec != tokens.spec else { return }
-        tokens = ThemeTokens(spec: spec)
+        tokens = ThemeTokens(spec: spec, wallpaper: loadWallpaper(for: spec))
         if let data = try? JSONEncoder().encode(spec) { defaults.set(data, forKey: Keys.active) }
-        wallpaperCache = nil
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
@@ -278,22 +280,11 @@ final class ThemeManager {
         return memoryImages[file]
     }
 
-    /// The active theme's background image, cached.
-    var wallpaper: NSImage? {
+    /// The background image `spec` shows, reusing the current one when the file is the same
+    /// (edits arrive on every slider tick).
+    private func loadWallpaper(for spec: ThemeSpec) -> NSImage? {
         guard spec.background.kind == .image, let file = spec.background.imageFile else { return nil }
-        if let cache = wallpaperCache, cache.file == file { return cache.image }
-        guard let data = imageData(file: file), let image = NSImage(data: data) else { return nil }
-        wallpaperCache = (file, image)
-        return image
+        if let current = tokens.wallpaper, tokens.spec.background.imageFile == file { return current }
+        return imageData(file: file).flatMap(NSImage.init(data:))
     }
 }
-
-#if DEBUG
-/// Counters for the `themeprobe` automation command: theme reads that had no window to go by,
-/// and how often windows of different themes were waiting to update at once.
-enum ThemeProbe {
-    nonisolated(unsafe) static var unscoped = 0
-    nonisolated(unsafe) static var multi = 0
-    nonisolated(unsafe) static var forced = 0
-}
-#endif

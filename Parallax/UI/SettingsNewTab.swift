@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - New Tab
 
 struct NewTabSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @State private var newTitle = ""
     @State private var newAddress = ""
@@ -27,8 +28,8 @@ struct NewTabSettings: View {
                 if index > 0 { RowDivider() }
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(s.title).font(.ui(TypeScale.callout)).foregroundStyle(Theme.text)
-                        Text(s.url.absoluteString).font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.textTertiary)
+                        Text(s.title).font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
+                        Text(s.url.absoluteString).font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 12)
@@ -57,10 +58,10 @@ struct NewTabSettings: View {
                 }
                 if addFailed {
                     Text("Enter a web address like example.com or https://example.com.")
-                        .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.danger)
+                        .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                 } else if atLimit {
                     Text("You’ve reached the limit of \(StartShortcut.maxCount) shortcuts.")
-                        .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                 }
             }
             .padding(16)

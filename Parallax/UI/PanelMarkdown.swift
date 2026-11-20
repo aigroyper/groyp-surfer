@@ -87,7 +87,7 @@ enum PanelMarkdown {
     }
 
     /// Inline marks only. A failed parse keeps the original characters.
-    static func inline(_ markdown: String, size: CGFloat) -> AttributedString {
+    static func inline(_ markdown: String, size: CGFloat, theme: ThemeTokens) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
@@ -97,19 +97,19 @@ enum PanelMarkdown {
         for run in text.runs {
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
-                text[run.range].font = .dataMono(mono)
+                text[run.range].font = theme.dataMono(mono)
             } else if intent.contains(.stronglyEmphasized) {
-                text[run.range].font = .ui(size, .semibold)
+                text[run.range].font = theme.ui(size, .semibold)
             } else if intent.contains(.emphasized) {
-                text[run.range].font = .ui(size).italic()
+                text[run.range].font = theme.ui(size).italic()
             } else {
-                text[run.range].font = .ui(size)
+                text[run.range].font = theme.ui(size)
             }
             if let url = run.link, !isSafeLink(url) {
                 text[run.range].link = nil
             }
         }
-        applyBareURLFont(&text, size: mono)
+        applyBareURLFont(&text, size: mono, theme: theme)
         return text
     }
 
@@ -218,14 +218,14 @@ enum PanelMarkdown {
         }
     }
 
-    private static func applyBareURLFont(_ text: inout AttributedString, size: CGFloat) {
+    private static func applyBareURLFont(_ text: inout AttributedString, size: CGFloat, theme: ThemeTokens) {
         guard let pattern = try? NSRegularExpression(pattern: "https?://\\S+") else { return }
         let plain = String(text.characters)
         let ns = plain as NSString
         for match in pattern.matches(in: plain, range: NSRange(location: 0, length: ns.length)) {
             guard let range = range(in: text, plain: plain, nsRange: match.range) else { continue }
             if text[range].link != nil { continue }
-            text[range].font = .dataMono(size)
+            text[range].font = theme.dataMono(size)
         }
     }
 
@@ -239,44 +239,44 @@ enum PanelMarkdown {
     }
 
     /// Rendered text for a selectable field. User bubbles pass `markdown: false` so marks stay literal.
-    static func rendered(_ source: String, size: CGFloat, color: NSColor, markdown: Bool) -> NSAttributedString {
-        let text = markdown ? nsInline(source, size: size, color: color) : nsPlain(source, size: size, color: color)
+    static func rendered(_ source: String, size: CGFloat, theme: ThemeTokens, color: NSColor, markdown: Bool) -> NSAttributedString {
+        let text = markdown ? nsInline(source, size: size, theme: theme, color: color) : nsPlain(source, size: size, theme: theme, color: color)
         return withParagraph(text, indent: 0)
     }
 
-    static func rendered(block: Block, size: CGFloat, color: NSColor) -> NSAttributedString {
+    static func rendered(block: Block, size: CGFloat, theme: ThemeTokens, color: NSColor) -> NSAttributedString {
         switch block {
         case .paragraph(let text):
-            return withParagraph(nsInline(text, size: size, color: color), indent: 0)
+            return withParagraph(nsInline(text, size: size, theme: theme, color: color), indent: 0)
         case .heading(let level, let text):
             let heading = level == 1 ? size + 3 : size + 1
-            return withParagraph(nsInline(text, size: heading, color: color), indent: 0)
+            return withParagraph(nsInline(text, size: heading, theme: theme, color: color), indent: 0)
         case .bullet(let text):
-            return listItem("•\t", text, size: size, color: color, indent: 18)
+            return listItem("•\t", text, size: size, theme: theme, color: color, indent: 18)
         case .numbered(let number, let text):
-            return listItem("\(number).\t", text, size: size, color: color, indent: 26)
+            return listItem("\(number).\t", text, size: size, theme: theme, color: color, indent: 26)
         case .code(let text):
             let fontSize = max(11, size - 2)
             let body = NSMutableAttributedString(string: text, attributes: [
-                .font: Typeface.monoFont(size: fontSize),
+                .font: theme.monoFont(size: fontSize),
                 .foregroundColor: color,
             ])
             return withParagraph(body, indent: 0, wrap: .byCharWrapping)
         case .table(let table):
             // Plain tab-separated rows; the panel draws tables with PanelTable instead.
             let lines = ([table.header] + table.rows).map { $0.joined(separator: "\t") }
-            return withParagraph(nsInline(lines.joined(separator: "\n"), size: size, color: color), indent: 0)
+            return withParagraph(nsInline(lines.joined(separator: "\n"), size: size, theme: theme, color: color), indent: 0)
         }
     }
 
     /// One table cell as text styled the same way as the rest of the reply.
-    static func cell(_ markdown: String, size: CGFloat, color: NSColor, bold: Bool) -> NSAttributedString {
-        let text = nsInline(markdown, size: size, color: color)
+    static func cell(_ markdown: String, size: CGFloat, theme: ThemeTokens, color: NSColor, bold: Bool) -> NSAttributedString {
+        let text = nsInline(markdown, size: size, theme: theme, color: color)
         if bold {
             let whole = NSRange(location: 0, length: text.length)
             text.enumerateAttribute(.font, in: whole) { value, range, _ in
                 guard let font = value as? NSFont, !font.isFixedPitch else { return }
-                text.addAttribute(.font, value: Typeface.readingFont(size: size, weight: 600), range: range)
+                text.addAttribute(.font, value: theme.readingFont(size: size, weight: 600), range: range)
             }
         }
         return text
@@ -285,13 +285,13 @@ enum PanelMarkdown {
     /// Every block in one string, so one text view holds the reply and a drag selects across
     /// paragraphs, lists, and code. Blocks are separate paragraphs with space after each.
     /// Code sits in a shaded text block (TextKit 1), so it still reads as a box.
-    static func document(_ blocks: [Block], size: CGFloat, color: NSColor, spacing: CGFloat = 8) -> NSAttributedString {
+    static func document(_ blocks: [Block], size: CGFloat, theme: ThemeTokens, color: NSColor, spacing: CGFloat = 8) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for (index, block) in blocks.enumerated() {
-            let part = NSMutableAttributedString(attributedString: rendered(block: block, size: size, color: color))
+            let part = NSMutableAttributedString(attributedString: rendered(block: block, size: size, theme: theme, color: color))
             if case .code = block {
                 let box = NSTextBlock()
-                box.backgroundColor = Theme.surfaceRaisedNS
+                box.backgroundColor = theme.surfaceRaisedNS
                 box.setWidth(10, type: .absoluteValueType, for: .padding)
                 part.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: part.length)) { value, range, _ in
                     let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
@@ -318,32 +318,32 @@ enum PanelMarkdown {
         text.addAttribute(.paragraphStyle, value: style, range: last)
     }
 
-    private static func listItem(_ marker: String, _ markdown: String, size: CGFloat, color: NSColor, indent: CGFloat) -> NSAttributedString {
+    private static func listItem(_ marker: String, _ markdown: String, size: CGFloat, theme: ThemeTokens, color: NSColor, indent: CGFloat) -> NSAttributedString {
         let lead = NSMutableAttributedString(string: marker, attributes: [
-            .font: Typeface.readingFont(size: size),
+            .font: theme.readingFont(size: size),
             .foregroundColor: color,
         ])
-        lead.append(nsInline(markdown, size: size, color: color))
+        lead.append(nsInline(markdown, size: size, theme: theme, color: color))
         return withParagraph(lead, indent: indent)
     }
 
-    private static func nsPlain(_ source: String, size: CGFloat, color: NSColor) -> NSMutableAttributedString {
+    private static func nsPlain(_ source: String, size: CGFloat, theme: ThemeTokens, color: NSColor) -> NSMutableAttributedString {
         let text = NSMutableAttributedString(string: source, attributes: [
-            .font: Typeface.readingFont(size: size),
+            .font: theme.readingFont(size: size),
             .foregroundColor: color,
         ])
-        applyBareURLNS(text, size: max(11, size - 2))
+        applyBareURLNS(text, size: max(11, size - 2), theme: theme)
         return text
     }
 
-    private static func nsInline(_ markdown: String, size: CGFloat, color: NSColor) -> NSMutableAttributedString {
-        let parsed = inline(markdown, size: size)
+    private static func nsInline(_ markdown: String, size: CGFloat, theme: ThemeTokens, color: NSColor) -> NSMutableAttributedString {
+        let parsed = inline(markdown, size: size, theme: theme)
         let plain = String(parsed.characters)
         let text = NSMutableAttributedString(string: plain)
         let whole = NSRange(location: 0, length: (plain as NSString).length)
         if whole.length > 0 {
             text.addAttributes([
-                .font: Typeface.readingFont(size: size),
+                .font: theme.readingFont(size: size),
                 .foregroundColor: color,
             ], range: whole)
         }
@@ -352,11 +352,11 @@ enum PanelMarkdown {
             let intent = run.inlinePresentationIntent ?? []
             let font: NSFont
             if intent.contains(.code) {
-                font = Typeface.monoFont(size: max(11, size - 2))
+                font = theme.monoFont(size: max(11, size - 2))
             } else if intent.contains(.stronglyEmphasized) {
-                font = Typeface.readingFont(size: size, weight: 600)
+                font = theme.readingFont(size: size, weight: 600)
             } else {
-                font = Typeface.readingFont(size: size)
+                font = theme.readingFont(size: size)
             }
             text.addAttribute(.font, value: font, range: range)
             if intent.contains(.emphasized) {
@@ -366,15 +366,15 @@ enum PanelMarkdown {
                 text.addAttribute(.link, value: url, range: range)
             }
         }
-        applyBareURLNS(text, size: max(11, size - 2))
+        applyBareURLNS(text, size: max(11, size - 2), theme: theme)
         return text
     }
 
-    private static func applyBareURLNS(_ text: NSMutableAttributedString, size: CGFloat) {
+    private static func applyBareURLNS(_ text: NSMutableAttributedString, size: CGFloat, theme: ThemeTokens) {
         guard let pattern = try? NSRegularExpression(pattern: "https?://\\S+") else { return }
         let plain = text.string
         let ns = plain as NSString
-        let font = Typeface.monoFont(size: size)
+        let font = theme.monoFont(size: size)
         for match in pattern.matches(in: plain, range: NSRange(location: 0, length: ns.length)) {
             if text.attribute(.link, at: match.range.location, effectiveRange: nil) != nil { continue }
             text.addAttribute(.font, value: font, range: match.range)
@@ -411,18 +411,21 @@ enum PanelMarkdown {
 /// The whole message is one AppKit text view so a drag selects across all of it. SwiftUI `Text`
 /// inside the transcript scroll view does not select by drag.
 struct PanelMessage: View {
+    @Environment(\.theme) private var theme
     var source: String
     var size: CGFloat = 16
-    var color: NSColor = Theme.textNS
+    /// The text color; nil uses the theme's.
+    var color: NSColor? = nil
     /// `http` and `https` only. The second value is true when Command is held.
     var onOpenLink: ((URL, Bool) -> Void)? = nil
 
     var body: some View {
+        let color = color ?? theme.textNS
         let blocks = PanelMarkdown.blocks(from: source)
         if blocks.isEmpty {
-            selectable(PanelMarkdown.rendered(source, size: size, color: color, markdown: true))
+            selectable(PanelMarkdown.rendered(source, size: size, theme: theme, color: color, markdown: true))
         } else if !blocks.contains(where: { if case .table = $0 { true } else { false } }) {
-            selectable(PanelMarkdown.document(blocks, size: size, color: color))
+            selectable(PanelMarkdown.document(blocks, size: size, theme: theme, color: color))
         } else {
             // Tables are their own views so a wide one scrolls sideways; text between them stays
             // one selectable view per run.
@@ -430,7 +433,7 @@ struct PanelMessage: View {
                 ForEach(Array(Self.segments(blocks).enumerated()), id: \.offset) { _, segment in
                     switch segment {
                     case .text(let run):
-                        selectable(PanelMarkdown.document(run, size: size, color: color))
+                        selectable(PanelMarkdown.document(run, size: size, theme: theme, color: color))
                     case .table(let table):
                         PanelTable(table: table, size: max(11, size - 1), color: color, onOpenLink: onOpenLink)
                     }
@@ -469,6 +472,7 @@ struct PanelMessage: View {
 /// theme's card shape. Columns wrap at word breaks to fit the panel; when even that is too wide
 /// the table scrolls sideways.
 struct PanelTable: View {
+    @Environment(\.theme) private var theme
     var table: PanelMarkdown.Table
     var size: CGFloat
     var color: NSColor
@@ -486,16 +490,16 @@ struct PanelTable: View {
     static let keepWhole: CGFloat = 72
 
     var body: some View {
-        let header = table.header.map { PanelMarkdown.cell($0, size: size, color: color, bold: true) }
-        let rows = table.rows.map { $0.map { PanelMarkdown.cell($0, size: size, color: color, bold: false) } }
+        let header = table.header.map { PanelMarkdown.cell($0, size: size, theme: theme, color: color, bold: true) }
+        let rows = table.rows.map { $0.map { PanelMarkdown.cell($0, size: size, theme: theme, color: color, bold: false) } }
         let widths = Self.columnWidths(header: header, rows: rows, available: available)
         let total = widths.reduce(0, +)
         ScrollView(.horizontal, showsIndicators: total > available + 0.5) {
             VStack(alignment: .leading, spacing: 0) {
                 row(header, widths: widths)
-                    .background(Theme.surfaceRaised)
+                    .background(theme.surfaceRaised)
                 ForEach(rows.indices, id: \.self) { index in
-                    Rectangle().fill(index == 0 ? Theme.strokeStrong : Theme.stroke).frame(height: 1)
+                    Rectangle().fill(index == 0 ? theme.strokeStrong : theme.stroke).frame(height: 1)
                     row(rows[index], widths: widths)
                 }
             }
@@ -504,8 +508,8 @@ struct PanelTable: View {
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
-        .clipShape(Theme.cardShape)
-        .overlay(Theme.cardShape.strokeBorder(Theme.stroke, lineWidth: 1))
+        .clipShape(theme.cardShape)
+        .overlay(theme.cardShape.strokeBorder(theme.stroke, lineWidth: 1))
         .environment(\.openURL, OpenURLAction { url in
             let command = NSApp.currentEvent?.modifierFlags.contains(.command) == true
             switch url.scheme?.lowercased() {
@@ -651,7 +655,7 @@ struct SelectableText: NSViewRepresentable {
     func updateNSView(_ textView: PanelTextView, context: Context) {
         context.coordinator.parent = self
         textView.linkTextAttributes = [
-            .foregroundColor: Theme.textNS,
+            .foregroundColor: context.environment.theme.textNS,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
             .cursor: NSCursor.pointingHand,
         ]

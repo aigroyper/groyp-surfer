@@ -154,7 +154,7 @@ final class AppModel: ObservableObject {
                                   personalSites: SiteSettingsStore(), workSites: SiteSettingsStore(),
                                   document: nil, restore: false, persistsWindows: false)
             current = model
-            model.installThemeScope()
+            model.installThemeLookup()
             return model
         }
         let profiles = ProfileStore.live()
@@ -172,7 +172,7 @@ final class AppModel: ObservableObject {
                               persistsWindows: true, erasesDeletedProfiles: true)
         current = model
         model.isChoosingProfile = profiles.opensChooserAtLaunch
-        model.installThemeScope()
+        model.installThemeLookup()
         for url in launchURLs { model.openIncoming(url) }
         launchURLs = []
         model.startAudioPoll()
@@ -273,31 +273,23 @@ final class AppModel: ObservableObject {
     /// Something a menu title reads from the key window changed, such as its assistant column.
     func windowStateChanged() { revision += 1 }
 
-    /// Each window draws with its own profile's theme: a private window with the theme of the
-    /// profile it borrows settings from.
-    func installThemeScope() {
-        ThemeScope.resolver = { [weak self] window in
-            MainActor.assumeIsolated {
-                guard let self else { return nil }
-                if let store = self.stores.first(where: { $0.window === window }) { return store.settings.theme }
-                // A window still opening: its store doesn't know the window yet.
-                guard let id = ThemeScope.taggedProfile(window), let profile = BrowserProfile(rawValue: id) else { return nil }
-                let owner = profile.isPrivate ? (self.keyStore?.ownerProfile ?? self.profiles.defaultProfile) : self.profiles.resolve(profile)
-                return self.context(for: owner).settings.theme
-            }
+    /// Lets AppKit code find a window's theme (`ThemeManager.forWindow`). Views get theirs from
+    /// the window root's environment instead (`ProfileTheme`).
+    func installThemeLookup() {
+        ThemeManager.resolver = { [weak self] window in
+            MainActor.assumeIsolated { self?.stores.first(where: { $0.window === window })?.settings.theme }
         }
-        // No key window: the app is starting (the newest window is the one being built) or inactive.
-        ThemeManager.fallback = { [weak self] in
-            MainActor.assumeIsolated { self?.stores.last?.settings.theme ?? self?.settings.theme }
-        }
-        ThemeScope.install()
     }
 
     /// The theme a window opened for `value` (a `WindowRequest` value) will use.
-    func theme(forWindowValue value: String) -> ThemeManager {
-        let profile = WindowRequest(value: value).profile
+    func theme(forWindowValue value: String) -> ThemeManager { settings(for: WindowRequest(value: value)).theme }
+
+    /// The settings, theme included, of the profile a window opened for `request` draws with:
+    /// for a private window, the profile it borrows from.
+    func settings(for request: WindowRequest) -> BrowserSettings {
+        let profile = request.profile
         let owner = profile.isPrivate ? (keyStore?.ownerProfile ?? profiles.defaultProfile) : profiles.resolve(profile)
-        return context(for: owner).settings.theme
+        return context(for: owner).settings
     }
 
     func windowDidBecomeKey(_ store: TabStore) {
@@ -687,8 +679,7 @@ struct WindowHost: View {
         Group {
             if let store {
                 BrowserWindowView(store: store)
-                    .modifier(ProfileColorScheme(settings: store.settings))
-                    .background(WindowProfileTag(profile: store.ownerProfile.rawValue))
+                    .modifier(ProfileTheme(settings: store.settings))
                     .onAppear { appear(store) }
             } else if app.isChoosingProfile, request.token == nil {
                 // The launch window asks who is using Parallax, as Chrome's profile picker does.
@@ -696,12 +687,12 @@ struct WindowHost: View {
                     let profile = app.chooseProfile(picked)
                     store = app.claim(requested: profile)
                 }
-                .modifier(ProfileColorScheme(settings: app.settings))
-                .background(WindowProfileTag(profile: app.profiles.defaultProfile.rawValue))
+                .modifier(ProfileTheme(settings: app.settings))
                 .background(ChooserWindowSizing())
                 .onAppear(perform: installOpenHandler)
             } else {
-                Theme.window.onAppear {
+                // A beat before the window's tabs exist: already in its profile's window color.
+                Color(nsColor: app.settings(for: request).theme.tokens.windowNS).onAppear {
                     if store == nil { store = app.claim(requested: request.profile, token: request.token) }
                 }
             }
@@ -716,8 +707,7 @@ struct WindowHost: View {
 
     private func installOpenHandler() {
         app.openHandler = { value in
-            // SwiftUI builds the new window's views inside this call: build them with its theme.
-            ThemeScope.run(app.theme(forWindowValue: value)) { openWindow(id: "browser", value: value) }
+            openWindow(id: "browser", value: value)
         }
     }
 

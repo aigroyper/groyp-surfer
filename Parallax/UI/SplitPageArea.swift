@@ -7,6 +7,7 @@ import AppKit
 /// Panes are keyed by slot, not by tab, so a plain tab keeps the same web container it always
 /// had and switching tabs swaps the web view inside it as before.
 struct SplitPageArea: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var focused: BrowserTab
 
@@ -51,13 +52,14 @@ struct SplitPageArea: View {
                 }
             }
         }
-        .background(split != nil ? Theme.window : Theme.chrome)
+        .background(split != nil ? theme.window : theme.chrome)
         }
     }
 }
 
 /// One pane: the tab's page, plus, inside a split, its outline and the hover handle on top.
 private struct SplitPane: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let focused: Bool
@@ -70,12 +72,12 @@ private struct SplitPane: View {
 
     var body: some View {
         ContentArea(store: store, tab: tab, focused: focused)
-            .clipShape(inSplit ? Theme.cardShape : RoundedRectangle(cornerRadius: 0))
+            .clipShape(inSplit ? theme.cardShape : RoundedRectangle(cornerRadius: 0))
             .overlay {
                 if inSplit {
                     // The focused pane is outlined in the accent ink (black in light mode).
-                    Theme.cardShape
-                        .strokeBorder(focused ? Theme.accentInk : Theme.stroke, lineWidth: focused ? 1.5 : 1)
+                    theme.cardShape
+                        .strokeBorder(focused ? theme.accentInk : theme.stroke, lineWidth: focused ? 1.5 : 1)
                         .allowsHitTesting(false)
                 }
             }
@@ -93,6 +95,7 @@ private struct SplitPane: View {
 /// A short bar centered on the pane's top edge. On hover it opens into the pane's controls,
 /// so the page underneath keeps almost all of its top edge.
 private struct PaneHandle: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let tab: BrowserTab
     let focused: Bool
@@ -107,13 +110,13 @@ private struct PaneHandle: View {
                     button(.x, "Close Tab") { store.closePane(tab) }
                 }
                 .padding(3)
-                .background(Theme.cardShape.fill(Theme.surfaceRaised))
-                .overlay(Theme.cardShape.strokeBorder(Theme.stroke).allowsHitTesting(false))
+                .background(theme.cardShape.fill(theme.surfaceRaised))
+                .overlay(theme.cardShape.strokeBorder(theme.stroke).allowsHitTesting(false))
                 .shadow(color: Theme.shadowSmall.color.opacity(0.5), radius: 6, y: 2)
                 .transition(.opacity)
             } else {
-                Theme.controlShape
-                    .fill(focused ? Theme.accentInk : Theme.strokeStrong)
+                theme.controlShape
+                    .fill(focused ? theme.accentInk : theme.strokeStrong)
                     .frame(width: 36, height: 4)
                     .padding(.top, 4)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -128,7 +131,7 @@ private struct PaneHandle: View {
     private func button(_ icon: Lucide, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Icon(icon, size: 13)
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(theme.textSecondary)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
@@ -144,13 +147,14 @@ private struct PaneButtonStyle: ButtonStyle {
     }
 
     private struct PaneButton: View {
+        @Environment(\.theme) private var theme
         let configuration: ButtonStyleConfiguration
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .background(Theme.controlShape.fill(configuration.isPressed ? Theme.text.opacity(0.18)
-                                                    : (hovering ? Theme.surfaceHover : .clear)))
+                .background(theme.controlShape.fill(configuration.isPressed ? theme.text.opacity(0.18)
+                                                    : (hovering ? theme.surfaceHover : .clear)))
                 .onHover { hovering = $0 }
         }
     }
@@ -158,6 +162,7 @@ private struct PaneButtonStyle: ButtonStyle {
 
 /// The gap between two panes. Drag it to resize them, double-click to even them out.
 private struct SplitDivider: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     let splitID: UUID
     /// The divider sits after this pane.
@@ -182,7 +187,7 @@ private struct SplitDivider: View {
         )
         .overlay {
             Rectangle()
-                .fill(hovering || dragging ? Theme.accentInk : .clear)
+                .fill(hovering || dragging ? theme.accentInk : .clear)
                 .frame(width: 2)
                 .padding(.vertical, 8)
                 .allowsHitTesting(false)

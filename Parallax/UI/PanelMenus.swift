@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// One row in the column's menus: icon, title, an optional badge, and a trailing mark.
 struct PanelMenuRow<Trailing: View>: View {
+    @Environment(\.theme) private var theme
     var icon: PanelMenuIcon?
     let title: String
     var badge: String?
@@ -18,30 +19,30 @@ struct PanelMenuRow<Trailing: View>: View {
             HStack(spacing: 12) {
                 if let icon {
                     icon.view
-                        .foregroundStyle(dimmed ? Theme.textTertiary : (hovering ? Theme.text : Theme.textSecondary))
+                        .foregroundStyle(dimmed ? theme.textTertiary : (hovering ? theme.text : theme.textSecondary))
                         .frame(width: 20, height: 20)
                 }
                 Text(title)
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(dimmed ? Theme.textTertiary : Theme.text)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(dimmed ? theme.textTertiary : theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let badge {
                     Text(badge)
-                        .font(.ui(TypeScale.caption, .medium))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption, .medium))
+                        .foregroundStyle(theme.textTertiary)
                         .padding(.horizontal, 7)
                         .frame(height: 20)
-                        .background(Capsule().fill(Theme.surfaceHover))
+                        .background(Capsule().fill(theme.surfaceHover))
                         .fixedSize()
                 }
-                Spacer(minLength: Theme.Space.s)
+                Spacer(minLength: theme.space.s)
                 trailing()
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .background(Theme.cardShape.fill(hovering && isEnabled ? Theme.surfaceHover : .clear))
+            .background(theme.cardShape.fill(hovering && isEnabled ? theme.surfaceHover : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -148,6 +149,7 @@ struct PanelPlusMenu: View {
 /// Every model the column can use, across Grok, Claude, and a local server. Picking a model on
 /// another backend switches to it. Backends that aren't installed or checked show a lock.
 struct PanelModelButton: View {
+    @Environment(\.theme) private var theme
     let store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
@@ -166,14 +168,14 @@ struct PanelModelButton: View {
                 // Shrinks with a trailing ellipsis when the column is narrow, instead of pushing
                 // the composer wider than the card.
                 Text(chipLabel)
-                    .font(.ui(TypeScale.footnote, .medium))
+                    .font(theme.ui(TypeScale.footnote, .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
+            .foregroundStyle(hovering || open.wrappedValue ? theme.text : theme.textSecondary)
             .padding(.horizontal, 9)
             .frame(height: 38)
-            .background(Theme.controlShape.fill(open.wrappedValue ? Theme.surfaceHover : (hovering ? Theme.surface : .clear)))
+            .background(theme.controlShape.fill(open.wrappedValue ? theme.surfaceHover : (hovering ? theme.surface : .clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -210,6 +212,7 @@ struct PanelModelButton: View {
 }
 
 struct PanelModelList: View {
+    @Environment(\.theme) private var theme
     let store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
@@ -313,8 +316,8 @@ struct PanelModelList: View {
             .fixedSize(horizontal: false, vertical: true)
             if let hint = localHint {
                 Text(hint)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 44).padding(.trailing, 12).padding(.bottom, 4)
             }
@@ -328,8 +331,8 @@ struct PanelModelList: View {
             }
             if let hidden = signedOutNote {
                 Text(hidden)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
             }
@@ -351,7 +354,7 @@ struct PanelModelList: View {
             if !entry.available {
                 Icon(.lock, size: 16)
             } else if entry.selected {
-                Icon(.check, size: 16).foregroundStyle(Theme.accentInk)
+                Icon(.check, size: 16).foregroundStyle(theme.accentInk)
             }
         }
         .help(entry.available ? "" : entry.hint)
@@ -359,11 +362,11 @@ struct PanelModelList: View {
 
     /// The CLI's name, and its own Reasoning menu: each CLI keeps its effort.
     private func groupHeader(_ backend: String) -> some View {
-        HStack(spacing: Theme.Space.s) {
+        HStack(spacing: theme.space.s) {
             Text(backend == "local" ? "Local" : (AssistantCLI.info(backend)?.name ?? backend))
                 .spaceLabel(9.5, tracking: 1.8, weight: .medium)
-                .foregroundStyle(Theme.textTertiary)
-            Spacer(minLength: Theme.Space.s)
+                .foregroundStyle(theme.textTertiary)
+            Spacer(minLength: theme.space.s)
             if PanelLaunch.hasEffort(backend) && (backend != "local" || panel.localReady || settings.assistantBackend == "local") {
                 effortMenu(backend)
             }
@@ -396,16 +399,16 @@ struct PanelModelList: View {
         } label: {
             HStack {
                 Text("Manage assistants")
-                    .font(.ui(TypeScale.callout, .medium))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.callout, .medium))
+                    .foregroundStyle(theme.text)
                 Spacer()
                 Icon(.arrowRight, size: 16)
-                    .foregroundStyle(Theme.accentInk)
+                    .foregroundStyle(theme.accentInk)
             }
             .padding(.horizontal, 12)
             .frame(height: 42)
-            .background(Theme.cardShape.fill(Theme.surfaceRaised))
-            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .background(theme.cardShape.fill(theme.surfaceRaised))
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -434,8 +437,8 @@ struct PanelModelList: View {
                 Text(PanelLaunch.effortLabel(backend, current, model: model))
                 Icon(.chevronDown, size: 10)
             }
-            .font(.ui(TypeScale.footnote, .medium))
-            .foregroundStyle(Theme.textSecondary)
+            .font(theme.ui(TypeScale.footnote, .medium))
+            .foregroundStyle(theme.textSecondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -449,6 +452,7 @@ struct PanelModelList: View {
 
 /// The header's ⋯: the latest threads, and View all for the full list.
 struct PanelSessionsButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
     let showAll: () -> Void
@@ -463,9 +467,9 @@ struct PanelSessionsButton: View {
     var body: some View {
         Button { panel.openMenu = panel.openMenu == .sessions ? nil : .sessions } label: {
             Icon(.ellipsis, size: 20)
-                .foregroundStyle(hovering || open.wrappedValue ? Theme.text : Theme.textSecondary)
+                .foregroundStyle(hovering || open.wrappedValue ? theme.text : theme.textSecondary)
                 .frame(width: 40, height: 36)
-                .background(Theme.cardShape.fill(open.wrappedValue ? Theme.surfaceRaised : (hovering ? Theme.surface : .clear)))
+                .background(theme.cardShape.fill(open.wrappedValue ? theme.surfaceRaised : (hovering ? theme.surface : .clear)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -482,8 +486,8 @@ struct PanelSessionsButton: View {
             let recent = Array(settings.assistantChats.prefix(5))
             if recent.isEmpty {
                 Text("Threads you have with the assistant show up here.")
-                    .font(.ui(TypeScale.body))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -502,7 +506,7 @@ struct PanelSessionsButton: View {
                 }
             }
             if let copyThread {
-                Rectangle().fill(Theme.stroke).frame(height: 1)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                 PanelMenuRow(icon: .lucide(.copy), title: "Copy thread") {
                     panel.openMenu = nil

@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - Building blocks (Parallax style: theme corners, hairline strokes, small caps labels)
 
 struct SettingsCard<Content: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     var footer: String? = nil
     @ViewBuilder var content: Content
@@ -10,19 +11,19 @@ struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.ui(TypeScale.footnote, .semibold))
+                .font(theme.ui(TypeScale.footnote, .semibold))
                 .labelCase(tracking: 1.2)
                 .accessibilityAddTraits(.isHeader)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.cardShape.fill(Theme.surface))
-                .clipShape(Theme.cardShape)
-                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+                .background(theme.cardShape.fill(theme.surface))
+                .clipShape(theme.cardShape)
+                .overlay(theme.cardShape.strokeBorder(theme.stroke))
             if let footer {
                 Text(footer)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -30,6 +31,7 @@ struct SettingsCard<Content: View>: View {
 }
 
 struct SettingsRow<Accessory: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     var detail: String? = nil
     @ViewBuilder var accessory: Accessory
@@ -37,9 +39,9 @@ struct SettingsRow<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.ui(TypeScale.callout)).foregroundStyle(Theme.text)
+                Text(title).font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
                 if let detail {
-                    Text(detail).font(.ui(TypeScale.footnote)).foregroundStyle(Theme.textTertiary)
+                    Text(detail).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -72,15 +74,17 @@ struct ToggleRow: View {
 }
 
 struct RowDivider: View {
-    var body: some View { Rectangle().fill(Theme.stroke).frame(height: 1) }
+    @Environment(\.theme) private var theme
+    var body: some View { Rectangle().fill(theme.stroke).frame(height: 1) }
 }
 
 struct EmptyRow: View {
+    @Environment(\.theme) private var theme
     let text: String
     var body: some View {
         Text(text)
-            .font(.ui(TypeScale.footnote))
-            .foregroundStyle(Theme.textTertiary)
+            .font(theme.ui(TypeScale.footnote))
+            .foregroundStyle(theme.textTertiary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 18)
     }
@@ -88,6 +92,7 @@ struct EmptyRow: View {
 
 /// On/off switch (square in the default theme): hollow when off, glowing ink when on.
 struct SquareSwitch: View {
+    @Environment(\.theme) private var theme
     @Binding var isOn: Bool
     /// What the switch controls. VoiceOver reads it; a switch inside a `ToggleRow` takes the row's title.
     var label: String = ""
@@ -95,12 +100,12 @@ struct SquareSwitch: View {
     var body: some View {
         Button { isOn.toggle() } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                RoundedRectangle(cornerRadius: min(Theme.Radius.control * 1.5, 10), style: .continuous)
-                    .fill(isOn ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Theme.surfaceRaised))
-                    .overlay(RoundedRectangle(cornerRadius: min(Theme.Radius.control * 1.5, 10), style: .continuous)
-                        .strokeBorder(isOn ? Color.clear : Theme.strokeStrong))
-                RoundedRectangle(cornerRadius: max(min(Theme.Radius.control * 1.5, 10) - 3, 0), style: .continuous)
-                    .fill(isOn ? Theme.window : Theme.textSecondary)
+                RoundedRectangle(cornerRadius: min(theme.radius.control * 1.5, 10), style: .continuous)
+                    .fill(isOn ? AnyShapeStyle(theme.glowDiagonal) : AnyShapeStyle(theme.surfaceRaised))
+                    .overlay(RoundedRectangle(cornerRadius: min(theme.radius.control * 1.5, 10), style: .continuous)
+                        .strokeBorder(isOn ? Color.clear : theme.strokeStrong))
+                RoundedRectangle(cornerRadius: max(min(theme.radius.control * 1.5, 10) - 3, 0), style: .continuous)
+                    .fill(isOn ? theme.window : theme.textSecondary)
                     .frame(width: 14, height: 14)
                     .padding(3)
             }
@@ -116,6 +121,7 @@ struct SquareSwitch: View {
 }
 
 struct SegmentedChoice<Option: Identifiable & Hashable>: View {
+    @Environment(\.theme) private var theme
     let options: [Option]
     let label: KeyPath<Option, String>
     @Binding var selection: Option
@@ -126,24 +132,25 @@ struct SegmentedChoice<Option: Identifiable & Hashable>: View {
                 let selected = option == selection
                 Button { selection = option } label: {
                     Text(option[keyPath: label])
-                        .font(.ui(TypeScale.footnote, .semibold))
+                        .font(theme.ui(TypeScale.footnote, .semibold))
                         .labelCase(tracking: 0.6)
-                        .foregroundStyle(selected ? Theme.window : Theme.textSecondary)
+                        .foregroundStyle(selected ? theme.window : theme.textSecondary)
                         .padding(.horizontal, 14)
                         .frame(height: 28)
-                        .background(Theme.controlShape.fill(selected ? AnyShapeStyle(Theme.glowDiagonal) : AnyShapeStyle(Color.clear)))
+                        .background(theme.controlShape.fill(selected ? AnyShapeStyle(theme.glowDiagonal) : AnyShapeStyle(Color.clear)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+        .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
         .animation(.easeOut(duration: 0.12), value: selection)
     }
 }
 
 struct SettingsField: View {
+    @Environment(\.theme) private var theme
     let placeholder: String
     @Binding var text: String
     var secure = false
@@ -157,26 +164,26 @@ struct SettingsField: View {
     var body: some View {
         HStack(spacing: 8) {
             if let icon {
-                Icon(icon, size: 13).foregroundStyle(Theme.textTertiary)
+                Icon(icon, size: 13).foregroundStyle(theme.textTertiary)
             }
             Group {
                 if secure {
-                    SecureField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                    SecureField("", text: $text, prompt: Text(placeholder).foregroundStyle(theme.textTertiary))
                 } else {
-                    TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textTertiary))
+                    TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(theme.textTertiary))
                 }
             }
             .textFieldStyle(.plain)
-            .font(mono ? .dataMono(TypeScale.footnote) : .ui(TypeScale.body))
+            .font(mono ? theme.dataMono(TypeScale.footnote) : theme.ui(TypeScale.body))
             .accessibilityLabel(placeholder)
-            .foregroundStyle(Theme.text)
+            .foregroundStyle(theme.text)
             .focused($focused)
             .onSubmit(onSubmit)
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(Theme.controlShape.fill(Theme.window))
-        .overlay(Theme.controlShape.strokeBorder(focused ? AnyShapeStyle(Theme.glow) : AnyShapeStyle(Theme.strokeStrong),
+        .background(theme.controlShape.fill(theme.window))
+        .overlay(theme.controlShape.strokeBorder(focused ? AnyShapeStyle(theme.glow) : AnyShapeStyle(theme.strokeStrong),
                                           lineWidth: focused ? 1.3 : 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
@@ -186,33 +193,35 @@ struct SettingsField: View {
 }
 
 struct FieldLabel<Content: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     @ViewBuilder var content: Content
     init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.0).foregroundStyle(Theme.textTertiary)
+            Text(title).font(theme.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.0).foregroundStyle(theme.textTertiary)
             content
         }
     }
 }
 
 struct ModalCard<Content: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.display(17)).labelCase(tracking: 1).foregroundStyle(Theme.text)
+            Text(title).font(theme.display(17)).labelCase(tracking: 1).foregroundStyle(theme.text)
             content
         }
         .padding(22)
         .frame(width: 440, alignment: .leading)
-        .background(Theme.surface)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.glow).frame(height: 1.5) }
-        .clipShape(Theme.panelShape)
-        .overlay(Theme.panelShape.strokeBorder(Theme.strokeStrong))
+        .background(theme.surface)
+        .overlay(alignment: .top) { Rectangle().fill(theme.glow).frame(height: 1.5) }
+        .clipShape(theme.panelShape)
+        .overlay(theme.panelShape.strokeBorder(theme.strokeStrong))
         .themeShadow()
     }
 }
@@ -227,6 +236,7 @@ struct SettingsButtonStyle: ButtonStyle {
     }
 
     private struct StyledButton: View {
+        @Environment(\.theme) private var theme
         let configuration: Configuration
         let kind: Kind
         @Environment(\.isEnabled) private var isEnabled
@@ -235,13 +245,13 @@ struct SettingsButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .labelStyle(.titleAndIcon)
-                .font(.ui(TypeScale.footnote, .semibold))
+                .font(theme.ui(TypeScale.footnote, .semibold))
                 .labelCase(tracking: 0.6)
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(Theme.controlShape.fill(background))
-                .overlay(Theme.controlShape.strokeBorder(kind == .secondary ? Theme.strokeStrong : .clear))
+                .background(theme.controlShape.fill(background))
+                .overlay(theme.controlShape.strokeBorder(kind == .secondary ? theme.strokeStrong : .clear))
                 .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
@@ -250,17 +260,17 @@ struct SettingsButtonStyle: ButtonStyle {
 
         private var foreground: Color {
             switch kind {
-            case .primary: Theme.window
+            case .primary: theme.window
             case .danger: .white
-            case .secondary: hovering && isEnabled ? Theme.text : Theme.textSecondary
+            case .secondary: hovering && isEnabled ? theme.text : theme.textSecondary
             }
         }
 
         private var background: AnyShapeStyle {
             switch kind {
-            case .primary: AnyShapeStyle(Theme.glowDiagonal)
-            case .danger: AnyShapeStyle(Theme.danger)
-            case .secondary: AnyShapeStyle(hovering && isEnabled ? Theme.surfaceRaised : Theme.surface)
+            case .primary: AnyShapeStyle(theme.glowDiagonal)
+            case .danger: AnyShapeStyle(theme.danger)
+            case .secondary: AnyShapeStyle(hovering && isEnabled ? theme.surfaceRaised : theme.surface)
             }
         }
     }

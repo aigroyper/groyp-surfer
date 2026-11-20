@@ -95,6 +95,7 @@ struct AutofillSettings: View {
 
 /// Address-bar keywords such as `yt cats` (Chrome's Site search).
 struct SiteSearchSettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @State private var keyword = ""
     @State private var name = ""
@@ -108,10 +109,10 @@ struct SiteSearchSettings: View {
                 SettingsRow(title: search.name, detail: search.template) {
                     HStack(spacing: 10) {
                         Text(search.keyword)
-                            .font(.dataMono(TypeScale.footnote))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.dataMono(TypeScale.footnote))
+                            .foregroundStyle(theme.text)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                            .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                         Button("Remove") { settings.siteSearches.removeAll { $0.keyword == search.keyword } }
                             .buttonStyle(SettingsButtonStyle())
                     }
@@ -127,7 +128,7 @@ struct SiteSearchSettings: View {
                 }
                 if invalid {
                     Text("Use a keyword without spaces and an https address with %s.")
-                        .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.danger)
+                        .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                 }
                 if settings.siteSearches != SiteSearch.defaults {
                     Button("Restore Defaults") { settings.siteSearches = SiteSearch.defaults }

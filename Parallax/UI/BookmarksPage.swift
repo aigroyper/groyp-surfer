@@ -42,6 +42,7 @@ struct BookmarksPage: View {
 }
 
 private struct ManagerBody: View {
+    @Environment(\.theme) private var theme
     let store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
     let query: String
@@ -86,31 +87,31 @@ private struct ManagerBody: View {
         let children = bookmarks.children(of: folder)
         HStack {
             Text(bookmarks.title(ofFolder: folder))
-                .font(.ui(TypeScale.footnote, .semibold))
+                .font(theme.ui(TypeScale.footnote, .semibold))
                 .labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             Spacer()
             if !bookmarks.allBookmarks(in: folder).isEmpty {
                 Button("Open All") { store.openAll(inFolder: folder) }
                     .buttonStyle(.plain)
-                    .font(.ui(TypeScale.footnote, .medium))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.footnote, .medium))
+                    .foregroundStyle(theme.textSecondary)
             }
         }
         if children.isEmpty {
             VStack(spacing: 6) {
                 Text("This folder is empty.")
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.textSecondary)
                 Text("Drag bookmarks here, or use Add Folder and Add Page.")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
-            .background(Theme.cardShape.fill(Theme.surface))
-            .clipShape(Theme.cardShape)
-            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .background(theme.cardShape.fill(theme.surface))
+            .clipShape(theme.cardShape)
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: folder, at: nil) }
         } else {
             VStack(spacing: 0) {
@@ -123,12 +124,12 @@ private struct ManagerBody: View {
                     .dropDestination(for: String.self) { ids, _ in drop(ids, into: folder, at: index) }
                 }
             }
-            .background(Theme.cardShape.fill(Theme.surface))
-            .clipShape(Theme.cardShape)
-            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .background(theme.cardShape.fill(theme.surface))
+            .clipShape(theme.cardShape)
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
             Text("Drag rows to reorder them, or onto a folder on the left to move them. Right-click for more.")
-                .font(.ui(TypeScale.footnote))
-                .foregroundStyle(Theme.textTertiary)
+                .font(theme.ui(TypeScale.footnote))
+                .foregroundStyle(theme.textTertiary)
         }
     }
 
@@ -137,9 +138,9 @@ private struct ManagerBody: View {
     @ViewBuilder private var results: some View {
         let hits = bookmarks.browse(matching: query)
         Text("Search results")
-            .font(.ui(TypeScale.footnote, .semibold))
+            .font(theme.ui(TypeScale.footnote, .semibold))
             .labelCase(tracking: 1.2)
-            .foregroundStyle(Theme.textTertiary)
+            .foregroundStyle(theme.textTertiary)
         if hits.isEmpty {
             BrowserPageEmpty(symbol: .star, text: "No bookmarks match “\(query)”.")
         } else {
@@ -149,9 +150,9 @@ private struct ManagerBody: View {
                     ManagerRow(store: store, bookmarks: bookmarks, node: .bookmark(b), showsFolderPath: true) {}
                 }
             }
-            .background(Theme.cardShape.fill(Theme.surface))
-            .clipShape(Theme.cardShape)
-            .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+            .background(theme.cardShape.fill(theme.surface))
+            .clipShape(theme.cardShape)
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
         }
     }
 
@@ -175,6 +176,7 @@ private struct ManagerBody: View {
     // MARK: Rows
 
     private struct SidebarFolderRow: View {
+        @Environment(\.theme) private var theme
         let store: TabStore
         @ObservedObject var bookmarks: BookmarkStore
         let folder: BookmarkFolder
@@ -190,17 +192,17 @@ private struct ManagerBody: View {
                     Icon(folder.id == BookmarkFolder.barID ? .panelTop : (isSelected ? .folderFill : .folder), size: 14)
                         .frame(width: 16)
                     Text(folder.title)
-                        .font(.ui(TypeScale.body, isSelected ? .semibold : .regular))
+                        .font(theme.ui(TypeScale.body, isSelected ? .semibold : .regular))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(isSelected || hovering ? Theme.text : Theme.textSecondary)
+                .foregroundStyle(isSelected || hovering ? theme.text : theme.textSecondary)
                 .padding(.leading, 12 + CGFloat(depth) * 14)
                 .padding(.trailing, 8)
                 .frame(height: 32)
-                .background(Theme.controlShape.fill(targeted ? Theme.surfaceRaised : (isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))))
+                .background(theme.controlShape.fill(targeted ? theme.surfaceRaised : (isSelected ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear))))
                 .overlay(alignment: .leading) {
-                    if isSelected || targeted { Rectangle().fill(Theme.glow).frame(width: 2) }
+                    if isSelected || targeted { Rectangle().fill(theme.glow).frame(width: 2) }
                 }
                 .contentShape(Rectangle())
             }
@@ -229,6 +231,7 @@ private struct ManagerBody: View {
     }
 
     private struct ManagerRow: View {
+        @Environment(\.theme) private var theme
         let store: TabStore
         @ObservedObject var bookmarks: BookmarkStore
         let node: BookmarkNode
@@ -245,8 +248,8 @@ private struct ManagerBody: View {
                         case .folder: FolderIcon(size: 16)
                         }
                         Text(node.title)
-                            .font(.ui(TypeScale.body, .medium))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.body, .medium))
+                            .foregroundStyle(theme.text)
                             .lineLimit(1)
                             .layoutPriority(1)
                         detail
@@ -277,9 +280,9 @@ private struct ManagerBody: View {
                 .opacity(hovering ? 1 : 0)
                 .padding(.trailing, 10)
             }
-            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
             .overlay(alignment: .leading) {
-                if hovering { Rectangle().fill(Theme.glow).frame(width: 2) }
+                if hovering { Rectangle().fill(theme.glow).frame(width: 2) }
             }
             .onHover { hovering = $0 }
             .contextMenu { BookmarkContextItems(store: store, bookmarks: bookmarks, node: node) }
@@ -290,15 +293,15 @@ private struct ManagerBody: View {
             case .bookmark(let b):
                 Text(showsFolderPath ? "\(HostDisplay.string(for: b.url))  ·  \(bookmarks.title(ofFolder: b.folder))"
                                      : HostDisplay.string(for: b.url))
-                    .font(.dataMono(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             case .folder(let f):
                 let count = bookmarks.children(of: f.id).count
                 Text("\(count) item\(count == 1 ? "" : "s")")
-                    .font(.ui(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary)
             }
         }
 

@@ -5,6 +5,7 @@ import AppKit
 
 /// A full-tab browser page: title, search field and actions on top, a centered column below.
 struct BrowserPageFrame<Actions: View, Content: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     let searchPrompt: String
     @Binding var query: String
@@ -16,9 +17,9 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 Text(title)
-                    .font(.display(28))
+                    .font(theme.display(28))
                     .labelCase(tracking: 1.2)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .fixedSize()
                 Spacer(minLength: 12)
@@ -30,7 +31,7 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
             .padding(.top, 28)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) { content }
                     .frame(maxWidth: 860, alignment: .leading)
@@ -40,23 +41,23 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
             }
             .scrollIndicators(.automatic)
         }
-        .background(Theme.window)
+        .background(theme.window)
         .onAppear { searchFocused = true }
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
             Icon(.search, size: 14.5)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             TextField(searchPrompt, text: $query)
                 .textFieldStyle(.plain)
-                .font(.ui(TypeScale.body))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(TypeScale.body))
+                .foregroundStyle(theme.text)
                 .focused($searchFocused)
                 .onExitCommand { query = "" }
             if !query.isEmpty {
                 Button { query = "" } label: {
-                    Icon(.circleX, size: 14).foregroundStyle(Theme.textTertiary)
+                    Icon(.circleX, size: 14).foregroundStyle(theme.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
@@ -65,44 +66,46 @@ struct BrowserPageFrame<Actions: View, Content: View>: View {
         .padding(.horizontal, 12)
         .frame(minWidth: 180, maxWidth: 320)
         .frame(height: 32)
-        .background(Theme.controlShape.fill(searchFocused ? Theme.surface : Theme.surface.opacity(0.6)))
-        .overlay(Theme.controlShape.strokeBorder(searchFocused ? Theme.text.opacity(0.85) : Theme.stroke))
+        .background(theme.controlShape.fill(searchFocused ? theme.surface : theme.surface.opacity(0.6)))
+        .overlay(theme.controlShape.strokeBorder(searchFocused ? theme.text.opacity(0.85) : theme.stroke))
         .overlay { if searchFocused { CornerTicks().allowsHitTesting(false) } }
     }
 }
 
 /// A titled group of rows on a browser page (one day of history, for example).
 struct BrowserPageSection<Content: View>: View {
+    @Environment(\.theme) private var theme
     let title: String
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.ui(TypeScale.footnote, .semibold))
+                .font(theme.ui(TypeScale.footnote, .semibold))
                 .labelCase(tracking: 1.2)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.cardShape.fill(Theme.surface))
-                .clipShape(Theme.cardShape)
-                .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+                .background(theme.cardShape.fill(theme.surface))
+                .clipShape(theme.cardShape)
+                .overlay(theme.cardShape.strokeBorder(theme.stroke))
         }
     }
 }
 
 struct BrowserPageEmpty: View {
+    @Environment(\.theme) private var theme
     let symbol: Lucide
     let text: String
 
     var body: some View {
         VStack(spacing: 12) {
             Icon(symbol, size: 33.5)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             Text(text)
-                .font(.ui(TypeScale.callout))
-                .foregroundStyle(Theme.textSecondary)
+                .font(theme.ui(TypeScale.callout))
+                .foregroundStyle(theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 80)
@@ -116,12 +119,13 @@ struct BrowserPageRowStyle: ButtonStyle {
     }
 
     private struct Row: View {
+        @Environment(\.theme) private var theme
         let configuration: Configuration
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .background(Theme.controlShape.fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+                .background(theme.controlShape.fill(configuration.isPressed ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
                 .onHover { hovering = $0 }
         }
     }

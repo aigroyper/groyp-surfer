@@ -4,36 +4,38 @@ import AppKit
 /// Commands this task ran (with their output, live) and files it made (with Undo), newest first.
 /// Opened from the column header's terminal button; replaces the thread until closed.
 struct PanelActivityView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
+            VStack(alignment: .leading, spacing: theme.space.s) {
                 if panel.activity.isEmpty {
                     Text("Commands the assistant runs and files it makes in Computer mode show up here, with their output.")
-                        .font(.ui(TypeScale.body))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.body))
+                        .foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, Theme.Space.s)
+                        .padding(.top, theme.space.s)
                 } else {
                     ForEach(panel.activity.reversed()) { item in
                         PanelActivityRow(panel: panel, item: item)
                     }
                     Text("Files it made can be undone. Commands can’t: what a command changed stays changed.")
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, Theme.Space.xs)
+                        .padding(.top, theme.space.xs)
                 }
             }
-            .padding(.horizontal, Theme.Space.l)
-            .padding(.vertical, Theme.Space.s)
+            .padding(.horizontal, theme.space.l)
+            .padding(.vertical, theme.space.s)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
 private struct PanelActivityRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
     let item: AssistantActivity
     @State private var expanded: Bool?
@@ -41,27 +43,27 @@ private struct PanelActivityRow: View {
     private var isOpen: Bool { expanded ?? (item.state == .running || item.state == .failed) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.space.s) {
             HStack(alignment: .top, spacing: 10) {
                 Icon(item.kind == .command ? .terminal : .fileText, size: 16)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .frame(width: 18, height: 18)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
-                        .font(item.kind == .command ? .dataMono(TypeScale.footnote) : .ui(TypeScale.callout, .medium))
-                        .foregroundStyle(item.state == .undone ? Theme.textTertiary : Theme.text)
+                        .font(item.kind == .command ? theme.dataMono(TypeScale.footnote) : theme.ui(TypeScale.callout, .medium))
+                        .foregroundStyle(item.state == .undone ? theme.textTertiary : theme.text)
                         .strikethrough(item.state == .undone)
                         .lineLimit(isOpen ? 8 : 2)
                         .textSelection(.enabled)
                     HStack(spacing: 6) {
                         stateMark
                         Text(statusText)
-                            .font(.ui(TypeScale.caption))
+                            .font(theme.ui(TypeScale.caption))
                             .foregroundStyle(statusColor)
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: Theme.Space.xs)
+                Spacer(minLength: theme.space.xs)
                 trailing
             }
             if item.kind == .command && isOpen {
@@ -69,14 +71,14 @@ private struct PanelActivityRow: View {
             }
             if !item.undoError.isEmpty && item.kind == .file {
                 Text(item.undoError)
-                    .font(.ui(TypeScale.caption))
-                    .foregroundStyle(Theme.danger)
+                    .font(theme.ui(TypeScale.caption))
+                    .foregroundStyle(theme.danger)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.cardShape.fill(Theme.surfaceRaised))
-        .overlay(Theme.cardShape.strokeBorder(Theme.stroke))
+        .background(theme.cardShape.fill(theme.surfaceRaised))
+        .overlay(theme.cardShape.strokeBorder(theme.stroke))
     }
 
     @ViewBuilder private var trailing: some View {
@@ -95,11 +97,11 @@ private struct PanelActivityRow: View {
                             Icon(.undo, size: 12)
                             Text("Undo")
                         }
-                        .font(.ui(TypeScale.footnote, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.footnote, .medium))
+                        .foregroundStyle(theme.text)
                         .padding(.horizontal, 8)
                         .frame(height: 24)
-                        .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                        .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -113,8 +115,8 @@ private struct PanelActivityRow: View {
         ScrollViewReader { proxy in
             ScrollView {
                 Text(item.output.isEmpty ? (item.state == .running ? "Waiting for output…" : "No output") : item.output)
-                    .font(.dataMono(TypeScale.caption))
-                    .foregroundStyle(item.output.isEmpty ? Theme.textTertiary : Theme.textSecondary)
+                    .font(theme.dataMono(TypeScale.caption))
+                    .foregroundStyle(item.output.isEmpty ? theme.textTertiary : theme.textSecondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
@@ -122,8 +124,8 @@ private struct PanelActivityRow: View {
             }
             .frame(maxHeight: 220)
             .fixedSize(horizontal: false, vertical: true)
-            .background(Theme.controlShape.fill(Theme.window))
-            .overlay(Theme.controlShape.strokeBorder(Theme.stroke))
+            .background(theme.controlShape.fill(theme.window))
+            .overlay(theme.controlShape.strokeBorder(theme.stroke))
             .onChange(of: item.output) { _, _ in
                 if item.state == .running { proxy.scrollTo("end", anchor: .bottom) }
             }
@@ -133,15 +135,15 @@ private struct PanelActivityRow: View {
     @ViewBuilder private var stateMark: some View {
         switch item.state {
         case .running: ProgressView().controlSize(.mini).frame(width: 12, height: 12)
-        case .done: Icon(.check, size: 11).foregroundStyle(Theme.success)
-        case .failed: Icon(.x, size: 11).foregroundStyle(Theme.danger)
-        case .stopped: Icon(.squareFill, size: 9).foregroundStyle(Theme.textTertiary)
-        case .undone: Icon(.undo, size: 11).foregroundStyle(Theme.textTertiary)
+        case .done: Icon(.check, size: 11).foregroundStyle(theme.success)
+        case .failed: Icon(.x, size: 11).foregroundStyle(theme.danger)
+        case .stopped: Icon(.squareFill, size: 9).foregroundStyle(theme.textTertiary)
+        case .undone: Icon(.undo, size: 11).foregroundStyle(theme.textTertiary)
         }
     }
 
     private var statusColor: Color {
-        item.state == .failed ? Theme.danger : Theme.textTertiary
+        item.state == .failed ? theme.danger : theme.textTertiary
     }
 
     private var statusText: String {

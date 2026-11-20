@@ -42,13 +42,14 @@ enum SettingsModal: Identifiable {
 
 /// Settings, drawn inside the browser window over the page (cog button or ⌘,).
 struct SettingsPage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var modal: SettingsModal?
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle().fill(Theme.stroke).frame(width: 1)
+            Rectangle().fill(theme.stroke).frame(width: 1)
             VStack(spacing: 0) {
                 // Sibling of the scroll view, not an overlay on it. The page
                 // scroll view is an AppKit view and takes clicks drawn over it,
@@ -65,13 +66,13 @@ struct SettingsPage: View {
                     VStack(alignment: .leading, spacing: 28) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(store.settingsTab.title)
-                                .font(.display(28))
+                                .font(theme.display(28))
                                 .labelCase(tracking: 1.2)
-                                .foregroundStyle(Theme.text)
+                                .foregroundStyle(theme.text)
                             if let profiles = store.app?.profiles, profiles.profiles.count > 1 {
                                 Text("Settings for the \(store.ownerProfile.label) profile. Tab restore, tab sleeping and the assistant setup apply to every profile.")
-                                    .font(.ui(TypeScale.footnote))
-                                    .foregroundStyle(Theme.textTertiary)
+                                    .font(theme.ui(TypeScale.footnote))
+                                    .foregroundStyle(theme.textTertiary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -94,7 +95,7 @@ struct SettingsPage: View {
                 .scrollIndicators(.automatic)
             }
         }
-        .background(Theme.window)
+        .background(theme.window)
         .overlay { modalLayer }
         .background {
             // Esc closes the open dialog first, then the settings page.
@@ -112,9 +113,9 @@ struct SettingsPage: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Settings")
-                .font(.ui(TypeScale.caption, .semibold))
+                .font(theme.ui(TypeScale.caption, .semibold))
                 .labelCase(tracking: 1.4)
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             ForEach(SettingsTab.allCases) { tab in
@@ -122,15 +123,15 @@ struct SettingsPage: View {
             }
             Spacer()
             Text(verbatim: "PARALLAX \(Self.version)")
-                .font(.dataMono(TypeScale.caption))
-                .foregroundStyle(Theme.textTertiary)
+                .font(theme.dataMono(TypeScale.caption))
+                .foregroundStyle(theme.textTertiary)
                 .padding(.horizontal, 12)
         }
         .padding(.vertical, 28)
         .padding(.horizontal, 12)
         .frame(width: 220, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.chrome)
+        .background(theme.chrome)
     }
 
     static var version: String {
@@ -150,7 +151,7 @@ struct SettingsPage: View {
                     switch modal {
                     case .message(let title, let text):
                         ModalCard(title: title) {
-                            Text(text).font(.ui(TypeScale.body)).foregroundStyle(Theme.textSecondary)
+                            Text(text).font(theme.ui(TypeScale.body)).foregroundStyle(theme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Spacer()
@@ -161,7 +162,7 @@ struct SettingsPage: View {
                         }
                     case .confirm(_, let title, let text, let confirm, let perform):
                         ModalCard(title: title) {
-                            Text(text).font(.ui(TypeScale.body)).foregroundStyle(Theme.textSecondary)
+                            Text(text).font(theme.ui(TypeScale.body)).foregroundStyle(theme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
                                 Spacer()
@@ -182,6 +183,7 @@ struct SettingsPage: View {
 }
 
 struct SidebarItem: View {
+    @Environment(\.theme) private var theme
     let tab: SettingsTab
     let isSelected: Bool
     let action: () -> Void
@@ -192,15 +194,15 @@ struct SidebarItem: View {
             HStack(spacing: 10) {
                 Icon(tab.symbol, size: 14.5)
                     .frame(width: 16)
-                Text(tab.title).font(.ui(TypeScale.body, isSelected ? .semibold : .regular))
+                Text(tab.title).font(theme.ui(TypeScale.body, isSelected ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(isSelected ? Theme.text : (hovering ? Theme.text : Theme.textSecondary))
+            .foregroundStyle(isSelected ? theme.text : (hovering ? theme.text : theme.textSecondary))
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(Theme.controlShape.fill(isSelected ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+            .background(theme.controlShape.fill(isSelected ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
             .overlay(alignment: .leading) {
-                if isSelected { Rectangle().fill(Theme.glow).frame(width: 2) }
+                if isSelected { Rectangle().fill(theme.glow).frame(width: 2) }
             }
             .contentShape(Rectangle())
         }

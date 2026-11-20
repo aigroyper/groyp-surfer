@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ToolbarView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject var downloads: DownloadManager
@@ -54,8 +55,8 @@ struct ToolbarView: View {
                 .padding(.leading, 2)
         }
         .padding(.horizontal, 10)
-        .frame(height: Theme.toolbarHeight)
-        .background(Theme.chrome)
+        .frame(height: theme.toolbarHeight)
+        .background(theme.chrome)
         .overlay(alignment: .bottom) {
             LoadingLine(progress: tab.progress, isLoading: tab.isLoading && !tab.mainFramePainted)
         }
@@ -64,6 +65,7 @@ struct ToolbarView: View {
 
 /// Shown while the page shares the screen or a window. Click to stop, as in Chrome.
 private struct StopSharingButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var tab: BrowserTab
     @State private var hovering = false
 
@@ -73,12 +75,12 @@ private struct StopSharingButton: View {
         } label: {
             HStack(spacing: 5) {
                 Icon(.monitorUp, size: 13)
-                Text("Stop sharing").font(.ui(TypeScale.footnote, .semibold))
+                Text("Stop sharing").font(theme.ui(TypeScale.footnote, .semibold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Theme.controlShape.fill(Theme.danger.opacity(hovering ? 1 : 0.85)))
+            .background(theme.controlShape.fill(theme.danger.opacity(hovering ? 1 : 0.85)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -91,8 +93,9 @@ private struct StopSharingButton: View {
 
 /// A short vertical hairline between toolbar button groups.
 private struct ToolbarDivider: View {
+    @Environment(\.theme) private var theme
     var body: some View {
-        Rectangle().fill(Theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 4)
+        Rectangle().fill(theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 4)
     }
 }
 
@@ -122,15 +125,16 @@ private struct BookmarkButton: View {
 
 /// Thin glowing progress line along the bottom edge of the toolbar.
 private struct LoadingLine: View {
+    @Environment(\.theme) private var theme
     let progress: Double
     let isLoading: Bool
 
     var body: some View {
         GeometryReader { geo in
             Rectangle()
-                .fill(Theme.glow)
+                .fill(theme.glow)
                 .frame(width: max(0, geo.size.width * progress), height: 2)
-                .shadow(color: Theme.accentInkMuted.opacity(0.4), radius: 3)
+                .shadow(color: theme.accentInkMuted.opacity(0.4), radius: 3)
                 .opacity(isLoading ? 1 : 0)
                 .animation(.easeOut(duration: 0.25), value: progress)
                 .animation(.easeOut(duration: 0.4).delay(isLoading ? 0 : 0.2), value: isLoading)
@@ -141,6 +145,7 @@ private struct LoadingLine: View {
 }
 
 struct AddressBar: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @State private var text = ""
@@ -154,7 +159,7 @@ struct AddressBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if let page = store.internalPage, !(focused && text != displayText) {
-                Icon(page.symbol, size: 15).foregroundStyle(Theme.textSecondary)
+                Icon(page.symbol, size: 15).foregroundStyle(theme.textSecondary)
                     .frame(width: 16)
                     .help("Parallax page")
             } else if showsLeadingIcon {
@@ -163,8 +168,8 @@ struct AddressBar: View {
             }
             TextField("Search or enter an address", text: $text)
                 .textFieldStyle(.plain)
-                .font(.dataMono(TypeScale.callout))
-                .foregroundStyle(Theme.text)
+                .font(theme.dataMono(TypeScale.callout))
+                .foregroundStyle(theme.text)
                 .focused($focused)
                 .onSubmit(submit)
                 .onKeyPress(.downArrow) { moveSuggestion(1); return .handled }
@@ -181,22 +186,22 @@ struct AddressBar: View {
             if focused, let hint = submitHint {
                 Text(hint)
                     .spaceLabel(9.5, tracking: 1.6)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .overlay(Theme.controlShape.strokeBorder(Theme.strokeStrong))
+                    .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
                     .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: Theme.fieldHeight)
+        .frame(height: theme.fieldHeight)
         // Reads as plain text (site icon and host) until hovered; a soft field while editing.
         .background(
-            Theme.cardShape
-                .fill(focused ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear))
+            theme.cardShape
+                .fill(focused ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear))
         )
         .overlay(
-            Theme.cardShape
-                .strokeBorder(focused ? Theme.strokeStrong : .clear, lineWidth: 1)
+            theme.cardShape
+                .strokeBorder(focused ? theme.strokeStrong : .clear, lineWidth: 1)
         )
         .overlay { if focused { CornerTicks().allowsHitTesting(false) } }
         .contentShape(Rectangle())
@@ -326,12 +331,12 @@ struct AddressBar: View {
     @ViewBuilder private var leadingIcon: some View {
         if focused && text != displayText {
             if siteSearch != nil {
-                Icon(.search, size: 15).foregroundStyle(Theme.text)
+                Icon(.search, size: 15).foregroundStyle(theme.text)
             } else {
             switch classification {
-            case .prompt: Icon(.search, size: 15).foregroundStyle(Theme.textTertiary)
-            case .navigate: Icon(.globe, size: 15).foregroundStyle(Theme.textSecondary)
-            case .rejected: Icon(.hand, size: 15).foregroundStyle(Theme.danger)
+            case .prompt: Icon(.search, size: 15).foregroundStyle(theme.textTertiary)
+            case .navigate: Icon(.globe, size: 15).foregroundStyle(theme.textSecondary)
+            case .rejected: Icon(.hand, size: 15).foregroundStyle(theme.danger)
             case .empty: EmptyView()
             }
             }
@@ -339,10 +344,10 @@ struct AddressBar: View {
             if SiteHost.key(for: url) != nil {
                 SiteInfoButton(store: store, tab: tab, url: url)
             } else if tab.loadError?.isSecurityError == true {
-                Icon(.shieldOff, size: 15).foregroundStyle(Theme.danger)
+                Icon(.shieldOff, size: 15).foregroundStyle(theme.danger)
                     .help("Connection blocked")
             } else {
-                Icon(.globe, size: 15).foregroundStyle(Theme.textSecondary)
+                Icon(.globe, size: 15).foregroundStyle(theme.textSecondary)
             }
         }
     }
@@ -350,12 +355,13 @@ struct AddressBar: View {
 
 /// Small HUD brackets just outside each corner of a focused field.
 struct CornerTicks: View {
+    @Environment(\.theme) private var theme
     var length: CGFloat = 6
     var inset: CGFloat = -3
 
     var body: some View {
         // Corner brackets belong to the square look; rounded themes skip them.
-        if Theme.Radius.base == 0 { ticks }
+        if theme.radius.base == 0 { ticks }
     }
 
     private var ticks: some View {
@@ -367,7 +373,7 @@ struct CornerTicks: View {
                 p.move(to: CGPoint(x: w - i, y: h - i - l)); p.addLine(to: CGPoint(x: w - i, y: h - i)); p.addLine(to: CGPoint(x: w - i - l, y: h - i))
                 p.move(to: CGPoint(x: i + l, y: h - i)); p.addLine(to: CGPoint(x: i, y: h - i)); p.addLine(to: CGPoint(x: i, y: h - i - l))
             }
-            .stroke(Theme.text, lineWidth: 1)
+            .stroke(theme.text, lineWidth: 1)
         }
         .accessibilityHidden(true)
     }

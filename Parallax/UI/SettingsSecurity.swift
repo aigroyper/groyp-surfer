@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings ▸ Advanced security measures: opt-in switches that make some sites stop working
 /// in exchange for less exposure. Everything here is off until turned on. Per profile.
 struct SecuritySettings: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject private var downloads: DownloadManager
@@ -15,8 +16,8 @@ struct SecuritySettings: View {
 
     var body: some View {
         Text("Stricter protections for this profile. Each one can stop parts of some sites from working, so they are all off until you turn them on. When one blocks something, a short message says so.")
-            .font(.ui(TypeScale.footnote))
-            .foregroundStyle(Theme.textSecondary)
+            .font(theme.ui(TypeScale.footnote))
+            .foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
 
         SettingsCard(title: "Downloads",
@@ -81,27 +82,28 @@ struct SecuritySettings: View {
 
 /// Shown at the top of the downloads popup and page while downloads are blocked.
 struct DownloadsBlockedBanner: View {
+    @Environment(\.theme) private var theme
     let openSettings: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Icon(.ban, size: 16).foregroundStyle(Theme.danger).frame(width: 22)
+            Icon(.ban, size: 16).foregroundStyle(theme.danger).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Downloads are blocked")
-                    .font(.ui(TypeScale.footnote, .semibold)).foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.text)
                 Text("Turned off in Advanced security measures. Nothing will be saved from the web until you turn it back on.")
-                    .font(.ui(11)).foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(11)).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Open Settings", action: openSettings)
                     .buttonStyle(.plain)
-                    .font(.ui(11, .medium))
-                    .foregroundStyle(Theme.accentInkMuted)
+                    .font(theme.ui(11, .medium))
+                    .foregroundStyle(theme.accentInkMuted)
                     .padding(.top, 2)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Theme.surfaceRaised)
+        .background(theme.surfaceRaised)
         .accessibilityElement(children: .combine)
     }
 }

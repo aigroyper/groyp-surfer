@@ -4,6 +4,7 @@ import WebKit
 /// Button at the left of the address bar. Opens the site info panel: connection,
 /// per-site permissions, cookies and site data, and a link to Sites in Settings.
 struct SiteInfoButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     let url: URL
@@ -20,7 +21,7 @@ struct SiteInfoButton: View {
             icon
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 22, height: 22)
-                .background(Theme.controlShape.fill(hovering || showing ? Theme.surfaceRaised : .clear))
+                .background(theme.controlShape.fill(hovering || showing ? theme.surfaceRaised : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -39,22 +40,23 @@ struct SiteInfoButton: View {
     @ViewBuilder private var icon: some View {
         switch connection {
         case .blocked:
-            Icon(.shieldOff, size: 15).foregroundStyle(Theme.danger)
+            Icon(.shieldOff, size: 15).foregroundStyle(theme.danger)
         case .insecure:
-            Icon(.triangleAlert, size: 15).foregroundStyle(Theme.warning)
+            Icon(.triangleAlert, size: 15).foregroundStyle(theme.warning)
         case .mixed:
-            Icon(.lockOpen, size: 15).foregroundStyle(Theme.warning)
+            Icon(.lockOpen, size: 15).foregroundStyle(theme.warning)
         case .secure, .local:
             if GrokLink.isGrok(url) {
-                Icon(.sparkles, size: 15).foregroundStyle(Theme.glowDiagonal)
+                Icon(.sparkles, size: 15).foregroundStyle(theme.glowDiagonal)
             } else {
-                Icon(.slidersHorizontal, size: 15).foregroundStyle(hovering || showing ? Theme.text : Theme.textSecondary)
+                Icon(.slidersHorizontal, size: 15).foregroundStyle(hovering || showing ? theme.text : theme.textSecondary)
             }
         }
     }
 }
 
 struct SiteInfoPanel: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject var sites: SiteSettingsStore
@@ -74,17 +76,17 @@ struct SiteInfoPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             connectionSection
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             adsSection
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             permissionsSection
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             dataSection
         }
         .frame(width: 340)
-        .background(Theme.surface)
+        .background(theme.surface)
         .onAppear {
             certificate = CertificateSummary.of(tab.webView)
             countCookies()
@@ -96,8 +98,8 @@ struct SiteInfoPanel: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text(host)
-                .font(.dataMono(TypeScale.callout, .semibold))
-                .foregroundStyle(Theme.text)
+                .font(theme.dataMono(TypeScale.callout, .semibold))
+                .foregroundStyle(theme.text)
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
             Spacer(minLength: 8)
@@ -113,14 +115,14 @@ struct SiteInfoPanel: View {
             Button { withAnimation(.easeOut(duration: 0.15)) { showsConnection.toggle() } } label: {
                 HStack(spacing: 10) {
                     Icon(connection.symbol)
-                        .foregroundStyle(connection.isWarning ? (connection == .blocked ? Theme.danger : Theme.warning) : Theme.textSecondary)
+                        .foregroundStyle(connection.isWarning ? (connection == .blocked ? theme.danger : theme.warning) : theme.textSecondary)
                         .frame(width: 18)
                     Text(connection.title)
-                        .font(.ui(TypeScale.body, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.body, .medium))
+                        .foregroundStyle(theme.text)
                     Spacer()
                     Icon(.chevronRight, size: 12)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                         .rotationEffect(.degrees(showsConnection ? 90 : 0))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -130,8 +132,8 @@ struct SiteInfoPanel: View {
             if showsConnection {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(connection.detail)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let certificate, connection == .secure || connection == .mixed {
                         detailLine("Issued to", certificate.issuedTo)
@@ -147,9 +149,9 @@ struct SiteInfoPanel: View {
 
     private func detailLine(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).spaceLabel(9.5, tracking: 1.2).foregroundStyle(Theme.textTertiary)
+            Text(label).spaceLabel(9.5, tracking: 1.2).foregroundStyle(theme.textTertiary)
                 .frame(width: 66, alignment: .leading)
-            Text(value).font(.dataMono(TypeScale.caption)).foregroundStyle(Theme.text)
+            Text(value).font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.text)
                 .lineLimit(2).textSelection(.enabled)
         }
     }
@@ -203,7 +205,7 @@ struct SiteInfoPanel: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .font(.ui(TypeScale.footnote))
+                    .font(theme.ui(TypeScale.footnote))
                     .accessibilityLabel("\(row.title): \(row.choice(in: policy).label)")
                 }
             }
@@ -225,7 +227,7 @@ struct SiteInfoPanel: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .font(.ui(TypeScale.footnote))
+                .font(theme.ui(TypeScale.footnote))
                 .accessibilityLabel("Autoplay with sound: \(autoplayLabel(policy.autoplay))")
             }
             rowLayout(symbol: .code, title: "JavaScript",
@@ -306,8 +308,8 @@ struct SiteInfoPanel: View {
             if confirmingClear {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Clear cookies and cache for \(host) in \(store.profile.label)? You may be signed out. Saved passwords stay.")
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()
@@ -329,11 +331,11 @@ struct SiteInfoPanel: View {
                 store.showSettings(.general)
             } label: {
                 HStack(spacing: 10) {
-                    Icon(.settings).foregroundStyle(Theme.textSecondary).frame(width: 18)
-                    Text("Site settings").font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
+                    Icon(.settings).foregroundStyle(theme.textSecondary).frame(width: 18)
+                    Text("Site settings").font(theme.ui(TypeScale.body, .medium)).foregroundStyle(theme.text)
                     Spacer()
                     Icon(.externalLink, size: 14.5)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .contentShape(Rectangle())
@@ -373,18 +375,18 @@ struct SiteInfoPanel: View {
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .spaceLabel(9.5, tracking: 1.6)
-            .foregroundStyle(Theme.textTertiary)
+            .foregroundStyle(theme.textTertiary)
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
     }
 
     private func rowLayout<Trailing: View>(symbol: Lucide, title: String, detail: String? = nil,
                                            @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(spacing: 10) {
-            Icon(symbol).foregroundStyle(Theme.textSecondary).frame(width: 18)
+            Icon(symbol).foregroundStyle(theme.textSecondary).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.ui(TypeScale.body, .medium)).foregroundStyle(Theme.text)
+                Text(title).font(theme.ui(TypeScale.body, .medium)).foregroundStyle(theme.text)
                 if let detail {
-                    Text(detail).font(.ui(TypeScale.caption)).foregroundStyle(Theme.textSecondary)
+                    Text(detail).font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -402,12 +404,13 @@ private struct SiteInfoRowStyle: ButtonStyle {
     }
 
     private struct Row: View {
+        @Environment(\.theme) private var theme
         let configuration: Configuration
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .background(Theme.controlShape.fill(configuration.isPressed ? Theme.surfaceRaised : (hovering ? Theme.surfaceHover : .clear)))
+                .background(theme.controlShape.fill(configuration.isPressed ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
                 .onHover { hovering = $0 }
         }
     }

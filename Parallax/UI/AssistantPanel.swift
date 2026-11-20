@@ -8,6 +8,7 @@ import AppKit
 /// `PanelTranscriptView` (the conversation), `PanelComposer` (the message box),
 /// `ComposerField` (the AppKit text view behind it) and `PanelStyles` (shared controls).
 struct AssistantPanel: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject private var panel: AssistantSession
@@ -80,8 +81,8 @@ struct AssistantPanel: View {
         column
             // Pinned to the card's width, so no row inside can push the card past its edge.
             .frame(width: cardWidth)
-            .clipShape(Theme.panelShape)
-            .overlay(Theme.panelShape.strokeBorder(edgeDragging ? Theme.strokeStrong : Theme.stroke)
+            .clipShape(theme.panelShape)
+            .overlay(theme.panelShape.strokeBorder(edgeDragging ? theme.strokeStrong : theme.stroke)
                 .allowsHitTesting(false))
     }
 
@@ -105,7 +106,7 @@ struct AssistantPanel: View {
         .overlay(alignment: .leading) {
             // A short grip centered in the gap, shown while the edge is hovered or dragged.
             Capsule()
-                .fill(edgeDragging ? Theme.accentInk : Theme.textSecondary.opacity(0.55))
+                .fill(edgeDragging ? theme.accentInk : theme.textSecondary.opacity(0.55))
                 .frame(width: 4, height: 36)
                 .offset(x: (Self.inset - 4) / 2)
                 .opacity(edgeHovered || edgeDragging ? 1 : 0)
@@ -136,13 +137,13 @@ struct AssistantPanel: View {
                     conversation
                 }
                 PanelComposer(store: store, settings: store.settings, panel: panel, tab: tab, open: open)
-                    .padding(.horizontal, Theme.Space.l)
-                    .padding(.bottom, Theme.Space.l)
-                    .padding(.top, Theme.Space.s)
+                    .padding(.horizontal, theme.space.l)
+                    .padding(.bottom, theme.space.l)
+                    .padding(.top, theme.space.s)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.chrome)
+        .background(theme.chrome)
         .onChange(of: showingHistory) { _, _ in panel.openMenu = nil }
         .onChange(of: open) { _, isOpen in if !isOpen { panel.openMenu = nil } }
     }
@@ -152,15 +153,15 @@ struct AssistantPanel: View {
     /// Comet keeps the top of the column bare: threads (⋯) on the right, and here a new-thread
     /// button once there is a thread to leave. The toolbar's Assistant button closes the column.
     private var header: some View {
-        HStack(spacing: Theme.Space.xs) {
+        HStack(spacing: theme.space.xs) {
             if showingActivity && !showingHistory {
                 Button { showingActivity = false } label: {
                     HStack(spacing: 6) {
                         Icon(.chevronLeft, size: 16)
                         Text("Commands and files")
-                            .font(.ui(TypeScale.callout, .medium))
+                            .font(theme.ui(TypeScale.callout, .medium))
                     }
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -171,15 +172,15 @@ struct AssistantPanel: View {
                     HStack(spacing: 6) {
                         Icon(.chevronLeft, size: 16)
                         Text("Threads")
-                            .font(.ui(TypeScale.callout, .medium))
+                            .font(theme.ui(TypeScale.callout, .medium))
                     }
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Back to thread")
             }
-            Spacer(minLength: Theme.Space.s)
+            Spacer(minLength: theme.space.s)
             if connected {
                 if !showingHistory {
                     PanelActivityButton(panel: panel, active: showingActivity) { showingActivity.toggle() }
@@ -199,9 +200,9 @@ struct AssistantPanel: View {
                                     copyThread: hasReplies ? { copyThread() } : nil)
             }
         }
-        .padding(.leading, Theme.Space.l)
-        .padding(.trailing, Theme.Space.m)
-        .padding(.top, Theme.Space.s)
+        .padding(.leading, theme.space.l)
+        .padding(.trailing, theme.space.m)
+        .padding(.top, theme.space.s)
         .frame(height: 56)
     }
 
@@ -239,6 +240,7 @@ struct AssistantPanel: View {
 
 /// Saved threads, newest first. Replaces the thread until one is opened (⋯ ▸ View all).
 private struct PanelHistoryView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var panel: AssistantSession
     let close: () -> Void
@@ -248,10 +250,10 @@ private struct PanelHistoryView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if settings.assistantChats.isEmpty {
                     Text("Threads you have with the assistant show up here.")
-                        .font(.ui(TypeScale.body))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.body))
+                        .foregroundStyle(theme.textTertiary)
                         .padding(.horizontal, 12)
-                        .padding(.top, Theme.Space.s)
+                        .padding(.top, theme.space.s)
                 }
                 ForEach(settings.assistantChats) { chat in
                     PanelChatRow(chat: chat) {
@@ -264,8 +266,8 @@ private struct PanelHistoryView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.Space.s)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.horizontal, theme.space.s)
+            .padding(.vertical, theme.space.xs)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -273,6 +275,7 @@ private struct PanelHistoryView: View {
 
 /// An uppercase label, a hairline to the edge, and an optional two-digit count — the start page's section voice.
 struct PanelSectionRule: View {
+    @Environment(\.theme) private var theme
     let title: String
     var count: Int?
 
@@ -280,14 +283,14 @@ struct PanelSectionRule: View {
         HStack(spacing: 10) {
             Text(title)
                 .spaceLabel(9.5, tracking: 2.2)
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .fixedSize()
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             if let count {
                 Text(String(format: "%02d", count))
-                    .font(.dataMono(9.5))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(9.5))
+                    .foregroundStyle(theme.textTertiary)
             }
         }
     }
@@ -295,6 +298,7 @@ struct PanelSectionRule: View {
 
 /// A saved thread: its title, then which assistant and when.
 private struct PanelChatRow: View {
+    @Environment(\.theme) private var theme
     let chat: AssistantChat
     let action: () -> Void
     @State private var hovering = false
@@ -313,18 +317,18 @@ private struct PanelChatRow: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(chat.title)
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                 Text("\(backendName) · \(Self.relative.localizedString(for: chat.updated, relativeTo: Date()))")
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.cardShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .background(theme.cardShape.fill(hovering ? theme.surfaceHover : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -335,6 +339,7 @@ private struct PanelChatRow: View {
 
 /// The header's terminal button: commands and files this task made. A dot while a command runs.
 struct PanelActivityButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var panel: AssistantSession
     let active: Bool
     let action: () -> Void
@@ -344,16 +349,16 @@ struct PanelActivityButton: View {
             .overlay(alignment: .topTrailing) {
                 if !panel.activity.isEmpty {
                     Text("\(panel.activity.count)")
-                        .font(.dataMono(8.5))
-                        .foregroundStyle(Theme.window)
+                        .font(theme.dataMono(8.5))
+                        .foregroundStyle(theme.window)
                         .padding(.horizontal, 3)
                         .frame(minWidth: 13, minHeight: 13)
-                        .background(Rectangle().fill(panel.runningCommands > 0 ? Theme.warning : Theme.text))
+                        .background(Rectangle().fill(panel.runningCommands > 0 ? theme.warning : theme.text))
                         .offset(x: -3, y: 4)
                         .allowsHitTesting(false)
                 }
             }
-            .background(active ? Theme.controlShape.fill(Theme.surfaceHover) : nil)
+            .background(active ? theme.controlShape.fill(theme.surfaceHover) : nil)
     }
 
     private var help: String {

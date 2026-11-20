@@ -4,6 +4,7 @@ import AppKit
 /// The local new-tab page: an optional assistant prompt and the user's shortcut tiles
 /// (Settings ▸ New Tab). Rendered natively, no web content.
 struct StartPageView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @State private var prompt = ""
@@ -61,7 +62,7 @@ struct StartPageView: View {
 
     /// Over a backdrop, use the palette whose text reads on it: dark ink on a pale backdrop, light ink otherwise.
     private var inkScheme: ColorScheme? {
-        let bg = Theme.spec.background
+        let bg = theme.spec.background
         switch bg.kind {
         case .none: return nil
         case .image: return .dark
@@ -76,15 +77,15 @@ struct StartPageView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 18) {
             Text("PARALLAX")
-                .font(.wordmark(19))
+                .font(theme.wordmark(19))
                 .tracking(7)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
             Spacer(minLength: 12)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(Self.clock(context.date))
-                    .font(.dataMono(10.5))
+                    .font(theme.dataMono(10.5))
                     .tracking(1.2)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .monospacedDigit()
             }
         }
@@ -102,9 +103,9 @@ struct StartPageView: View {
     private var hero: some View {
         VStack(spacing: 0) {
             Text("Where to next?")
-                .font(.display(40))
+                .font(theme.display(40))
                 .labelCase(tracking: 6)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -116,12 +117,12 @@ struct StartPageView: View {
                     .padding(.top, 34)
                 Text("Answers in the assistant column  ·  ⌘L for the address bar")
                     .spaceLabel(9.5, tracking: 1.4, weight: .medium)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .padding(.top, 14)
             } else {
                 Text("Press ⌘L to search or enter an address")
                     .spaceLabel(10, tracking: 1.6, weight: .medium)
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(theme.textTertiary)
                     .padding(.top, 28)
             }
         }
@@ -136,8 +137,8 @@ struct StartPageView: View {
         HStack(spacing: 14) {
             TextField(promptPlaceholder, text: $prompt)
                 .textFieldStyle(.plain)
-                .font(.ui(16))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(16))
+                .foregroundStyle(theme.text)
                 .focused($promptFocused)
                 .onSubmit(send)
             Button(action: send) {
@@ -154,11 +155,11 @@ struct StartPageView: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .frame(height: 56)
-        .background(Theme.cardShape.fill(Theme.window.opacity(0.65)))
-        .background(.ultraThinMaterial.opacity(0.4), in: Theme.cardShape)
+        .background(theme.cardShape.fill(theme.window.opacity(0.65)))
+        .background(.ultraThinMaterial.opacity(0.4), in: theme.cardShape)
         .overlay(
-            Theme.cardShape
-                .strokeBorder(promptFocused ? Theme.text.opacity(0.85) : Theme.strokeStrong, lineWidth: 1)
+            theme.cardShape
+                .strokeBorder(promptFocused ? theme.text.opacity(0.85) : theme.strokeStrong, lineWidth: 1)
         )
         .overlay { if promptFocused { CornerTicks(length: 8, inset: -5).allowsHitTesting(false) } }
         .contentShape(Rectangle())
@@ -173,11 +174,11 @@ struct StartPageView: View {
             HStack(spacing: 12) {
                 Text("Destinations")
                     .spaceLabel(10, tracking: 2.6)
-                    .foregroundStyle(Theme.textSecondary)
-                Rectangle().fill(Theme.stroke).frame(height: 1)
+                    .foregroundStyle(theme.textSecondary)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                 Text(String(format: "%02d", settings.startShortcuts.count))
-                    .font(.dataMono(10))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.dataMono(10))
+                    .foregroundStyle(theme.textTertiary)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 3),
                       spacing: 12) {
@@ -327,17 +328,18 @@ struct StartPageView: View {
 
 /// Icon and tint for a shortcut: hand-drawn for the built-in sites, a monogram otherwise.
 private struct ShortcutGlyph: View {
+    @Environment(\.theme) private var theme
     let shortcut: StartShortcut
 
     var tint: Color {
-        if shortcut.usesAFMark { return Theme.text }
+        if shortcut.usesAFMark { return theme.text }
         switch shortcut.id {
-        case "x": return Theme.text
+        case "x": return theme.text
         case "youtube": return Color(hex: 0xFF2D3D)
         case "spotify": return Color(hex: 0x1DB954)
-        case "grok": return Theme.text
+        case "grok": return theme.text
         case "amazon": return Color(hex: 0xFF9F1A)
-        default: return Theme.textSecondary
+        default: return theme.textSecondary
         }
     }
 
@@ -353,7 +355,7 @@ private struct ShortcutGlyph: View {
             case "spotify": Icon(.music, size: 29)
             case "grok": Icon(.sparkles, size: 26.5)
             case "amazon": Icon(.package, size: 26.5)
-            default: Text(String(shortcut.title.first ?? "?").uppercased()).font(.display(22))
+            default: Text(String(shortcut.title.first ?? "?").uppercased()).font(theme.display(22))
             }
         }
     }
@@ -377,6 +379,7 @@ enum StartShortcutKey {
 }
 
 private struct ShortcutTile: View {
+    @Environment(\.theme) private var theme
     let shortcut: StartShortcut
     var keyLabel: String?
     /// The site's own image, icon and color, when found. Without it the card keeps the plain look.
@@ -388,8 +391,8 @@ private struct ShortcutTile: View {
     private var branded: Bool { art.map { !$0.isEmpty } ?? false }
 
     // On site art the ink is always white over a dark scrim, whatever the theme.
-    private var ink: Color { branded ? .white : Theme.text }
-    private var inkMuted: Color { branded ? .white.opacity(0.72) : Theme.textTertiary }
+    private var ink: Color { branded ? .white : theme.text }
+    private var inkMuted: Color { branded ? .white.opacity(0.72) : theme.textTertiary }
     private var barTint: Color { branded ? .white : tint }
 
     var body: some View {
@@ -397,9 +400,9 @@ private struct ShortcutTile: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 8) {
                     Text(keyLabel.map { "0\($0)" } ?? "—")
-                        .font(.dataMono(10.5, .medium))
+                        .font(theme.dataMono(10.5, .medium))
                         .tracking(1)
-                        .foregroundStyle(branded ? (hovering ? ink : inkMuted) : (hovering ? Theme.text : Theme.textTertiary))
+                        .foregroundStyle(branded ? (hovering ? ink : inkMuted) : (hovering ? theme.text : theme.textTertiary))
                     Spacer(minLength: 0)
                     mark
                 }
@@ -407,12 +410,12 @@ private struct ShortcutTile: View {
                 HStack(alignment: .bottom, spacing: 8) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(shortcut.title)
-                            .font(.display(14))
+                            .font(theme.display(14))
                             .labelCase(tracking: 2.2)
                             .foregroundStyle(ink)
                             .lineLimit(1)
                         Text(shortcut.subtitle)
-                            .font(.dataMono(11))
+                            .font(theme.dataMono(11))
                             .foregroundStyle(inkMuted)
                             .lineLimit(1)
                     }
@@ -434,8 +437,8 @@ private struct ShortcutTile: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .scaleEffect(x: hovering ? 1 : 0, anchor: .leading)
             }
-            .clipShape(Theme.cardShape)
-            .overlay(Theme.cardShape.strokeBorder(hovering ? Theme.text.opacity(0.7) : Theme.stroke))
+            .clipShape(theme.cardShape)
+            .overlay(theme.cardShape.strokeBorder(hovering ? theme.text.opacity(0.7) : theme.stroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -457,12 +460,12 @@ private struct ShortcutTile: View {
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 30, height: 30)
-                .clipShape(Theme.controlShape)
+                .clipShape(theme.controlShape)
                 .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
         } else {
             ShortcutGlyph(shortcut: shortcut)
                 .scaleEffect(0.78)
-                .foregroundStyle(branded ? ink : (hovering ? tint : Theme.textSecondary))
+                .foregroundStyle(branded ? ink : (hovering ? tint : theme.textSecondary))
                 .frame(width: 30, height: 30)
         }
     }
@@ -509,8 +512,8 @@ private struct ShortcutTile: View {
             }
         } else {
             ZStack {
-                Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.85 : 0.7))
-                LinearGradient(colors: [Theme.text.opacity(hovering ? 0.06 : 0.02), .clear],
+                theme.cardShape.fill(theme.window.opacity(hovering ? 0.85 : 0.7))
+                LinearGradient(colors: [theme.text.opacity(hovering ? 0.06 : 0.02), .clear],
                                startPoint: .top, endPoint: .bottom)
             }
         }
@@ -532,6 +535,7 @@ enum ShortcutEditTarget: Equatable, Identifiable {
 
 /// The last tile in the grid: a dashed outline and a plus. Opens the add dialog.
 private struct AddShortcutTile: View {
+    @Environment(\.theme) private var theme
     let action: () -> Void
     @State private var hovering = false
 
@@ -540,32 +544,32 @@ private struct AddShortcutTile: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 8) {
                     Text("NEW")
-                        .font(.dataMono(10.5, .medium))
+                        .font(theme.dataMono(10.5, .medium))
                         .tracking(1)
-                        .foregroundStyle(hovering ? Theme.text : Theme.textTertiary)
+                        .foregroundStyle(hovering ? theme.text : theme.textTertiary)
                     Spacer(minLength: 0)
                     Icon(.plus, size: 20)
-                        .foregroundStyle(hovering ? Theme.accentInk : Theme.textSecondary)
+                        .foregroundStyle(hovering ? theme.accentInk : theme.textSecondary)
                         .frame(width: 30, height: 30)
                 }
                 Spacer(minLength: 22)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Add shortcut")
-                        .font(.display(14))
+                        .font(theme.display(14))
                         .labelCase(tracking: 2.2)
-                        .foregroundStyle(hovering ? Theme.text : Theme.textSecondary)
+                        .foregroundStyle(hovering ? theme.text : theme.textSecondary)
                         .lineLimit(1)
                     Text("Name and address")
-                        .font(.dataMono(11))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(11))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                 }
             }
             .padding(18)
             .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
-            .background(Theme.cardShape.fill(Theme.window.opacity(hovering ? 0.6 : 0.35)))
+            .background(theme.cardShape.fill(theme.window.opacity(hovering ? 0.6 : 0.35)))
             .overlay(
-                Theme.cardShape.strokeBorder(hovering ? Theme.text.opacity(0.7) : Theme.stroke,
+                theme.cardShape.strokeBorder(hovering ? theme.text.opacity(0.7) : theme.stroke,
                                              style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
             )
             .contentShape(Rectangle())
@@ -580,6 +584,7 @@ private struct AddShortcutTile: View {
 
 /// Name and address for a new or existing tile, in a card over the page (never a separate window).
 private struct ShortcutEditor: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var settings: BrowserSettings
     let target: ShortcutEditTarget
     let close: () -> Void
@@ -603,7 +608,7 @@ private struct ShortcutEditor: View {
                 }
                 if invalid {
                     Text("Enter a web address like example.com or https://example.com.")
-                        .font(.ui(TypeScale.footnote)).foregroundStyle(Theme.danger)
+                        .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                 }
                 HStack(spacing: 8) {
                     if case .edit(let id) = target {

@@ -84,6 +84,7 @@ private struct ClearHistoryMenu: View {
 }
 
 private struct HistoryPageRow: View {
+    @Environment(\.theme) private var theme
     let entry: HistoryEntry
     let showsDate: Bool
     let onOpen: () -> Void
@@ -95,19 +96,19 @@ private struct HistoryPageRow: View {
             Button(action: onOpen) {
                 HStack(spacing: 14) {
                     Text(timeText)
-                        .font(.dataMono(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .frame(width: showsDate ? 120 : 64, alignment: .leading)
                     Icon(.globe, size: 14.5)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                     Text(entry.title.isEmpty ? (entry.url.host() ?? entry.url.absoluteString) : entry.title)
-                        .font(.ui(TypeScale.body, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.body, .medium))
+                        .foregroundStyle(theme.text)
                         .lineLimit(1)
                         .layoutPriority(1)
                     Text(HostDisplay.string(for: entry.url))
-                        .font(.dataMono(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 0)
@@ -123,9 +124,9 @@ private struct HistoryPageRow: View {
                 .padding(.trailing, 10)
                 .accessibilityLabel("Remove \(entry.title) from history")
         }
-        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
         .overlay(alignment: .leading) {
-            if hovering { Rectangle().fill(Theme.glow).frame(width: 2) }
+            if hovering { Rectangle().fill(theme.glow).frame(width: 2) }
         }
         .onHover { hovering = $0 }
         .contextMenu {

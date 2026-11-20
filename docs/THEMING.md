@@ -23,15 +23,14 @@ So colors and fonts were already centralized; shapes, density and label case wer
   (one hex color per `ColorRole`), corner radius, density, fonts (display/body/mono family,
   size scale, uppercase labels) and a new-tab background (none, color, gradient, image with dim).
   Missing keys decode to the default theme, so older or hand-written files still load.
-- `ThemeManager` (UI/ThemeManager.swift) is an `@Observable` singleton holding the active spec
-  and a resolved token set. `Theme.text` and friends became computed properties that read it, so
-  every call site stayed the same and SwiftUI's observation re-renders any view whose body read a
-  token when the theme changes. AppKit consumers listen for `ThemeManager.didChange`.
-- Shapes go through `Theme.controlShape / cardShape / panelShape` (`RoundedRectangle` with the
+- `ThemeManager` (UI/ThemeManager.swift) is an `@Observable` object, one per profile, holding the
+  active spec and a resolved token set (`ThemeTokens`). Views get the tokens from the environment
+  (see "Per profile"). AppKit consumers listen for `ThemeManager.didChange`.
+- Shapes go through `theme.controlShape / cardShape / panelShape` (`RoundedRectangle` with the
   theme's radius). With radius 0 they are exactly the old rectangles. Hairline dividers, accent
   bars and hit-test shapes stay `Rectangle()`.
-- Density scales `Theme.Space`, the toolbar and address field heights.
-- `.textCase(Theme.labelCase)` replaces the hard-coded uppercase.
+- Density scales `theme.space`, the toolbar and address field heights.
+- `.labelCase(tracking:)` and `.spaceLabel()` replace the hard-coded uppercase.
 - Built-in presets live in `ThemePresets`. Custom themes are saved app-wide. Import/export uses a
   `.parallaxtheme` JSON file; an image background is embedded as base64 so the file is self-contained.
 - Editor: Settings ▸ Appearance (`parallax://settings/appearance`). Edits apply live to the
@@ -48,14 +47,19 @@ is shared, so a theme saved or imported in one profile can be picked in the othe
   keeps both in `.standard`, where they always were.
 - Light/dark is a window preference (`.preferredColorScheme`, `ProfileColorScheme`), not
   `NSApp.appearance`, so windows of different profiles differ.
-- The `Theme.*` tokens stay static and read `ThemeManager.current` (`ThemeScope`): the window
-  AppKit is laying out, displaying or sending an event to, else the theme of the windows waiting
-  for SwiftUI's run-loop flush (`ThemeScope.ambient`; when windows of two themes wait at once,
-  the others are laid out first in their own scope, at most once a frame), else the key window's.
-  Popups and sheets use their parent window's theme.
-- Code outside a view body (a notification, a timer) should name its manager:
-  `ThemeManager.forWindow(window)` or `store.settings.theme`.
+- A window's views get its profile's theme from SwiftUI's environment. The window root applies
+  `ProfileTheme(settings:)`, which sets `\.theme` to that profile's `ThemeTokens` and the window's
+  `.preferredColorScheme`. Views read `@Environment(\.theme) private var theme` and use
+  `theme.text`, `theme.cardShape`, `theme.ui(13)`, `theme.space.m` and so on. Because the value
+  travels with the view tree, a view can only see its own window's theme, whenever SwiftUI
+  updates it. (This replaced a global "current theme" that guessed the window from AppKit's
+  layout passes and leaked one profile's theme onto another's window when both redrew at once.)
+- Windows hosted outside a window's view tree (popups, the tab drag ghost) wrap their root in
+  `ThemedRoot(manager:)` with the parent window's manager.
+- AppKit and representable code with no `@Environment` names the theme: `context.environment.theme`
+  inside a representable, `ThemeManager.forWindow(window).tokens` or `store.settings.theme` elsewhere.
+  Static helpers take a `theme: ThemeTokens` parameter (see `PanelMarkdown`).
+- Theme-independent constants stay static on `Theme`: `scrim`, `shadow`, `shadowSmall`, `frameInset`.
 - Migration: a profile that existed before this change copies the app-wide theme, mode and reader
   text size once (`BrowserSettings.seed`); a new profile starts from the defaults.
-- DEBUG automation: `use:<n>`, `profilewindow`, `themes` and `themeprobe` (counts theme reads
-  that had no window to go by; it should stay 0 once windows are open).
+- DEBUG automation: `use:<n>`, `profilewindow` and `themes`.

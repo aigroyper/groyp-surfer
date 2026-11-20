@@ -3,31 +3,32 @@ import SwiftUI
 // MARK: - Error page
 
 struct ErrorPageView: View {
+    @Environment(\.theme) private var theme
     let error: PageLoadError
     @ObservedObject var tab: BrowserTab
     @ObservedObject var store: TabStore
 
     var body: some View {
         ZStack {
-            Theme.window.ignoresSafeArea()
+            theme.window.ignoresSafeArea()
             VStack(spacing: 16) {
                 Icon(error.symbol, size: 48)
-                    .foregroundStyle(error.isSecurityError ? AnyShapeStyle(Theme.danger) : AnyShapeStyle(Theme.glowDiagonal))
+                    .foregroundStyle(error.isSecurityError ? AnyShapeStyle(theme.danger) : AnyShapeStyle(theme.glowDiagonal))
                     .padding(.bottom, 4)
                 Text(error.title)
-                    .font(.display(24))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.display(24))
+                    .foregroundStyle(theme.text)
                     .multilineTextAlignment(.center)
                 Text(error.message)
-                    .font(.ui(TypeScale.callout))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
                     .fixedSize(horizontal: false, vertical: true)
                 if let url = error.failingURL {
                     Text(url.absoluteString)
-                        .font(.dataMono(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.dataMono(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .frame(maxWidth: 460)
@@ -46,8 +47,8 @@ struct ErrorPageView: View {
                 }
                 .padding(.top, 8)
                 Text(verbatim: "Error \(error.code)")
-                    .font(.ui(TypeScale.caption))
-                    .foregroundStyle(Theme.textTertiary.opacity(0.7))
+                    .font(theme.ui(TypeScale.caption))
+                    .foregroundStyle(theme.textTertiary.opacity(0.7))
                     .padding(.top, 4)
             }
             .padding(40)
@@ -64,6 +65,7 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 private struct GhostButtonBody<Label: View>: View {
+    @Environment(\.theme) private var theme
     let label: Label
     let prominent: Bool
     let pressed: Bool
@@ -73,12 +75,12 @@ private struct GhostButtonBody<Label: View>: View {
 
     var body: some View {
         label
-            .font(.display(12))
+            .font(theme.display(12))
             .labelCase(tracking: 2)
-            .foregroundStyle(filled ? Theme.window : Theme.text)
+            .foregroundStyle(filled ? theme.window : theme.text)
             .padding(.horizontal, 22).padding(.vertical, 10)
-            .background(Theme.controlShape.fill(filled ? Theme.text : Color.clear))
-            .overlay(Theme.controlShape.strokeBorder(Theme.text.opacity(filled ? 1 : 0.7), lineWidth: 1))
+            .background(theme.controlShape.fill(filled ? theme.text : Color.clear))
+            .overlay(theme.controlShape.strokeBorder(theme.text.opacity(filled ? 1 : 0.7), lineWidth: 1))
             .contentShape(Rectangle())
             .opacity(pressed ? 0.75 : 1)
             .onHover { hovering = $0 }
@@ -89,6 +91,7 @@ private struct GhostButtonBody<Label: View>: View {
 // MARK: - Find in page
 
 struct FindBarView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @State private var query = ""
@@ -97,19 +100,19 @@ struct FindBarView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Icon(.search, size: 14.5).foregroundStyle(Theme.textSecondary)
+            Icon(.search, size: 14.5).foregroundStyle(theme.textSecondary)
             TextField("Find in page", text: $query)
                 .textFieldStyle(.plain)
-                .font(.ui(13))
-                .foregroundStyle(Theme.text)
+                .font(theme.ui(13))
+                .foregroundStyle(theme.text)
                 .frame(width: 180)
                 .focused($focused)
                 .onSubmit { run(backwards: false) }
                 .onExitCommand { store.hideFindBar() }
             if !query.isEmpty {
                 Text(notFound ? "0 of 0" : (store.findMatchCount > 0 ? "\(store.findMatchIndex) of \(store.findMatchCount)" : ""))
-                    .font(.dataMono(11))
-                    .foregroundStyle(notFound ? Theme.danger : Theme.textSecondary)
+                    .font(theme.dataMono(11))
+                    .foregroundStyle(notFound ? theme.danger : theme.textSecondary)
                     .monospacedDigit()
                     .fixedSize()
             }
@@ -119,8 +122,8 @@ struct FindBarView: View {
         }
         .padding(.leading, 12).padding(.trailing, 4)
         .frame(height: 38)
-        .background(Theme.cardShape.fill(Theme.surfaceRaised))
-        .overlay(Theme.cardShape.strokeBorder(Theme.strokeStrong))
+        .background(theme.cardShape.fill(theme.surfaceRaised))
+        .overlay(theme.cardShape.strokeBorder(theme.strokeStrong))
         .themeShadow()
         .onAppear { query = store.findQuery; focused = true }
         .onChange(of: store.findFocusToken) { _, _ in focused = true }
@@ -140,6 +143,7 @@ struct FindBarView: View {
 // MARK: - Notices
 
 struct NoticeView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
 
     var body: some View {
@@ -149,22 +153,22 @@ struct NoticeView: View {
                     Icon(n.symbol, size: 15)
                         .foregroundStyle(color(n.kind))
                     Text(n.text)
-                        .font(.ui(TypeScale.footnote, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.footnote, .medium))
+                        .foregroundStyle(theme.text)
                         .lineLimit(2)
                     if let title = n.actionTitle, let action = n.action {
                         Button(title) { action(); store.notice = nil }
                             .buttonStyle(.plain)
-                            .font(.ui(TypeScale.footnote, .semibold))
-                            .foregroundStyle(Theme.accentInkMuted)
+                            .font(theme.ui(TypeScale.footnote, .semibold))
+                            .foregroundStyle(theme.accentInkMuted)
                     }
                     Button { store.notice = nil } label: {
-                        Icon(.x, size: 11).foregroundStyle(Theme.textTertiary)
+                        Icon(.x, size: 11).foregroundStyle(theme.textTertiary)
                     }.buttonStyle(.plain)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Theme.cardShape.fill(Theme.surfaceRaised))
-                .overlay(Theme.cardShape.strokeBorder(Theme.strokeStrong))
+                .background(theme.cardShape.fill(theme.surfaceRaised))
+                .overlay(theme.cardShape.strokeBorder(theme.strokeStrong))
                 .themeShadow()
                 .frame(maxWidth: 560)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -176,9 +180,9 @@ struct NoticeView: View {
 
     private func color(_ k: Notice.Kind) -> Color {
         switch k {
-        case .info: return Theme.textSecondary
-        case .success: return Theme.success
-        case .error: return Theme.danger
+        case .info: return theme.textSecondary
+        case .success: return theme.success
+        case .error: return theme.danger
         }
     }
 }
@@ -186,6 +190,7 @@ struct NoticeView: View {
 // MARK: - Downloads
 
 struct DownloadsButton: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var downloads: DownloadManager
 
@@ -194,8 +199,8 @@ struct DownloadsButton: View {
                      help: "Downloads") { store.isDownloadsVisible.toggle() }
             .overlay(alignment: .topTrailing) {
                 if downloads.activeCount > 0 {
-                    Rectangle().fill(Theme.accentInkMuted).frame(width: 7, height: 7)
-                        .shadow(color: Theme.accentInkMuted, radius: 3)
+                    Rectangle().fill(theme.accentInkMuted).frame(width: 7, height: 7)
+                        .shadow(color: theme.accentInkMuted, radius: 3)
                         .offset(x: -3, y: 3)
                 }
             }
@@ -209,6 +214,7 @@ struct DownloadsButton: View {
 }
 
 private struct DownloadsList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var downloads: DownloadManager
     let showAll: () -> Void
     let openSecurity: () -> Void
@@ -216,22 +222,22 @@ private struct DownloadsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Downloads").font(.display(13)).labelCase(tracking: 0.8).foregroundStyle(Theme.text)
+                Text("Downloads").font(theme.display(13)).labelCase(tracking: 0.8).foregroundStyle(theme.text)
                 Spacer()
                 if downloads.items.contains(where: { !$0.isActive }) {
                     Button("Clear") { downloads.clearFinished() }
-                        .buttonStyle(.plain).font(.ui(12)).foregroundStyle(Theme.accentInkMuted)
+                        .buttonStyle(.plain).font(theme.ui(12)).foregroundStyle(theme.accentInkMuted)
                 }
             }
             .padding(14)
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             if downloads.blocksDownloads {
                 DownloadsBlockedBanner(openSettings: openSecurity)
-                Divider().overlay(Theme.stroke)
+                Divider().overlay(theme.stroke)
             }
             if downloads.items.isEmpty {
                 Text("No downloads yet")
-                    .font(.ui(12)).foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(12)).foregroundStyle(theme.textTertiary)
                     .frame(maxWidth: .infinity).padding(28)
             } else {
                 ScrollView {
@@ -241,13 +247,13 @@ private struct DownloadsList: View {
                 }
                 .frame(maxHeight: 320)
             }
-            Divider().overlay(Theme.stroke)
+            Divider().overlay(theme.stroke)
             Button(action: showAll) {
                 HStack {
-                    Text("Show all downloads").font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
+                    Text("Show all downloads").font(theme.ui(TypeScale.footnote, .medium)).foregroundStyle(theme.text)
                     Spacer()
                     Icon(.arrowUpRight, size: 12)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(theme.textTertiary)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .contentShape(Rectangle())
@@ -255,11 +261,12 @@ private struct DownloadsList: View {
             .buttonStyle(BrowserPageRowStyle())
         }
         .frame(width: 340)
-        .background(Theme.surface)
+        .background(theme.surface)
     }
 }
 
 private struct DownloadRow: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var item: DownloadItem
     let downloads: DownloadManager
 
@@ -267,12 +274,12 @@ private struct DownloadRow: View {
         HStack(spacing: 10) {
             Icon(icon, size: 18).foregroundStyle(tint).frame(width: 22)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.filename).font(.ui(TypeScale.footnote, .medium)).foregroundStyle(Theme.text)
+                Text(item.filename).font(theme.ui(TypeScale.footnote, .medium)).foregroundStyle(theme.text)
                     .lineLimit(1).truncationMode(.middle)
                 if item.state == .downloading || item.state == .paused {
-                    ProgressView(value: item.fraction).progressViewStyle(.linear).tint(Theme.accentInkMuted)
+                    ProgressView(value: item.fraction).progressViewStyle(.linear).tint(theme.accentInkMuted)
                 }
-                Text(status).font(.ui(11)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                Text(status).font(theme.ui(11)).foregroundStyle(theme.textSecondary).lineLimit(2)
             }
             Spacer(minLength: 4)
             if item.state == .finished {
@@ -305,10 +312,10 @@ private struct DownloadRow: View {
 
     private var tint: Color {
         switch item.state {
-        case .finished: return Theme.success
-        case .failed: return Theme.danger
-        case .cancelled: return Theme.textTertiary
-        default: return Theme.accentInkMuted
+        case .finished: return theme.success
+        case .failed: return theme.danger
+        case .cancelled: return theme.textTertiary
+        default: return theme.accentInkMuted
         }
     }
 

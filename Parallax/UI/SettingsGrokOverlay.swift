@@ -37,6 +37,7 @@ struct GrokOverlaySettings: View {
     }
 
     private struct BotRow: View {
+        @Environment(\.theme) private var theme
         let bot: GrokBot
         @ObservedObject var prefs: GrokOverlayPrefs
         @State private var name: String
@@ -52,19 +53,19 @@ struct GrokOverlaySettings: View {
                 VStack(alignment: .leading, spacing: 3) {
                     TextField("Name", text: $name)
                         .textFieldStyle(.plain)
-                        .font(.ui(TypeScale.callout))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.callout))
+                        .foregroundStyle(theme.text)
                         .onSubmit { prefs.rename(bot, to: name) }
                     Text(bot.url.absoluteString)
-                        .font(.ui(TypeScale.footnote))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.footnote))
+                        .foregroundStyle(theme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
                 Button { prefs.remove(bot) } label: { Icon(.trash, size: 14) }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(theme.textSecondary)
                     .help("Remove from the list")
                     .accessibilityLabel("Remove \(bot.name)")
             }
@@ -78,6 +79,7 @@ struct GrokOverlaySettings: View {
 /// Click, then press a shortcut. The overlay's own shortcut is off while recording, so pressing it
 /// again records it instead of opening the overlay.
 private struct HotKeyRecorder: View {
+    @Environment(\.theme) private var theme
     @Binding var hotKey: OverlayHotKey
     @Binding var recording: Bool
     @State private var monitor: Any?
@@ -85,7 +87,7 @@ private struct HotKeyRecorder: View {
     var body: some View {
         Button { recording ? stop() : start() } label: {
             Text(recording ? "Type shortcut…" : hotKey.label)
-                .font(.ui(TypeScale.body, .medium))
+                .font(theme.ui(TypeScale.body, .medium))
                 .frame(minWidth: 96)
         }
         .onDisappear { stop() }

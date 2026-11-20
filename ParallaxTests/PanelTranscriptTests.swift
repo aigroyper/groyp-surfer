@@ -277,7 +277,7 @@ final class PanelTranscriptTests: XCTestCase {
             .heading(1, "Title"),
             .code("let n = 1"),
         ])
-        let bold = PanelMarkdown.inline("See **Outside** the `page`", size: 14.5)
+        let bold = PanelMarkdown.inline("See **Outside** the `page`", size: 14.5, theme: .standard)
         XCTAssertEqual(String(bold.characters), "See Outside the page")
         var sawBold = false
         var sawCode = false
@@ -292,7 +292,7 @@ final class PanelTranscriptTests: XCTestCase {
         }
         XCTAssertTrue(sawBold)
         XCTAssertTrue(sawCode)
-        XCTAssertFalse(String(PanelMarkdown.inline("A *word* here", size: 14).characters).contains("*"))
+        XCTAssertFalse(String(PanelMarkdown.inline("A *word* here", size: 14, theme: .standard).characters).contains("*"))
     }
 
     func testPipeTablesBecomeTables() {
@@ -319,7 +319,7 @@ final class PanelTranscriptTests: XCTestCase {
     }
 
     func testTableColumnsFillThenWrapThenScroll() {
-        let cell = { (text: String) in PanelMarkdown.cell(text, size: 13, color: .labelColor, bold: false) }
+        let cell = { (text: String) in PanelMarkdown.cell(text, size: 13, theme: .standard, color: .labelColor, bold: false) }
         let header = [cell("A"), cell("B")]
         let rows = [[cell("short"), cell("a much longer cell that would like a lot of room on one line")]]
         let roomy = PanelTable.columnWidths(header: header, rows: rows, available: 2000)
@@ -331,11 +331,11 @@ final class PanelTranscriptTests: XCTestCase {
     }
 
     func testSelectableTextDropsMarksAndKeepsLiteralUserText() {
-        let rich = PanelMarkdown.rendered(block: .paragraph("See **Outside** the `page`"), size: 14.5, color: .labelColor)
+        let rich = PanelMarkdown.rendered(block: .paragraph("See **Outside** the `page`"), size: 14.5, theme: .standard, color: .labelColor)
         XCTAssertEqual(rich.string, "See Outside the page")
-        let bullet = PanelMarkdown.rendered(block: .bullet("Take a screenshot"), size: 14.5, color: .labelColor)
+        let bullet = PanelMarkdown.rendered(block: .bullet("Take a screenshot"), size: 14.5, theme: .standard, color: .labelColor)
         XCTAssertEqual(bullet.string, "•\tTake a screenshot")
-        let literal = PanelMarkdown.rendered("keep **stars**", size: 14.5, color: .labelColor, markdown: false)
+        let literal = PanelMarkdown.rendered("keep **stars**", size: 14.5, theme: .standard, color: .labelColor, markdown: false)
         XCTAssertEqual(literal.string, "keep **stars**")
     }
 

@@ -4,19 +4,20 @@ import SwiftUI
 
 /// A colored circle with the profile's initials. Private windows get the eye glyph.
 struct ProfileAvatar: View {
+    @Environment(\.theme) private var theme
     let info: ProfileInfo?
     var isPrivate = false
     var size: CGFloat = 22
 
     var body: some View {
         ZStack {
-            Circle().fill(isPrivate ? Theme.surfaceRaised : (info?.color.color ?? Theme.surfaceRaised))
+            Circle().fill(isPrivate ? theme.surfaceRaised : (info?.color.color ?? theme.surfaceRaised))
             if isPrivate {
                 Icon(.eyeOff, size: size * 0.55)
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(theme.warning)
             } else {
                 Text(info?.initials ?? "?")
-                    .font(.ui(size * 0.42, .semibold))
+                    .font(theme.ui(size * 0.42, .semibold))
                     .foregroundStyle(.white)
             }
         }
@@ -29,6 +30,7 @@ struct ProfileAvatar: View {
 
 /// The first row of the ⋮ menu: who this window belongs to. Opens the profile manager.
 struct ProfileMenuHeader: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var profiles: ProfileStore
     @ObservedObject var store: TabStore
     let close: () -> Void
@@ -43,12 +45,12 @@ struct ProfileMenuHeader: View {
                 ProfileAvatar(info: current, isPrivate: store.profile.isPrivate, size: 24)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(current?.name ?? store.profile.label)
-                        .font(.ui(TypeScale.body, .medium))
-                        .foregroundStyle(Theme.text)
+                        .font(theme.ui(TypeScale.body, .medium))
+                        .foregroundStyle(theme.text)
                         .lineLimit(1)
                     Text(store.profile.isPrivate ? "Private window" : "Local profile")
-                        .font(.ui(TypeScale.caption))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
                 }
                 Spacer(minLength: 8)
             }
@@ -63,6 +65,7 @@ struct ProfileMenuHeader: View {
 
 /// ⋮ ▸ Profiles: switch to another profile's window, add one, or manage them.
 struct ProfilesMenuList: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var app: AppModel
     @ObservedObject var profiles: ProfileStore
     @ObservedObject var store: TabStore
@@ -76,7 +79,7 @@ struct ProfilesMenuList: View {
                     if !isCurrent { app.switchTo(info.id) }
                 }
             }
-            Divider().overlay(Theme.stroke).padding(.vertical, 6)
+            Divider().overlay(theme.stroke).padding(.vertical, 6)
             row("Add Profile…", avatar: nil, symbol: .plus) {
                 profiles.composeRequested = true
                 store.showProfiles()
@@ -96,16 +99,16 @@ struct ProfilesMenuList: View {
                     ProfileAvatar(info: avatar, size: 18)
                 } else if let symbol {
                     Icon(symbol, size: 14.5)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(theme.textSecondary)
                         .frame(width: 18)
                 }
                 Text(title)
-                    .font(.ui(TypeScale.body))
-                    .foregroundStyle(Theme.text)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if checked {
-                    Icon(.check, size: 13).foregroundStyle(Theme.glow)
+                    Icon(.check, size: 13).foregroundStyle(theme.glow)
                 }
             }
             .padding(.horizontal, 14)
@@ -121,6 +124,7 @@ struct ProfilesMenuList: View {
 /// Create, rename, recolor, open and delete local profiles. Nothing here signs in anywhere:
 /// a profile is a name, a color and its own data on this Mac.
 struct ProfilesPage: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var app: AppModel
     @ObservedObject var profiles: ProfileStore
@@ -133,13 +137,13 @@ struct ProfilesPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 Text("Profiles")
-                    .font(.display(28))
+                    .font(theme.display(28))
                     .labelCase(tracking: 1.2)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                 Spacer(minLength: 12)
                 Button { startComposing() } label: {
                     Label("Add Profile", icon: .plus)
-                        .font(.ui(TypeScale.body, .medium))
+                        .font(theme.ui(TypeScale.body, .medium))
                 }
                 .buttonStyle(.bordered)
                 .disabled(composing)
@@ -150,12 +154,12 @@ struct ProfilesPage: View {
             .padding(.top, 28)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
+            Rectangle().fill(theme.stroke).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Each profile keeps its own history, bookmarks, settings, downloads, cookies and site data on this Mac. Profiles have no account or password and don't sync.")
-                        .font(.ui(TypeScale.callout))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(theme.ui(TypeScale.callout))
+                        .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if composing { composer }
                     VStack(spacing: 0) {
@@ -164,20 +168,20 @@ struct ProfilesPage: View {
                                        isCurrent: info.id == store.ownerProfile,
                                        canDelete: profiles.profiles.count > 1)
                             if info.id != profiles.profiles.last?.id {
-                                Rectangle().fill(Theme.stroke).frame(height: 1)
+                                Rectangle().fill(theme.stroke).frame(height: 1)
                             }
                         }
                     }
-                    .background(Theme.card)
-                    .clipShape(Theme.cardShape)
-                    .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+                    .background(theme.card)
+                    .clipShape(theme.cardShape)
+                    .overlay(theme.cardShape.strokeBorder(theme.cardStroke))
                     ToggleRow(title: "Show profile chooser on startup", isOn: $profiles.showsChooserOnStartup,
                               detail: "When you have more than one profile, Parallax asks who is using it each time it opens.")
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
-                        .background(Theme.card)
-                        .clipShape(Theme.cardShape)
-                        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+                        .background(theme.card)
+                        .clipShape(theme.cardShape)
+                        .overlay(theme.cardShape.strokeBorder(theme.cardStroke))
                 }
                 .frame(maxWidth: 860, alignment: .leading)
                 .padding(.horizontal, 32)
@@ -185,7 +189,7 @@ struct ProfilesPage: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .background(Theme.window)
+        .background(theme.window)
         .onAppear(perform: takeComposeRequest)
         .onChange(of: profiles.composeRequested) { _, _ in takeComposeRequest() }
     }
@@ -193,7 +197,7 @@ struct ProfilesPage: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New profile").spaceLabel()
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(theme.textTertiary)
             HStack(spacing: 12) {
                 ProfileAvatar(info: ProfileInfo(id: .personal, name: newName.isEmpty ? profiles.nextDefaultName() : newName,
                                                 color: newColor, created: Date()), size: 32)
@@ -212,9 +216,9 @@ struct ProfilesPage: View {
             }
         }
         .padding(16)
-        .background(Theme.card)
-        .clipShape(Theme.cardShape)
-        .overlay(Theme.cardShape.strokeBorder(Theme.cardStroke))
+        .background(theme.card)
+        .clipShape(theme.cardShape)
+        .overlay(theme.cardShape.strokeBorder(theme.cardStroke))
     }
 
     private func takeComposeRequest() {
@@ -238,6 +242,7 @@ struct ProfilesPage: View {
 }
 
 private struct ColorPicker: View {
+    @Environment(\.theme) private var theme
     @Binding var selection: ProfileColor
 
     var body: some View {
@@ -246,7 +251,7 @@ private struct ColorPicker: View {
                 Button { selection = color } label: {
                     Circle().fill(color.color)
                         .frame(width: 18, height: 18)
-                        .overlay(Circle().strokeBorder(Theme.text, lineWidth: selection == color ? 2 : 0).padding(-3))
+                        .overlay(Circle().strokeBorder(theme.text, lineWidth: selection == color ? 2 : 0).padding(-3))
                 }
                 .buttonStyle(.plain)
                 .help(color.name)
@@ -259,6 +264,7 @@ private struct ColorPicker: View {
 }
 
 private struct ProfileRow: View {
+    @Environment(\.theme) private var theme
     let info: ProfileInfo
     @ObservedObject var app: AppModel
     let store: TabStore
@@ -283,17 +289,17 @@ private struct ProfileRow: View {
                 } else {
                     HStack(spacing: 8) {
                         Text(info.name)
-                            .font(.ui(TypeScale.callout, .medium))
-                            .foregroundStyle(Theme.text)
+                            .font(theme.ui(TypeScale.callout, .medium))
+                            .foregroundStyle(theme.text)
                         if isCurrent {
                             Text("This window").spaceLabel(10)
-                                .foregroundStyle(Theme.textTertiary)
+                                .foregroundStyle(theme.textTertiary)
                         }
                     }
                 }
                 Text(detail)
-                    .font(.ui(TypeScale.footnote))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(theme.ui(TypeScale.footnote))
+                    .foregroundStyle(theme.textTertiary)
                 if editing {
                     ColorPicker(selection: Binding(get: { info.color },
                                                    set: { app.recolorProfile(info.id, to: $0) }))
@@ -316,7 +322,7 @@ private struct ProfileRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+        .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
         .onHover { hovering = $0 }
     }
 
