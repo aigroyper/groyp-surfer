@@ -109,63 +109,47 @@ extension TabStore {
         return folder.appendingPathComponent("\(base) \(UUID().uuidString.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)"))
     }
 
-    /// Asks before the bridge runs a shell command: Deny (the default button), Allow once, or Always
-    /// allow its program and subcommand. No answer in 100 s denies. A command an always-allow covers
-    /// runs without asking. Approval only says yes; the bridge runs the text it sent, the text shown here.
-    func approveAssistantCommand(_ command: AssistantCommand) async -> [String: Any] {
+    /// Asks before the bridge runs a shell command, with a card in the assistant column's conversation
+    /// (not a sheet over the page): Run, Skip, or Always allow its program and subcommand. No answer in
+    /// 100 s skips it. A command an always-allow or auto mode covers runs without asking, and still gets
+    /// a card so its output shows in the chat. Approval only says yes; the bridge runs the text it sent,
+    /// the text shown on the card. `note` is the assistant's own one-line description, shown as its words.
+    func approveAssistantCommand(_ command: AssistantCommand, note: String = "") async -> [String: Any] {
         let approved: [String: Any] = ["ok": true, "approved": true, "command": command.command, "cwd": command.cwd]
+        let session = agentSession
+        let turn = session.activeTurn ?? ""
         // After a page that tried to instruct the assistant, every command asks, even always-allowed ones.
-        let flagged = agentSession.turnReadFlaggedPage
-        if !flagged, command.isAllowed(by: settings.allowedCommands) {
+        let flagged = session.turnReadFlaggedPage
+        if !flagged, command.isAllowed(by: settings.allowedCommands), let key = command.allowKey {
             AgentAudit.record(tool: "run_command", host: "", caller: .panel,
-                              decision: "always (\(command.allowKey ?? "")): \(command.command.prefix(200))")
+                              decision: "always (\(key)): \(command.command.prefix(200))")
+            session.recordCommandCard(CommandApproval(command: command, turnID: turn, note: note, allowKey: nil,
+                                                      flagged: false, decision: .allowedBefore(key)))
             return approved
         }
         // Auto mode runs it without asking. A command with a risk flag still asks, unless the person turned that off.
         if agentAutoApproves, !settings.assistantAutoAsksRisky || command.warnings.isEmpty {
             AgentAudit.record(tool: "run_command", host: "", caller: .panel, decision: "auto: \(command.command.prefix(200))")
+            session.recordCommandCard(CommandApproval(command: command, turnID: turn, note: note, allowKey: nil,
+                                                      flagged: false, decision: .auto))
             return approved
         }
-        let title = "\(agentName(for: .panel)) wants to run a command"
         let key = profile.persistsSession && !flagged ? command.allowKey : nil
-        var options = ["Deny", "Allow once"]
-        if let key { options.append("Always allow “\(key)”") }
-        var message = command.command + "\n\nIn: \(command.cwd)"
-        if flagged {
-            message += "\n\n⚠︎ Earlier in this reply the assistant read a page with text that tries to instruct it. Make sure this command is something you asked for."
-        }
-        let warnings = command.warnings
-        if !warnings.isEmpty {
-            message += "\n\n" + warnings.map { "⚠︎ \($0)" }.joined(separator: "\n")
-        }
-        message += "\n\nIt runs as you, with no input, for up to 10 minutes. Stop in the column ends it."
-        if let key { message += " Always allow runs later “\(key)” commands without asking; remove it in Settings → Assistant." }
-        let index = await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
-            var finished = false
-            let finish: (Int) -> Void = { choice in
-                guard !finished else { return }
-                finished = true
-                cont.resume(returning: choice)
-            }
-            prompter.choose(title: title, message: message, options: options) { choice in
-                Task { @MainActor in finish(choice) }
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: Self.assistantFileWait)
-                if !finished { prompter.withdrawChoice(title: title) }
-                finish(-1)
-            }
-        }
-        switch index {
-        case 1:
+        openAssistantPanel()
+        if session !== assistant { flagBackgroundTask(session, "wants to run a command") }
+        let decision = await session.askToRun(CommandApproval(command: command, turnID: turn, note: note,
+                                                              allowKey: key, flagged: flagged))
+        switch decision {
+        case .ran:
             AgentAudit.record(tool: "run_command", host: "", caller: .panel, decision: "allow once: \(command.command.prefix(200))")
             return approved
-        case 2 where key != nil:
-            if let key { settings.allowCommand(key, profile: profile) }
+        case .always(let chosen):
+            settings.allowCommand(chosen, profile: profile)
             AgentAudit.record(tool: "run_command", host: "", caller: .panel,
-                              decision: "always (\(key ?? "")): \(command.command.prefix(200))")
+                              decision: "always (\(chosen)): \(command.command.prefix(200))")
             return approved
-        case -1:
+        case .timedOut:
+            // "denied this action" is what the bridge looks for to mark the tool line denied.
             return ["ok": false, "error": "Nobody answered in time, so Parallax denied this action"]
         default:
             return ["ok": false, "error": "You denied this action"]

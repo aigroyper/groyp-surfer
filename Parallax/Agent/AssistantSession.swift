@@ -815,6 +815,14 @@ final class AssistantSession: ObservableObject {
         waiter.resume(returning: choice)
     }
 
+    // MARK: Command cards (CommandApproval.swift)
+
+    /// Commands the assistant asked to run in this chat, with what the person decided. Shown in the conversation.
+    @Published var commandCards: [CommandApproval] = []
+    var commandWaiters: [String: CheckedContinuation<CommandApproval.Decision, Never>] = [:]
+    /// How long a card waits. Under the bridge's 130 s wait for the answer, so the model hears a denial.
+    static var commandWait: Duration = .seconds(100)
+
     /// The person let a turn go on past a flagged page: from here on it asks before everything.
     func markFlaggedTurn(site: String = "") {
         if flaggedTurn != activeTurn { continuedSites = [] }
@@ -1385,7 +1393,9 @@ final class AssistantSession: ObservableObject {
         }
         sessionID = chat.sessionID
         transcript = PanelTranscript.restored(from: chat)
+        skipPendingCommands()
         activity = []
+        commandCards = []
         draft = ""
         attachments = []
         attachmentNotice = ""
@@ -1425,10 +1435,12 @@ final class AssistantSession: ObservableObject {
         activeTurn = nil
         controlTurn = nil
         resolveInjection(.stop)
+        skipPendingCommands()
         hiddenOnlyHosts = []
         busy = false
         transcript = PanelTranscript()
         activity = []
+        commandCards = []
         sessionID = ""
         briefedTabKey = ""
         briefedMode = nil
@@ -1443,6 +1455,7 @@ final class AssistantSession: ObservableObject {
 
     func stop() {
         resolveInjection(.stop)
+        skipPendingCommands()
         guard let id = activeTurn else { return }
         socket.send(stopMessage(id))
         // The bridge answers a stop with "done". If it can't (it's stuck or gone), Stop still ends the turn here,
@@ -1761,12 +1774,14 @@ final class AssistantSession: ObservableObject {
             activeTurn = nil
             controlTurn = nil
             if injectionAlert?.duringTurn == true { resolveInjection(.stop) }
+            skipPendingCommands()
             archiveTranscript()
         case .error:
             busy = false
             activeTurn = nil
             controlTurn = nil
             if injectionAlert?.duringTurn == true { resolveInjection(.stop) }
+            skipPendingCommands()
             archiveTranscript()
         default:
             break

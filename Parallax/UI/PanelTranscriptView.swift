@@ -32,6 +32,7 @@ struct PanelTranscriptView: View {
                 .padding(.vertical, 14)
             }
             .onChange(of: panel.transcript) { _, _ in scroll(proxy, to: anchor) }
+            .onChange(of: panel.commandCards) { _, _ in scroll(proxy, to: anchor) }
             .onChange(of: panel.busy) { _, busy in
                 if busy { scroll(proxy, to: anchor) }
             }
@@ -53,6 +54,10 @@ struct PanelTranscriptView: View {
             }
             if working || turn.hasActions || turn.hasThoughts {
                 workSection(turn, working: working)
+            }
+            // Commands get their own cards in the conversation: Run / Skip while asking, then the output.
+            ForEach(panel.commandCards(turn: turn.id), id: \.card.id) { entry in
+                PanelCommandCard(card: entry.card, run: entry.run, panel: panel)
             }
             if !sources.isEmpty {
                 sourcesRow(sources)
@@ -232,7 +237,9 @@ struct PanelTranscriptView: View {
                     .padding(.trailing, theme.space.s)
                 }
                 VStack(alignment: .leading, spacing: theme.space.xs) {
-                    ForEach(turn.tools) { tool in
+                    // A command's card already shows it, so its "Run …" line would say it twice.
+                    let carded = panel.commandCards.contains { $0.turnID == turn.id }
+                    ForEach(turn.tools.filter { !(carded && $0.toolName == "Run") }) { tool in
                         toolRow(tool)
                     }
                 }
@@ -454,6 +461,7 @@ struct PanelTranscriptView: View {
     }
 
     private func scrollAnchor(_ turn: PanelTranscript.Turn) -> String {
+        if let waiting = panel.pendingCommand, waiting.turnID == turn.id { return waiting.id }
         if let error = turn.errors.last { return error.id }
         if let message = turn.messages.last { return message.id }
         if panel.busy || turn.hasActions || turn.hasThoughts { return "\(turn.id)-work" }

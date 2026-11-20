@@ -191,7 +191,7 @@ enum AgentActions {
             case .failure(let problem):
                 return error(problem.message)
             case .success(let command):
-                return await store.approveAssistantCommand(command)
+                return await store.approveAssistantCommand(command, note: args["description"] as? String ?? "")
             }
         case "hover":
             guard let tab = page(args, store: store) else { return error("No tab") }

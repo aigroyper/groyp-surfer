@@ -191,7 +191,8 @@ struct AssistantCommand: Equatable {
         let words = Set(lower.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.")).inverted))
         var out: [String] = []
         if words.contains("sudo") || words.contains("doas") { out.append("Asks for administrator rights. It has no way to take your password, so it will likely fail.") }
-        if words.contains("rm") || words.contains("rmdir") || words.contains("unlink") || lower.contains("--delete") || words.contains("shred") {
+        if words.contains("rm") || words.contains("rmdir") || words.contains("unlink") || lower.contains("--delete") || words.contains("shred")
+            || lower.contains("rmtree") || lower.contains("os.remove") || lower.contains("fs.rm") || lower.contains(".unlink(") {
             out.append("Deletes files.")
         }
         if lower.range(of: #"(curl|wget)[^|;&]*\|\s*(sudo\s+)?(ba|z|fi)?sh\b"#, options: .regularExpression) != nil {

@@ -31,30 +31,80 @@ final class ComputerAutoModeTests: XCTestCase {
         return (result["error"] as? String) != "You denied this action"
     }
 
+    /// Runs the approval the way the column would, pressing Skip on the card if one asks.
+    private func approve(_ store: TabStore, _ command: AssistantCommand) async -> [String: Any] {
+        let task = Task { await store.approveAssistantCommand(command) }
+        for _ in 0..<100 {
+            if let card = store.assistant.pendingCommand {
+                store.assistant.resolveCommand(card.id, .skipped)
+                break
+            }
+            await Task.yield()
+        }
+        return await task.value
+    }
+
+    /// Cards that waited for an answer, as opposed to ones that ran without asking.
+    private func asked(_ store: TabStore) -> Int {
+        store.assistant.commandCards.filter { $0.decision == .skipped }.count
+    }
+
     func testAutoModeRunsCommandsWithoutAsking() async {
         let (store, prompter) = makeStore(auto: true)
-        let result = await store.approveAssistantCommand(AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
+        let result = await approve(store, AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
         XCTAssertEqual(result["approved"] as? Bool, true)
+        XCTAssertEqual(asked(store), 0, "no card asked")
+        XCTAssertEqual(store.assistant.commandCards.last?.decision, .auto, "still shows a card for the output")
         XCTAssertTrue(prompter.asked.isEmpty, "no popup")
     }
 
     func testRiskyCommandsStillAskUnlessTurnedOff() async {
         let (store, prompter) = makeStore(auto: true)
         let risky = AssistantCommand(command: "rm -rf build", cwd: "~")
-        let asked = await store.approveAssistantCommand(risky)
-        XCTAssertNil(asked["approved"], "denied at the popup")
-        XCTAssertEqual(prompter.asked.count, 1)
+        let skipped = await approve(store, risky)
+        XCTAssertNil(skipped["approved"], "skipped on the card")
+        XCTAssertEqual(asked(store), 1)
 
         store.settings.assistantAutoAsksRisky = false
-        let ran = await store.approveAssistantCommand(risky)
+        let ran = await approve(store, risky)
         XCTAssertEqual(ran["approved"] as? Bool, true)
-        XCTAssertEqual(prompter.asked.count, 1, "no second popup")
+        XCTAssertEqual(asked(store), 1, "no second card asked")
+        XCTAssertTrue(prompter.asked.isEmpty, "commands never use a sheet")
     }
 
     func testWithoutAutoModeCommandsAsk() async {
-        let (store, prompter) = makeStore(auto: false)
-        _ = await store.approveAssistantCommand(AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
-        XCTAssertEqual(prompter.asked.count, 1)
+        let (store, _) = makeStore(auto: false)
+        let result = await approve(store, AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
+        XCTAssertEqual(result["error"] as? String, "You denied this action")
+        XCTAssertEqual(asked(store), 1)
+    }
+
+    func testRunAndAlwaysAllowFromTheCard() async {
+        let (store, _) = makeStore(auto: false)
+        let command = AssistantCommand(command: "ollama pull qwen3", cwd: "~")
+        let task = Task { await store.approveAssistantCommand(command, note: "Gets the model") }
+        while store.assistant.pendingCommand == nil { await Task.yield() }
+        let card = store.assistant.pendingCommand!
+        XCTAssertEqual(card.note, "Gets the model")
+        XCTAssertEqual(card.summary, "Downloads the model qwen3 with Ollama")
+        store.assistant.resolveCommand(card.id, .always("ollama pull"))
+        let result = await task.value
+        XCTAssertEqual(result["approved"] as? Bool, true)
+        XCTAssertTrue(store.settings.allowedCommands.contains("ollama pull"))
+        // The next one runs without asking and says why.
+        let again = await approve(store, command)
+        XCTAssertEqual(again["approved"] as? Bool, true)
+        XCTAssertEqual(store.assistant.commandCards.last?.decision, .allowedBefore("ollama pull"))
+    }
+
+    func testStopSkipsAWaitingCard() async {
+        let (store, _) = makeStore(auto: false)
+        let task = Task { await store.approveAssistantCommand(AssistantCommand(command: "ls", cwd: "~")) }
+        while store.assistant.pendingCommand == nil { await Task.yield() }
+        store.assistant.stop()
+        let result = await task.value
+        XCTAssertEqual(result["error"] as? String, "You denied this action")
+        XCTAssertNil(store.assistant.pendingCommand)
     }
 
     func testAutoModeOnlyAppliesInComputerMode() {
@@ -68,8 +118,9 @@ final class ComputerAutoModeTests: XCTestCase {
         let (store, prompter) = makeStore(auto: true)
         store.assistant.markFlaggedTurn(site: "evil.example")
         XCTAssertFalse(store.agentAutoApproves)
-        _ = await store.approveAssistantCommand(AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
-        XCTAssertEqual(prompter.asked.count, 1, "after a flagged page every command asks")
+        _ = await approve(store, AssistantCommand(command: "ollama pull qwen3", cwd: "~"))
+        XCTAssertEqual(asked(store), 1, "after a flagged page every command asks")
+        XCTAssertTrue(store.assistant.commandCards.last?.flagged == true)
         let clicked = await clickPassesGate(store)
         XCTAssertFalse(clicked, "page actions ask again (and the scripted answer is Deny)")
     }
