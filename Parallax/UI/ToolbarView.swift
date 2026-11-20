@@ -49,6 +49,7 @@ struct ToolbarView: View {
                 }
             }
             BrowserMenuButton(store: store, tab: tab)
+            GrokButton(store: store)
             AskButton(store: store)
                 .padding(.leading, 2)
         }

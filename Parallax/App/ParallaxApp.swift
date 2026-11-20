@@ -53,7 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Parallax draws its own tabs; turn off the system window-tab menu items.
         NSWindow.allowsAutomaticWindowTabbing = false
-        MainActor.assumeIsolated { WebViewFactory.warm() }
+        MainActor.assumeIsolated {
+            WebViewFactory.warm()
+            // The Grok overlay's shortcut (⌥Space by default), inside Parallax's windows only.
+            GrokOverlay.shared.start()
+        }
     }
 }
 

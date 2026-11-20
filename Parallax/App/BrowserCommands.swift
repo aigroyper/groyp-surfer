@@ -156,6 +156,9 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .control])
                 .disabled(tab?.isStartPage ?? true)
             RecordingMenuItem(store: store)
+            // Its shortcut (⌥Space by default) is set in Settings ▸ General, so it isn't a menu key.
+            Button("Grok Overlay") { GrokOverlay.shared.toggle(in: store) }
+                .disabled(store == nil)
             Divider()
             // Split View, with Arc's shortcuts.
             Button("New Split View") { store?.addSplitPane() }

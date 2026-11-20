@@ -30,3 +30,66 @@ struct AskButton: View {
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
+
+/// The Grok column's toggle, just left of Assistant: Grok's mark and "Grok", which turns into
+/// × Grok while the column is open in this window. Right-click for saved bots and chats.
+struct GrokButton: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject private var grok = GrokOverlay.shared
+    @ObservedObject private var prefs = GrokOverlayPrefs.shared
+    @State private var hovering = false
+
+    private var open: Bool { grok.isShown(in: store) }
+
+    var body: some View {
+        Button { grok.toggle(in: store) } label: {
+            HStack(spacing: 6) {
+                if open {
+                    Icon(.x, size: 15)
+                } else {
+                    Image("GrokMark").resizable().renderingMode(.template).scaledToFit().frame(width: 14, height: 14)
+                }
+                Text("Grok")
+                    .font(.ui(TypeScale.body, .semibold))
+            }
+            .foregroundStyle(open || hovering ? Theme.text : Theme.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Theme.controlShape.fill(hovering ? Theme.surfaceHover : .clear))
+            .contentShape(Theme.controlShape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(open ? "Close Grok (\(prefs.hotKey.label))" : "Open Grok (\(prefs.hotKey.label)). Right-click for saved bots.")
+        .fixedSize()
+        .accessibilityLabel(open ? "Close Grok" : "Grok")
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .contextMenu { menu }
+    }
+
+    /// Saved bots and chats, and what the removed header used to hold.
+    @ViewBuilder private var menu: some View {
+        ForEach(prefs.bots) { bot in
+            Button(bot.name) {
+                if !open { grok.show(in: store) }
+                grok.open(bot.url)
+            }
+        }
+        if !prefs.bots.isEmpty { Divider() }
+        Button("Save This Chat") { grok.saveCurrent() }
+            .disabled(grok.pageURL == nil || prefs.isSaved(grok.pageURL))
+        Button("New Chat") {
+            if !open { grok.show(in: store) }
+            grok.newChat()
+        }
+        Button("Add Page Link to Chat") {
+            if !open { grok.show(in: store) }
+            grok.add(.link, from: store)
+        }
+        .disabled(store.selectedTab?.url == nil)
+        Divider()
+        Button("Open Grok in a Tab") { grok.openInTab() }
+            .disabled(grok.pageURL == nil)
+        Button("Grok Settings…") { store.showSettings(.general) }
+    }
+}

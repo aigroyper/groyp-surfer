@@ -3,6 +3,8 @@ import AppKit
 
 struct BrowserWindowView: View {
     @ObservedObject var store: TabStore
+    @ObservedObject private var grok = GrokOverlay.shared
+    @ObservedObject private var grokPrefs = GrokOverlayPrefs.shared
     /// Below this the assistant column floats over the page instead of pushing it aside.
     static let minimumPageWidth: CGFloat = 480
 
@@ -25,6 +27,11 @@ struct BrowserWindowView: View {
                         let panelShown = store.assistantPanelOpen && !store.isSettingsVisible && !store.isAssistantPageVisible
                         let panelWidth = AssistantPanel.outerWidth(store.settings)
                         let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
+                        let grokShown = grok.isShown(in: store) && !store.isSettingsVisible && !store.isAssistantPageVisible
+                        let grokWidth = GrokColumn.outerWidth(grokPrefs)
+                        let assistantRoom = panelShown ? panelWidth : 0
+                        let grokDocked = grokShown && geo.size.width - (docked ? panelWidth : 0) - grokWidth >= Self.minimumPageWidth
+                        let pageInset = (docked ? panelWidth : 0) + (grokDocked ? grokWidth : 0)
                         ZStack(alignment: .trailing) {
                             SplitPageArea(store: store, focused: tab)
                                 .overlay {
@@ -36,11 +43,14 @@ struct BrowserWindowView: View {
                                     .animation(.easeInOut(duration: 0.3), value: store.agentGlowVisible)
                                     .allowsHitTesting(false)
                                 }
-                                .padding(.trailing, docked ? panelWidth : 0)
-                            // The docked card's gaps take the window's color, like the bezel around the frame.
-                            if docked {
-                                Theme.window.frame(width: panelWidth)
+                                .padding(.trailing, pageInset)
+                            if pageInset > 0 {
+                                Theme.window.frame(width: pageInset)
                             }
+                            GrokColumn(overlay: grok, prefs: grokPrefs, open: grokShown,
+                                       available: geo.size.width - assistantRoom)
+                                .shadow(color: .black.opacity(grokShown && !grokDocked ? 0.35 : 0), radius: 18, x: -4)
+                                .padding(.trailing, assistantRoom)
                             AssistantPanel(store: store, tab: tab,
                                            hidden: store.isSettingsVisible || store.isAssistantPageVisible,
                                            available: geo.size.width)
