@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WebViewFactory.warm()
             // The Grok overlay's shortcut (⌥Space by default), inside Parallax's windows only.
             GrokOverlay.shared.start()
+            // A page in element fullscreen stays clickable after switching apps and back.
+            FullscreenFocus.start()
         }
     }
 }

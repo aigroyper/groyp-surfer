@@ -56,6 +56,8 @@ import WebKit
 ///                      – Notes (scripted runs pass -NotesFolder <dir> to keep away from real notes)
 ///   record[:<title>] | recordstop | recordstate | recordformat:<mp3|m4a> | recordmic:<on|off>
 ///                      – meeting recording (scripted runs pass -RecordingFolder <dir>)
+///   fsenter:<selector> | fsprobe | fsclick:<x>,<y> | appdeactivate | appactivate
+///                      – element fullscreen: enter it, log windows and key state, click in its window
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -328,6 +330,8 @@ enum DebugAutomation {
                 case "sitejs", "pdfmarkup", "pdftool", "pdfmark", "pdfnote", "pdfundo", "pdfsave", "pdfstate", "pdfdone",
                      "importbrowser", "historycount", "sheetbutton", "sheettext", "sharestate", "hit", "pdfwhere":
                     await runGaps(cmd, arg, store: store)
+                case "fsenter", "fsprobe", "appactivate", "appdeactivate", "fsclick":
+                    await runFullscreen(cmd, arg, store: store)
                 case "readerstate": log("  available=\(store.selectedTab?.readerAvailable ?? false) article=\(store.selectedTab?.readerArticle.map { "\($0.title) words=\($0.wordCount)" } ?? "nil")")
                 case "snapwebs":
                     func webs(_ v: NSView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(webs) }
