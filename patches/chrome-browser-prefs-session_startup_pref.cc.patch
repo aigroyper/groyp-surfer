@@ -1,0 +1,13 @@
+--- a/chrome/browser/prefs/session_startup_pref.cc
++++ b/chrome/browser/prefs/session_startup_pref.cc
+@@ -66,6 +66,10 @@
+ 
+ // static
+ SessionStartupPref::Type SessionStartupPref::GetDefaultStartupType() {
++  // Parallax: reopen last session's tabs by default, like Parallax WebKit.
++  if ((true)) {
++    return SessionStartupPref::LAST;
++  }
+ #if BUILDFLAG(IS_CHROMEOS)
+   return SessionStartupPref::LAST;
+ #else

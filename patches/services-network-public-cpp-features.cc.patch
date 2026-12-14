@@ -1,0 +1,13 @@
+--- a/services/network/public/cpp/features.cc
++++ b/services/network/public/cpp/features.cc
+@@ -23,6 +23,10 @@
+              "NoCrossOriginReferrers",
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ 
++BASE_FEATURE(kParallaxTrimCrossOriginReferrers,
++             "ParallaxTrimCrossOriginReferrers",
++             base::FEATURE_DISABLED_BY_DEFAULT);
++
+ 
+ BASE_FEATURE(kNetworkErrorLogging, base::FEATURE_ENABLED_BY_DEFAULT);
+ 

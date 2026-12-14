@@ -1,0 +1,41 @@
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_actions.h"
+ 
++#include "ui/gfx/parallax_lucide_icons.h"
++
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -746,6 +748,29 @@
+             .SetVisible(glic::GlicEnabling::ShouldShowGlicButton(profile))
+             .Build());
+   }
++
++  // Parallax: Grok's docked panel uses the Assistant side panel entry, which
++  // Chromium itself doesn't use.
++  root_action_item_->AddChild(
++      SidePanelAction(SidePanelEntryId::kAssistant,
++                      IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_GLIC,
++                      IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_GLIC,
++                      gfx::ParallaxLucideIcon("sparkles"),
++                      kActionSidePanelShowAssistant, bwi, false)
++          .SetText(u"Grok")
++          .SetTooltipText(u"Grok")
++          .Build());
++
++  // Parallax: the assistant column uses the (unused) Side Search entry.
++  root_action_item_->AddChild(
++      SidePanelAction(SidePanelEntryId::kSideSearch,
++                      IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_GLIC,
++                      IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_GLIC,
++                      gfx::ParallaxLucideIcon("message-square-more"),
++                      kActionSidePanelShowSideSearch, bwi, false)
++          .SetText(u"Assistant")
++          .SetTooltipText(u"Assistant")
++          .Build());
+ }
+ 
+ void BrowserActions::InitializePageActionIconActions() {

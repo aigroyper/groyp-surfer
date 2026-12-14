@@ -1,0 +1,81 @@
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/extensions/api/settings_private/prefs_util.h"
+ 
++#include "components/policy/core/common/policy_pref_names.h"  // nogncheck
++
+ #include <memory>
+ 
+ #include "ash/constants/ash_pref_names.h"
+@@ -302,6 +304,69 @@
+       settings_api::PrefType::kBoolean;
+ #endif
+   (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
++  (*s_allowlist)["parallax.corner_radius"] = settings_api::PrefType::kNumber;
++  (*s_allowlist)["parallax.theme"] = settings_api::PrefType::kString;
++  (*s_allowlist)["parallax.palette_overrides"] =
++      settings_api::PrefType::kDictionary;
++  (*s_allowlist)["parallax.density"] = settings_api::PrefType::kString;
++  (*s_allowlist)["parallax.font_display"] = settings_api::PrefType::kString;
++  (*s_allowlist)["parallax.font_body"] = settings_api::PrefType::kString;
++  (*s_allowlist)["parallax.font_mono"] = settings_api::PrefType::kString;
++  (*s_allowlist)["parallax.font_scale"] = settings_api::PrefType::kNumber;
++  (*s_allowlist)["parallax.uppercase_labels"] =
++      settings_api::PrefType::kBoolean;
++  (*s_allowlist)["parallax.saved_themes"] = settings_api::PrefType::kList;
++  // Parallax: Settings > Privacy and Advanced security measures.
++  for (const char* pref :
++       {"parallax.send_gpc", "parallax.block_youtube_ads",
++        "parallax.fingerprint_protection",
++        "parallax.block_autoplay_sound", "parallax.ntp.show_site_art",
++        "parallax.security.block_popups",
++        "parallax.security.block_third_party_frames",
++        "parallax.security.lockdown", "parallax.security.no_js_on_http",
++        "parallax.security.block_device_access",
++        "parallax.security.block_external_apps",
++        "parallax.security.block_clipboard_read"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kBoolean;
++  }
++  // Parallax Shields (Settings > Shields and Privacy).
++  for (const char* pref :
++       {"parallax.shields.forget_me", "parallax.shields.block_scripts",
++        "parallax.shields.social.google", "parallax.shields.social.facebook",
++        "parallax.shields.social.twitter", "parallax.shields.social.linkedin",
++        "parallax.shields.show_count", "parallax.privacy.strip_params",
++        "parallax.privacy.debounce", "parallax.privacy.de_amp",
++        "parallax.privacy.reduce_language",
++        "parallax.privacy.reject_cookie_banners",
++        "parallax.security.block_dangerous_sites"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kBoolean;
++  }
++  for (const char* pref : {"parallax.shields.ads",
++                           "parallax.shields.fingerprinting",
++                           "parallax.privacy.referrers"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
++  }
++  for (const char* pref : {"parallax.tor.enabled", "parallax.tor.onion_redirect"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kBoolean;
++  }
++  for (const char* pref : {"parallax.tor.bridges", "parallax.tor.custom_bridges"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kString;
++  }
++  // Parallax: Settings > Shields > Clear when Parallax quits.
++  (*s_allowlist)["browser.clear_data.clear_on_exit"] =
++      settings_api::PrefType::kList;
++  (*s_allowlist)[::prefs::kWebRTCIPHandlingPolicy] =
++      settings_api::PrefType::kString;
++  (*s_allowlist)[::prefs::kHttpsFirstBalancedMode] =
++      settings_api::PrefType::kBoolean;
++  // Parallax: Settings > Profiles > Show the profile chooser on startup
++  // (Local State).
++  (*s_allowlist)[prefs::kBrowserShowProfilePickerOnStartup] =
++      settings_api::PrefType::kBoolean;
++  (*s_allowlist)["parallax.sleep_tabs_after_minutes"] =
++      settings_api::PrefType::kNumber;
++  (*s_allowlist)[policy::policy_prefs::kDownloadRestrictions] =
++      settings_api::PrefType::kNumber;
+   (*s_allowlist)[contextual_search::kDriveConsentState] =
+       settings_api::PrefType::kNumber;
+   (*s_allowlist)[::prefs::kShowForwardButton] =

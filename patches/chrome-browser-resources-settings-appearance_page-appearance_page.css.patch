@@ -1,0 +1,190 @@
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.css
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.css
+@@ -46,3 +46,187 @@
+ .indented-rows .cr-row {
+   padding-inline-start: 0;
+ }
++
++/* Parallax: built-in theme grid. */
++.parallax-themes-row {
++  align-items: stretch;
++  flex-direction: column;
++  padding-block: 14px;
++}
++
++.parallax-label {
++  color: var(--cr-secondary-text-color);
++  font-size: 10px;
++  font-weight: 600;
++  letter-spacing: 1.2px;
++  margin-bottom: 10px;
++  text-transform: uppercase;
++}
++
++.parallax-theme-grid {
++  display: grid;
++  gap: 12px;
++  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
++}
++
++.parallax-theme-tile {
++  background: transparent;
++  border: 1px solid var(--parallax-stroke);
++  border-radius: var(--parallax-radius-card, 10px);
++  color: var(--cr-primary-text-color);
++  cursor: pointer;
++  display: flex;
++  flex-direction: column;
++  font: inherit;
++  gap: 6px;
++  padding: 8px;
++  text-align: start;
++}
++
++.parallax-theme-tile:hover {
++  background: var(--color-sys-state-hover-on-subtle, rgba(128, 128, 128, 0.08));
++}
++
++.parallax-theme-tile[active] {
++  border: 2px solid var(--cr-primary-text-color);
++  padding: 7px;
++}
++
++.parallax-theme-preview {
++  border: 1px solid rgba(255, 255, 255, 0.08);
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++  height: 72px;
++  padding: 6px;
++}
++
++.parallax-theme-preview-bar {
++  align-items: center;
++  display: flex;
++  gap: 4px;
++}
++
++.parallax-theme-preview-bar .dot {
++  border-radius: 50%;
++  height: 4px;
++  width: 4px;
++}
++
++.parallax-theme-preview-bar .tab {
++  height: 6px;
++  width: 30px;
++}
++
++.parallax-theme-preview-field {
++  display: flex;
++  height: 12px;
++  justify-content: flex-end;
++  padding: 2px;
++}
++
++.parallax-theme-preview-field .accent {
++  width: 14px;
++}
++
++.parallax-theme-preview-cards {
++  display: flex;
++  flex: 1;
++  gap: 5px;
++}
++
++.parallax-theme-preview-cards span {
++  flex: 1;
++}
++
++.parallax-theme-name {
++  display: flex;
++  font-size: 13px;
++  font-weight: 600;
++  justify-content: space-between;
++}
++
++.parallax-theme-blurb {
++  align-items: center;
++  color: var(--cr-secondary-text-color);
++  display: flex;
++  font-size: 12px;
++  gap: 4px;
++  overflow: hidden;
++  white-space: nowrap;
++}
++
++.parallax-theme-blurb .swatch {
++  border-radius: 50%;
++  flex: none;
++  height: 12px;
++  width: 12px;
++}
++
++.parallax-buttons-row,
++.parallax-button-group {
++  display: flex;
++  gap: 8px;
++}
++
++.parallax-color-row {
++  gap: 10px;
++}
++
++.parallax-hex {
++  color: var(--cr-secondary-text-color);
++  font-family: var(--parallax-font-mono, ui-monospace, Menlo, monospace);
++  font-size: 12px;
++}
++
++.parallax-swatch {
++  border: 1px solid var(--parallax-stroke);
++  border-radius: var(--parallax-radius-control, 6px);
++  cursor: pointer;
++  display: block;
++  height: 22px;
++  overflow: hidden;
++  position: relative;
++  width: 38px;
++}
++
++.parallax-swatch input {
++  cursor: pointer;
++  height: 100%;
++  inset: 0;
++  opacity: 0;
++  position: absolute;
++  width: 100%;
++}
++
++.parallax-edited {
++  color: var(--color-sys-error, #f99c00);
++  font-size: 11px;
++  margin-inline-start: 6px;
++}
++
++/* Parallax: saved themes, the name field and the delete button. */
++.parallax-saved-tile {
++  position: relative;
++}
++
++.parallax-saved-tile .parallax-theme-tile {
++  width: 100%;
++}
++
++.parallax-delete-theme {
++  --cr-icon-button-size: 24px;
++  inset-inline-end: 4px;
++  opacity: 0;
++  position: absolute;
++  top: 4px;
++}
++
++.parallax-saved-tile:hover .parallax-delete-theme,
++.parallax-delete-theme:focus-visible {
++  opacity: 1;
++}
++
++.parallax-theme-name-input {
++  width: 180px;
++}

@@ -1,0 +1,11 @@
+--- a/components/ntp_tiles/constants.cc
++++ b/components/ntp_tiles/constants.cc
+@@ -11,7 +11,7 @@
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+ const size_t kMaxNumCustomLinks = 8;
+ #else
+-const size_t kMaxNumCustomLinks = 10;
++const size_t kMaxNumCustomLinks = 12;  // Parallax: as in Parallax WebKit.
+ #endif
+ 
+ // If custom links are enabled, an additional tile may be returned making up to

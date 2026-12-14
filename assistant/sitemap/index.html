@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Site Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+  <link rel="stylesheet" href="app.css">
+  <script src="parse.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="column">
+    <header id="header">
+      <div id="site">
+        <div id="site-host">Site Map</div>
+        <div id="site-summary"></div>
+      </div>
+      <button id="scan" class="chip" type="button" title="Fetch the site's pages and follow their links (no cookies)">
+        <span class="icon" data-icon="radar"></span><span id="scan-label">Scan</span>
+      </button>
+      <button id="refresh" class="icon-button" type="button" title="Start over for this site" data-icon="refresh"></button>
+      <button id="copy" class="icon-button" type="button" title="Copy every URL" data-icon="copy"></button>
+      <button id="close" class="icon-button" type="button" title="Close" data-icon="x"></button>
+    </header>
+
+    <div id="tools">
+      <label id="filter-box">
+        <span class="icon" data-icon="search"></span>
+        <input id="filter" type="search" placeholder="Filter paths" autocomplete="off" spellcheck="false">
+      </label>
+      <div id="sources" role="group" aria-label="Show pages found by">
+        <button type="button" class="seg" data-source="" aria-pressed="true">All</button>
+        <button type="button" class="seg" data-source="sitemap" aria-pressed="false">Sitemap</button>
+        <button type="button" class="seg" data-source="page" aria-pressed="false">Page</button>
+        <button type="button" class="seg" data-source="scan" aria-pressed="false">Scan</button>
+      </div>
+    </div>
+
+    <div id="status" aria-live="polite"></div>
+    <main id="tree" role="tree" aria-label="Pages"></main>
+    <div id="empty" hidden></div>
+  </div>
+</body>
+</html>

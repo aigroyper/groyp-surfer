@@ -1,0 +1,68 @@
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+@@ -15,7 +15,8 @@
+ :host {
+   --profile-item-border-width: 1px;
+   --profile-item-margin: 4px;
+-  --profile-item-background: var(--google-grey-50);
++  /* Parallax: Comet surface cards from the browser theme. */
++  --profile-item-background: var(--color-sys-surface, #212323);
+   --picker-logo-height: 44px;
+ }
+ 
+@@ -101,7 +102,8 @@
+ .profile-item {
+   align-items: center;
+   background-color: var(--profile-item-background);
+-  border-radius: 8px;
++  border: 1px solid var(--color-sys-divider, rgba(255, 255, 255, 0.12));
++  border-radius: var(--parallax-radius-card, 10px);
+   display: flex;
+   flex-direction: column;
+   height: var(--profile-item-height);
+@@ -120,7 +122,8 @@
+ #addProfile.profile-item {
+   --cr-hover-background-color: none;
+   background-color: transparent;
+-  border: var(--profile-item-border-width) dashed var(--google-grey-300);
++  border: var(--profile-item-border-width) dashed
++      var(--color-sys-neutral-outline, rgba(255, 255, 255, 0.2));
+   box-shadow: none;
+   position: relative;
+ }
+@@ -133,8 +136,8 @@
+ cr-icon[icon='profiles:add-custom'] {
+   --iron-icon-height: var(--profile-card-avatar-icon-size);
+   --iron-icon-width: var(--profile-card-avatar-icon-size);
+-  --iron-icon-fill-color: var(--google-grey-100);
+-  --iron-icon-stroke-color: var(--google-grey-700);
++  --iron-icon-fill-color: var(--color-sys-surface-container-high, #2A2C2C);
++  --iron-icon-stroke-color: var(--color-sys-on-surface-subtle, #707373);
+ }
+ 
+ #browseAsGuestButton {
+@@ -169,20 +172,16 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   :host {
+-    --profile-item-background: var(--google-grey-900);
++    --profile-item-background: var(--color-sys-surface, #212323);
+   }
+ 
+   :host([is-refreshed-ui_]) {
+-    --profile-item-background: var(--cr-fallback-color-surface5);
++    --profile-item-background: var(--color-sys-surface, #212323);
+   }
+ 
+-  .profile-item,
+-  #addProfile.profile-item {
+-    border-color: var(--google-grey-700);
+-  }
+ 
+   cr-icon[icon='profiles:add-custom'] {
+-    --iron-icon-fill-color: var(--google-grey-500);
+-    --iron-icon-stroke-color: rgb(48, 48, 50);
++    --iron-icon-fill-color: var(--color-sys-surface-container-high, #2A2C2C);
++    --iron-icon-stroke-color: var(--color-sys-on-surface-subtle, #707373);
+   }
+ }

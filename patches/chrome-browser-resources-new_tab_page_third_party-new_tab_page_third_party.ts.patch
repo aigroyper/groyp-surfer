@@ -1,0 +1,439 @@
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+@@ -2,31 +2,424 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-import 'chrome://resources/cr_components/most_visited/most_visited.js';
++// Parallax: the new-tab page from Parallax WebKit (StartPageView): wordmark and
++// clock, "Where to next?", and the person's Destinations cards with each
++// site's own art. Shortcuts are Chromium's custom links (add, edit, remove,
++// drag to reorder, 1-9 to open). Menus and dialogs are drawn in the page.
+ 
+-import {assert} from 'chrome://resources/js/assert.js';
+-import {skColorToRgba} from 'chrome://resources/js/color_utils.js';
++import {browserProxyFactory} from 'chrome://resources/cr_components/most_visited/most_visited.mojom-webui.js';
++import type {MostVisitedInfo, MostVisitedTile} from 'chrome://resources/cr_components/most_visited/most_visited.mojom-webui.js';
++import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+ 
+ import {BrowserProxy} from './browser_proxy.js';
+ 
++const MAX_SHORTCUTS = 12;
+ 
+ const {callbackRouter, handler} = BrowserProxy.getInstance();
++const mostVisited = browserProxyFactory.getInstance();
+ 
+ callbackRouter.setTheme.addListener(theme => {
+   const html = document.documentElement;
+   html.toggleAttribute('has-custom-background', theme.hasCustomBackground);
+   const style = html.style;
+-  style.backgroundColor = theme.colorBackground;
+-  const backgroundImage = `image-set(
++  style.backgroundImage = theme.hasCustomBackground ?
++      `image-set(
+       url(chrome://theme/IDR_THEME_NTP_BACKGROUND?${theme.id}) 1x,
+-      url(chrome://theme/IDR_THEME_NTP_BACKGROUND@2x?${theme.id}) 2x)`;
+-  style.backgroundImage = theme.hasCustomBackground ? backgroundImage : 'unset';
++      url(chrome://theme/IDR_THEME_NTP_BACKGROUND@2x?${theme.id}) 2x)` :
++      'unset';
+   style.backgroundRepeat = theme.backgroundTiling;
+   style.backgroundPosition = theme.backgroundPosition;
+-  style.setProperty('--ntp-theme-text-color', skColorToRgba(theme.textColor));
+-
+-  const mostVisitedElement = document.querySelector('cr-most-visited');
+-  assert(mostVisitedElement);
+-  mostVisitedElement.theme = theme.mostVisited;
+ });
+ handler.updateTheme();
++
++function $<T extends HTMLElement>(id: string): T {
++  return document.getElementById(id) as T;
++}
++
++const LUCIDE: Record<string, string[]> = {
++  'arrow-up-right': ['M7 7h10v10', 'M7 17 17 7'],
++  'plus': ['M5 12h14', 'M12 5v14'],
++};
++
++// Built node by node: WebUI's Trusted Types policy rejects DOMParser/innerHTML.
++function icon(name: string, size: number): SVGElement {
++  const ns = 'http://www.w3.org/2000/svg';
++  const svg = document.createElementNS(ns, 'svg');
++  svg.setAttribute('class', 'lucide');
++  svg.setAttribute('viewBox', '0 0 24 24');
++  svg.setAttribute('width', String(size));
++  svg.setAttribute('height', String(size));
++  for (const d of LUCIDE[name]!) {
++    const path = document.createElementNS(ns, 'path');
++    path.setAttribute('d', d);
++    svg.appendChild(path);
++  }
++  return svg;
++}
++
++function el(tag: string, className?: string, text?: string): HTMLElement {
++  const node = document.createElement(tag);
++  if (className) {
++    node.className = className;
++  }
++  if (text !== undefined) {
++    node.textContent = text;
++  }
++  return node;
++}
++
++// --- Clock: "16 NOV 2026  ·  10:36:12 AM CST", in the Mac's own locale.
++
++function updateClock() {
++  const now = new Date();
++  const day = now.toLocaleDateString(undefined,
++      {day: '2-digit', month: 'short', year: 'numeric'});
++  const time = now.toLocaleTimeString(undefined, {
++    hour: 'numeric',
++    minute: '2-digit',
++    second: '2-digit',
++    timeZoneName: 'short',
++  });
++  $('clock').textContent = `${day}  ·  ${time}`.toUpperCase();
++}
++updateClock();
++setInterval(updateClock, 1000);
++
++// --- Site art.
++
++interface SiteArt {
++  hero?: string;
++  icon?: string;
++  brand?: string;
++}
++
++const showSiteArt = loadTimeData.valueExists('parallaxShowSiteArt') &&
++    loadTimeData.getBoolean('parallaxShowSiteArt');
++const artCache = new Map<string, Promise<SiteArt>>();
++
++function siteArt(url: string): Promise<SiteArt> {
++  let art = artCache.get(url);
++  if (!art) {
++    // fetch() cannot load chrome:// URLs, but a JSON module can.
++    art = import(`./parallax-site-art.json?url=${encodeURIComponent(url)}`, {
++            with: {type: 'json'},
++          })
++              .then((m: {default: SiteArt}) => m.default)
++              .catch(() => ({}));
++    artCache.set(url, art);
++  }
++  return art;
++}
++
++function applyArt(tile: HTMLElement, art: SiteArt) {
++  if (!art.hero && !art.icon) {
++    return;
++  }
++  tile.toggleAttribute('branded', true);
++  const layer = el('div', 'art');
++  layer.style.background = art.brand || 'black';
++  if (art.hero) {
++    const hero = el('div', 'hero');
++    hero.style.backgroundImage = `url("${art.hero}")`;
++    layer.appendChild(hero);
++  } else if (art.icon) {
++    const ghost = document.createElement('img');
++    ghost.className = 'ghost';
++    ghost.src = art.icon;
++    ghost.alt = '';
++    layer.appendChild(ghost);
++    const mark = tile.querySelector('.mark');
++    if (mark) {
++      mark.textContent = '';
++      const img = document.createElement('img');
++      img.src = art.icon;
++      img.alt = '';
++      mark.appendChild(img);
++    }
++  }
++  const scrim = el('div', 'scrim');
++  const stops = art.hero ? [0.22, 0.18, 0.78, 0.9] : [0.08, 0.12, 0.45, 0.6];
++  stops.forEach((s, i) => scrim.style.setProperty(`--s${i}`, String(s)));
++  layer.appendChild(scrim);
++  tile.prepend(layer);
++  if (art.hero) {
++    tile.querySelector('.mark')?.remove();
++  }
++}
++
++// --- Shortcuts.
++
++let tiles: MostVisitedTile[] = [];
++let menuTile: MostVisitedTile|null = null;
++let editing: MostVisitedTile|null = null;
++let dragIndex = -1;
++
++function hostOf(url: string): string {
++  try {
++    const parsed = new URL(url);
++    return parsed.host.replace(/^www\./, '') +
++        (parsed.pathname === '/' ? '' : parsed.pathname);
++  } catch {
++    return url;
++  }
++}
++
++function render() {
++  const grid = $('grid');
++  grid.textContent = '';
++  $('count').textContent = String(tiles.length).padStart(2, '0');
++  tiles.forEach((tile, index) => {
++    const url = tile.url;
++    const card = el('a', 'tile') as HTMLAnchorElement;
++    card.href = url;
++    card.draggable = true;
++    card.setAttribute('role', 'listitem');
++    const key = index < 9 ? String(index + 1) : '';
++    card.title = key ? `Open ${hostOf(url)} · ${key}` : `Open ${hostOf(url)}`;
++    const top = el('div', 'top');
++    top.appendChild(el('span', 'key', key ? `0${key}` : '—'));
++    const title = tile.title || hostOf(url);
++    top.appendChild(el('span', 'mark', (title[0] || '?').toUpperCase()));
++    card.appendChild(top);
++    const bottom = el('div', 'bottom');
++    const names = el('div', 'names');
++    names.appendChild(el('div', 'name', title));
++    names.appendChild(el('div', 'host', hostOf(url)));
++    bottom.appendChild(names);
++    const go = icon('arrow-up-right', 13);
++    go.classList.add('go');
++    bottom.appendChild(go);
++    card.appendChild(bottom);
++    card.appendChild(el('div', 'bar'));
++
++    card.addEventListener('contextmenu', e => {
++      e.preventDefault();
++      openMenu(tile, e.clientX, e.clientY);
++    });
++    card.addEventListener('dragstart', e => {
++      dragIndex = index;
++      card.classList.add('dragging');
++      e.dataTransfer!.effectAllowed = 'move';
++      e.dataTransfer!.setData('text/uri-list', url);
++    });
++    card.addEventListener('dragend', () => {
++      dragIndex = -1;
++      card.classList.remove('dragging');
++    });
++    card.addEventListener('dragover', e => {
++      if (dragIndex >= 0 && dragIndex !== index) {
++        e.preventDefault();
++        e.dataTransfer!.dropEffect = 'move';
++      }
++    });
++    card.addEventListener('drop', e => {
++      if (dragIndex < 0 || dragIndex === index) {
++        return;
++      }
++      e.preventDefault();
++      const moved = tiles[dragIndex]!;
++      tiles.splice(dragIndex, 1);
++      tiles.splice(index, 0, moved);
++      mostVisited.handler.reorderMostVisitedTile(moved, index);
++      dragIndex = -1;
++      render();
++    });
++    grid.appendChild(card);
++    if (showSiteArt) {
++      siteArt(url).then(art => applyArt(card, art));
++    }
++  });
++  if (tiles.length < MAX_SHORTCUTS) {
++    const add = el('button', 'tile add');
++    add.setAttribute('role', 'listitem');
++    const top = el('div', 'top');
++    top.appendChild(el('span', 'key', 'NEW'));
++    const mark = el('span', 'mark');
++    mark.appendChild(icon('plus', 20));
++    top.appendChild(mark);
++    add.appendChild(top);
++    const bottom = el('div', 'bottom');
++    const names = el('div', 'names');
++    names.appendChild(el('div', 'name', 'Add shortcut'));
++    names.appendChild(el('div', 'host', 'Name and address'));
++    bottom.appendChild(names);
++    add.appendChild(bottom);
++    add.addEventListener('click', () => openEditor(null));
++    grid.appendChild(add);
++  }
++}
++
++mostVisited.callbackRouter.setMostVisitedInfo.addListener(
++    (info: MostVisitedInfo) => {
++      tiles = info.tiles.slice(0, MAX_SHORTCUTS);
++      render();
++    });
++mostVisited.handler.updateMostVisitedInfo();
++
++// --- Menu.
++
++function openMenu(tile: MostVisitedTile, x: number, y: number) {
++  menuTile = tile;
++  const menu = $('menu');
++  menu.hidden = false;
++  const w = menu.offsetWidth;
++  const h = menu.offsetHeight;
++  menu.style.left = `${Math.min(x, window.innerWidth - w - 8)}px`;
++  menu.style.top = `${Math.min(y, window.innerHeight - h - 8)}px`;
++  $('menuOpenNewTab').focus();
++}
++
++function closeMenu() {
++  $('menu').hidden = true;
++}
++
++document.addEventListener('click', e => {
++  if (!$('menu').contains(e.target as Node)) {
++    closeMenu();
++  }
++});
++window.addEventListener('blur', closeMenu);
++window.addEventListener('scroll', closeMenu);
++
++$('menuOpenNewTab').addEventListener('click', () => {
++  if (menuTile) {
++    window.open(menuTile.url, '_blank');
++  }
++  closeMenu();
++});
++$('menuEdit').addEventListener('click', () => {
++  closeMenu();
++  if (menuTile) {
++    openEditor(menuTile);
++  }
++});
++$('menuRemove').addEventListener('click', () => {
++  closeMenu();
++  if (menuTile) {
++    const removed = menuTile;
++    mostVisited.handler.deleteMostVisitedTile(removed);
++    showToast(`Removed ${removed.title || hostOf(removed.url)}`, () => {
++      mostVisited.handler.undoMostVisitedTileAction(removed.source);
++    });
++  }
++});
++
++// --- Toast with Undo.
++
++let toastTimer = 0;
++let toastUndo: (() => void)|null = null;
++
++function showToast(text: string, undo: () => void) {
++  $('toastText').textContent = text;
++  toastUndo = undo;
++  $('toast').hidden = false;
++  clearTimeout(toastTimer);
++  toastTimer = setTimeout(() => {
++    $('toast').hidden = true;
++  }, 5000);
++}
++
++$('toastUndo').addEventListener('click', () => {
++  toastUndo?.();
++  $('toast').hidden = true;
++});
++
++// --- Add / edit dialog.
++
++function normalizeUrl(input: string): string|null {
++  let text = input.trim();
++  if (!text) {
++    return null;
++  }
++  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
++    text = `https://${text}`;
++  }
++  try {
++    const url = new URL(text);
++    if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
++        !url.hostname.includes('.') && url.hostname !== 'localhost') {
++      return null;
++    }
++    return url.href;
++  } catch {
++    return null;
++  }
++}
++
++function openEditor(tile: MostVisitedTile|null) {
++  editing = tile;
++  $('editorTitle').textContent = tile ? 'Edit shortcut' : 'Add shortcut';
++  $('editorSave').textContent = tile ? 'Save' : 'Add';
++  $<HTMLInputElement>('editorName').value = tile?.title || '';
++  $<HTMLInputElement>('editorUrl').value = tile?.url || '';
++  $('editorError').textContent = '';
++  $('scrim').hidden = false;
++  (tile ? $('editorName') : $('editorUrl')).focus();
++}
++
++function closeEditor() {
++  $('scrim').hidden = true;
++  editing = null;
++}
++
++$('editorCancel').addEventListener('click', closeEditor);
++$('scrim').addEventListener('mousedown', e => {
++  if (e.target === $('scrim')) {
++    closeEditor();
++  }
++});
++$('editorUrl').addEventListener('input', () => {
++  $('editorError').textContent = '';
++});
++$('editor').addEventListener('submit', async e => {
++  e.preventDefault();
++  const url = normalizeUrl($<HTMLInputElement>('editorUrl').value);
++  if (!url) {
++    $('editorError').textContent =
++        'Enter a web address like example.com or https://example.com.';
++    return;
++  }
++  const name = $<HTMLInputElement>('editorName').value.trim() ||
++      hostOf(url).split('/')[0]!;
++  const {success} = editing ?
++      await mostVisited.handler.updateMostVisitedTile(
++          editing, url, name) :
++      await mostVisited.handler.addMostVisitedTile(url, name);
++  if (!success) {
++    $('editorError').textContent = 'That shortcut is already on the page.';
++    return;
++  }
++  closeEditor();
++});
++
++// --- Keys: 1-9 open a shortcut, Shift opens it in a new tab, Esc closes.
++
++document.addEventListener('keydown', e => {
++  if (e.key === 'Escape') {
++    closeMenu();
++    if (!$('scrim').hidden) {
++      closeEditor();
++    }
++    return;
++  }
++  const target = e.target as HTMLElement;
++  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat ||
++      target.matches('input, textarea, [contenteditable]') ||
++      !$('scrim').hidden) {
++    return;
++  }
++  const digit = /^Digit([1-9])$/.exec(e.code);
++  if (!digit) {
++    return;
++  }
++  const tile = tiles[Number(digit[1]) - 1];
++  if (!tile) {
++    return;
++  }
++  e.preventDefault();
++  if (e.shiftKey) {
++    window.open(tile.url, '_blank');
++  } else {
++    window.location.href = tile.url;
++  }
++});

@@ -1,0 +1,13 @@
+--- a/chrome/browser/profiles/profile.cc
++++ b/chrome/browser/profiles/profile.cc
+@@ -124,7 +124,10 @@
+   // Non-Primary OTR profiles are not supposed to create Browser windows.
+   // DevTools::BrowserContext, MediaRouter::Presentation, and
+   // CaptivePortal::Signin are exceptions to this ban.
++  // Parallax: Private windows with Tor share "Parallax::Tor".
+   if (*this == PrimaryID() || IsDevTools() ||
++      base::StartsWith(profile_id_, "Parallax::Tor",
++                       base::CompareCase::SENSITIVE) ||
+       base::StartsWith(profile_id_, kMediaRouterOTRProfileIDPrefix,
+                        base::CompareCase::SENSITIVE)) {
+     return true;

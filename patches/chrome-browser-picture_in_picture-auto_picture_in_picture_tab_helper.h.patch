@@ -1,0 +1,74 @@
+--- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h
++++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h
+@@ -5,6 +5,10 @@
+ #ifndef CHROME_BROWSER_PICTURE_IN_PICTURE_AUTO_PICTURE_IN_PICTURE_TAB_HELPER_H_
+ #define CHROME_BROWSER_PICTURE_IN_PICTURE_AUTO_PICTURE_IN_PICTURE_TAB_HELPER_H_
+ 
++#include <memory>
++#include <utility>
++#include <vector>
++
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -12,6 +16,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/picture_in_picture/auto_picture_in_picture_window_occlusion_helper_base.h"
+ #include "components/content_settings/core/common/content_settings.h"
++#include "content/public/browser/media_player_id.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "media/base/picture_in_picture_events_info.h"
+ #include "mojo/public/cpp/bindings/receiver.h"
+@@ -37,6 +42,7 @@
+ }  // namespace tabs
+ 
+ class AutoPictureInPictureHatsService;
++class ParallaxHiddenTabDelegate;
+ class AutoPictureInPictureSafeBrowsingCheckerClient;
+ class AutoPictureInPictureTabObserverHelperBase;
+ class AutoPipSettingHelper;
+@@ -92,6 +98,12 @@
+   void PrimaryPageChanged(content::Page& page) override;
+   void MediaPictureInPictureChanged(bool is_in_picture_in_picture) override;
+   void MediaSessionCreated(content::MediaSession* media_session) override;
++  void MediaStartedPlaying(const MediaPlayerInfo& video_type,
++                           const content::MediaPlayerId& id) override;
++  void MediaStoppedPlaying(
++      const MediaPlayerInfo& video_type,
++      const content::MediaPlayerId& id,
++      WebContentsObserver::MediaStoppedReason reason) override;
+ 
+   // Called by `tab_observer_helper_` when the tab changes between
+   // activated and unactivated.
+@@ -177,6 +189,10 @@
+   // any auto-pip window we have open, though there might also not be one.
+   void OnTabBecameActive();
+ 
++  // Parallax: Hide Tab took this tab off the strip (`hidden` true), or
++  // the hidden tabs list put it back, selected (`hidden` false).
++  void ParallaxOnTabHiddenChanged(bool hidden);
++
+   void set_clock_for_testing(const base::TickClock* testing_clock) {
+     clock_ = testing_clock;
+   }
+@@ -403,6 +419,20 @@
+   // becomes visible again).
+   base::TimeTicks auto_picture_in_picture_activation_time_;
+ 
++  // Parallax: playing players (muted ones included) and whether each said it
++  // has video, newest last. Chromium's own path only sees a single audible
++  // player; this one floats muted videos and pages with several players too.
++  std::vector<std::pair<content::MediaPlayerId, bool>> parallax_playing_videos_;
++  // Parallax: when a request sent by ParallaxMaybeEnterAutoPictureInPicture()
++  // stops counting as pending.
++  base::TimeTicks parallax_request_pending_until_;
++
++  // Parallax: a hidden tab is off every window, so it has no
++  // WebContentsDelegate and Picture-in-Picture requests fail. This stands in
++  // while it is hidden.
++  std::unique_ptr<ParallaxHiddenTabDelegate> parallax_hidden_delegate_;
++  bool ParallaxMaybeEnterAutoPictureInPicture();
++
+   // True if the 'EnterAutoPictureInPicture' action is available on the media
+   // session.
+   bool is_enter_auto_picture_in_picture_available_ = false;

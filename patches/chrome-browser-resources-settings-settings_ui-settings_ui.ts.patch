@@ -1,0 +1,15 @@
+--- a/chrome/browser/resources/settings/settings_ui/settings_ui.ts
++++ b/chrome/browser/resources/settings/settings_ui/settings_ui.ts
+@@ -102,9 +102,9 @@
+   override connectedCallback() {
+     super.connectedCallback();
+ 
+-    const enableThemedColors =
+-        loadTimeData.getString('webuiRefresh2026') !== '' ||
+-        loadTimeData.getString('settingsRefresh2026') !== '';
++    // Parallax: Settings always takes the browser theme's colors (and the
++    // --parallax-radius-* vars) from chrome://theme/colors.css.
++    const enableThemedColors = true;
+     if (enableThemedColors) {
+       this.addThemedColors_();
+       ColorChangeUpdater.forDocument().start();

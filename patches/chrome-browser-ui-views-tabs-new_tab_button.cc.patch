@@ -1,0 +1,13 @@
+--- a/chrome/browser/ui/views/tabs/new_tab_button.cc
++++ b/chrome/browser/ui/views/tabs/new_tab_button.cc
+@@ -29,6 +29,10 @@
+   set_context_menu_controller(this);
+   SetProperty(views::kElementIdentifierKey, kNewTabButtonElementId);
+   set_paint_transparent_for_glass(true);
++  // Parallax: as Parallax WebKit's "+": no fill, a strokeStrong border under
++  // the pointer, a 14.5 DIP icon (15 here).
++  SetParallaxHoverStyle(ParallaxHoverStyle::kOutline);
++  SetParallaxIconSize(15);
+ }
+ 
+ NewTabButton::~NewTabButton() = default;

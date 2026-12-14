@@ -1,0 +1,105 @@
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/webui/tab_search/tab_search_page_handler.h"
+ 
++#include "chrome/browser/ui/views/tabs/parallax_hidden_tabs.h"
++
+ #include <stdint.h>
+ 
+ #include <algorithm>
+@@ -152,6 +154,19 @@
+          browser->GetType() == BrowserWindowInterface::TYPE_NORMAL;
+ }
+ 
++// Parallax: the hidden tabs list (in a window of `profile`) holding the tab
++// with `tab_id`, and its index there.
++ParallaxHiddenTabs* FindParallaxHiddenTab(Profile* profile,
++                                          int32_t tab_id,
++                                          size_t* index) {
++  tabs::TabInterface* const tab = tabs::TabHandle(tab_id).Get();
++  ParallaxHiddenTabs* const hidden = ParallaxHiddenTabs::FindOwner(tab, index);
++  if (!hidden || !ShouldTrackBrowser(profile, hidden->browser())) {
++    return nullptr;
++  }
++  return hidden;
++}
++
+ // Returns true if the tab change event contains updates to tab properties
+ // (e.g. title, URL, favicon, etc.) that are displayed in the Tab Search UI.
+ // This is used to filter out tab state changes that can be noisy and not affect
+@@ -216,6 +231,17 @@
+ void TabSearchPageHandler::CloseTab(int32_t tab_id) {
+   tabs::TabInterface* const tab = GetTabInterface(tab_id);
+   if (!tab) {
++    // Parallax: a hidden tab, off the strip.
++    size_t hidden_index = 0;
++    if (ParallaxHiddenTabs* const hidden =
++            FindParallaxHiddenTab(profile_, tab_id, &hidden_index)) {
++      if (action_ == TabSearchCloseAction::kNoAction) {
++        action_ = TabSearchCloseAction::kCloseTab;
++      }
++      ++num_tabs_closed_;
++      hidden->Close(hidden_index);
++      NotifyTabsChanged();
++    }
+     return;
+   }
+ 
+@@ -253,6 +279,14 @@
+   for (int32_t tab_id : tab_ids) {
+     tabs::TabInterface* const tab = GetTabInterface(tab_id);
+     if (!tab) {
++      // Parallax: hidden tabs close on their own.
++      size_t hidden_index = 0;
++      if (ParallaxHiddenTabs* const hidden =
++              FindParallaxHiddenTab(profile_, tab_id, &hidden_index)) {
++        ++num_tabs_closed_;
++        hidden->Close(hidden_index);
++        NotifyTabsChanged();
++      }
+       continue;
+     }
+ 
+@@ -363,6 +397,19 @@
+     tab_search::mojom::SwitchToTabInfoPtr switch_to_tab_info) {
+   tabs::TabInterface* const tab = GetTabInterface(switch_to_tab_info->tab_id);
+   if (!tab) {
++    // Parallax: picking a hidden tab puts it back on its window's strip and
++    // selects it, as in Parallax WebKit's tab search.
++    size_t hidden_index = 0;
++    if (ParallaxHiddenTabs* const hidden = FindParallaxHiddenTab(
++            profile_, switch_to_tab_info->tab_id, &hidden_index)) {
++      action_ = action_ == TabSearchCloseAction::kCloseTab
++                    ? TabSearchCloseAction::kSwitchTabAndCloseTab
++                    : TabSearchCloseAction::kSwitchTab;
++      profile_->GetPrefs()->SetBoolean(tab_search_prefs::kTabSearchUsed, true);
++      BrowserWindowInterface* const browser = hidden->browser();
++      hidden->Show(hidden_index);
++      browser->GetWindow()->Activate();
++    }
+     return;
+   }
+ 
+@@ -491,6 +538,20 @@
+         WalkContainer(get_tabs_result.value(), window.get(), profile_data.get(),
+                       tab_dedup_keys, tab_group_ids);
+ 
++        // Parallax: the window's hidden tabs are searchable too.
++        if (ParallaxHiddenTabs* const hidden =
++                ParallaxHiddenTabs::From(browser)) {
++          for (size_t i = 0; i < hidden->count(); ++i) {
++            tabs::TabInterface* const tab_interface = hidden->GetTabAt(i);
++            if (!tab_interface) {
++              continue;
++            }
++            tab_search::mojom::TabPtr tab = GetTab(tab_interface);
++            tab_dedup_keys.insert(DedupKey(tab->url, tab->group_id));
++            window->tabs.push_back(std::move(tab));
++          }
++        }
++
+         profile_data->windows.push_back(std::move(window));
+ 
+         return true;

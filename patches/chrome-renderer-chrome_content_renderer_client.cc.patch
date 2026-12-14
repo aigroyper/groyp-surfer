@@ -1,0 +1,55 @@
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -74,6 +74,11 @@
+ #include "chrome/renderer/websocket_handshake_throttle_provider_impl.h"
+ #include "chrome/renderer/webui_browser/webui_browser_renderer_extension.h"
+ #include "chrome/renderer/worker_content_settings_client.h"
++#include "chrome/renderer/parallax/cosmetic_filter.h"
++#include "chrome/renderer/parallax/page_scripts.h"
++#include "chrome/renderer/parallax/shields_state.h"
++#include "third_party/blink/public/web/web_parallax_farbling.h"
++#include "chrome/renderer/parallax/youtube_ad_block.h"
+ #include "chrome/services/speech/buildflags/buildflags.h"
+ #include "components/autofill/content/renderer/autofill_agent.h"
+ #include "components/autofill/content/renderer/password_autofill_agent.h"
+@@ -404,6 +409,15 @@
+ ChromeContentRendererClient::~ChromeContentRendererClient() = default;
+ 
+ void ChromeContentRendererClient::RenderThreadStarted() {
++  // Parallax Shields: fingerprinting protection settings for Blink, from the
++  // profile's Shields (any thread).
++  blink::SetParallaxFarblingProvider(
++      [](const std::string& site, int* mode, uint64_t* seed) {
++        scoped_refptr<const parallax::ShieldsState> state =
++            parallax::ShieldsState::Get();
++        *mode = state->FingerprintMode(site);
++        *seed = state->FarblingSeed(site);
++      });
+   RenderThread* thread = RenderThread::Get();
+ 
+   main_thread_profiler_->SetAuxUnwinderFactory(base::BindRepeating(
+@@ -791,6 +805,9 @@
+         new subresource_filter::SubresourceFilterAgent(
+             render_frame, subresource_filter_ruleset_dealer_.get());
+     subresource_filter_agent->Initialize();
++    // Parallax Shields: element hiding from the same ruleset. Owned by
++    // |render_frame|.
++    new parallax::CosmeticFilter(render_frame, subresource_filter_agent);
+   }
+ 
+ #if BUILDFLAG(ENABLE_WEBUI_NTP)
+@@ -1491,6 +1508,14 @@
+ 
+ void ChromeContentRendererClient::RunScriptsAtDocumentStart(
+     content::RenderFrame* render_frame) {
++  // Parallax: built-in YouTube ad blocking. Runs first, before any page or
++  // extension script, so the player config is scrubbed before it's read.
++  if (chrome_observer_->ParallaxBlockYouTubeAds() &&
++      parallax::AreShieldsUpForFrame(render_frame)) {
++    parallax::InjectYouTubeAdBlock(render_frame);
++  }
++  // Parallax Shields: cookie banner rejecter and De-AMP.
++  parallax::InjectShieldsPageScripts(render_frame);
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   extensions::ExtensionsRendererClient::Get()->RunScriptsAtDocumentStart(
+       render_frame);

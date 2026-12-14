@@ -1,0 +1,23 @@
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
+@@ -7,6 +7,7 @@
+  * 'settings-privacy-page' is the settings page containing privacy and
+  * security settings.
+  */
++import '../controls/settings_toggle_button.js';
+ import 'chrome://resources/cr_elements/icons.html.js';
+ import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
+ import 'chrome://resources/cr_elements/cr_toast/cr_toast.js';
+@@ -151,6 +152,12 @@
+     focusWithoutInk(toFocus);
+   }
+ 
++  protected onParallaxAutoPipClick_() {
++    this.interactedWithPage_();
++    Router.getInstance().navigateTo(
++        routes.SITE_SETTINGS_AUTO_PICTURE_IN_PICTURE);
++  }
++
+   protected onSiteSettingsLinkRowClick_() {
+     this.interactedWithPage_();
+ 

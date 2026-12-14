@@ -1,0 +1,11 @@
+--- a/chrome/common/BUILD.gn
++++ b/chrome/common/BUILD.gn
+@@ -142,6 +142,8 @@
+     "chrome_content_client.h",
+     "chrome_content_client_constants.cc",
+     "chrome_isolated_world_ids.h",
++    "parallax/social_blocking.cc",
++    "parallax/social_blocking.h",
+     "chrome_result_codes.cc",
+     "chrome_result_codes.h",
+     "common_message_generator.cc",

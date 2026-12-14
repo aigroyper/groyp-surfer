@@ -1,0 +1,13 @@
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h
+@@ -356,6 +356,10 @@
+   // drag to (which may be the currently attached one).
+   [[nodiscard]] Liveness ContinueDragging(const gfx::Point& point_in_screen);
+ 
++  // Parallax: lights up the hidden tabs button while one tab is dragged over
++  // it (null clears it).
++  void ParallaxUpdateHideTarget(const gfx::Point* point_in_screen);
++
+   // Transitions dragging from `attached_context_` to `target_context`.
+   // `target_context` is nullptr if the mouse is not over a valid tab strip.
+   [[nodiscard]] Liveness DragBrowserToNewTabStrip(

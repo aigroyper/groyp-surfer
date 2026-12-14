@@ -1,0 +1,19 @@
+--- a/chrome/browser/resources/management/management_ui.ts
++++ b/chrome/browser/resources/management/management_ui.ts
+@@ -183,11 +183,14 @@
+     this.getThreatProtectionInfo_();
+ 
+     // <if expr="not is_android">
++    // Parallax: always take the browser theme's colors from colors.css.
++    this.addThemedColors_();
+     const enableWebuiRefresh2026 =
+         loadTimeData.getString('webuiRefresh2026') !== '';
++    // Parallax: follow theme changes live.
++    ColorChangeUpdater.forDocument().start();
+     if (enableWebuiRefresh2026) {
+-      this.addThemedColors_();
+-      ColorChangeUpdater.forDocument().start();
++      // Nothing else gated here.
+     }
+     // </if>
+ 

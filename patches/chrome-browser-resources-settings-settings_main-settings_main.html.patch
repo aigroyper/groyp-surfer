@@ -1,0 +1,91 @@
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html
+@@ -50,6 +50,37 @@
+ 
+ <cr-view-manager id="switcher"
+     show-all$="[[shouldShowAll_(inSearchMode_, lastRoute_)]]">
++  <!-- Parallax: General (Search, On startup, Default browser, Downloads,
++       ad blocker) and Advanced security measures. -->
++  <div slot="view" id="general">
++    <template is="dom-if" if="[[renderSection_(
++        'general', lastRoute_, inSearchMode_)]]" update-when-false>
++      <settings-parallax-general-page in-search-mode="[[inSearchMode_]]">
++      </settings-parallax-general-page>
++    </template>
++  </div>
++
++  <div slot="view" id="parallaxShields">
++    <template is="dom-if" if="[[renderSection_(
++        'parallaxShields', lastRoute_, inSearchMode_)]]">
++      <settings-parallax-shields-page></settings-parallax-shields-page>
++    </template>
++  </div>
++
++  <div slot="view" id="parallaxSecurity">
++    <template is="dom-if" if="[[renderSection_(
++        'parallaxSecurity', lastRoute_, inSearchMode_)]]">
++      <settings-parallax-security-page></settings-parallax-security-page>
++    </template>
++  </div>
++
++  <div slot="view" id="parallaxProfiles">
++    <template is="dom-if" if="[[renderSection_(
++        'parallaxProfiles', lastRoute_, inSearchMode_)]]">
++      <settings-parallax-profiles-page></settings-parallax-profiles-page>
++    </template>
++  </div>
++
+   <template is="dom-if" if="[[showPage_(pageVisibility_.people)]]">
+     <div slot="view" id="people">
+       <template is="dom-if" if="[[renderPlugin_(
+@@ -111,34 +142,6 @@
+     </div>
+   </template>
+ 
+-  <div slot="view" id="search">
+-    <template is="dom-if" if="[[renderPlugin_(
+-        routes_.SEARCH, lastRoute_, inSearchMode_)]]">
+-      <settings-search-page-index in-search-mode="[[inSearchMode_]]">
+-      </settings-search-page-index>
+-    </template>
+-  </div>
+-
+-<if expr="not is_chromeos">
+-  <template is="dom-if" if="[[showPage_(pageVisibility_.defaultBrowser)]]">
+-    <div slot="view" id="defaultBrowser">
+-      <template is="dom-if" if="[[renderPlugin_(
+-          routes_.DEFAULT_BROWSER, lastRoute_, inSearchMode_)]]">
+-        <settings-default-browser-page></settings-default-browser-page>
+-      </template>
+-    </div>
+-  </template>
+-</if>
+-
+-  <template is="dom-if" if="[[showPage_(pageVisibility_.onStartup)]]">
+-    <div slot="view" id="onStartup">
+-      <template is="dom-if" if="[[renderPlugin_(
+-          routes_.ON_STARTUP, lastRoute_, inSearchMode_)]]" update-when-false>
+-        <settings-on-startup-page></settings-on-startup-page>
+-      </template>
+-    </div>
+-  </template>
+-
+   <template is="dom-if" if="[[showPage_(pageVisibility_.languages)]]">
+     <div slot="view" id="languages">
+       <template is="dom-if" if="[[renderPlugin_(
+@@ -155,15 +158,6 @@
+       </template>
+     </div>
+   </template>
+-
+-  <template is="dom-if" if="[[showPage_(pageVisibility_.downloads)]]">
+-    <div slot="view" id="downloads">
+-      <template is="dom-if" if="[[renderPlugin_(
+-          routes_.DOWNLOADS, lastRoute_, inSearchMode_)]]">
+-        <settings-downloads-page></settings-downloads-page>
+-      </template>
+-    </div>
+-  </template>
+ 
+   <template is="dom-if" if="[[showPage_(pageVisibility_.a11y)]]">
+     <div slot="view" id="a11y">

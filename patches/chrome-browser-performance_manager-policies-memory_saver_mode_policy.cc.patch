@@ -1,0 +1,43 @@
+--- a/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
++++ b/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/performance_manager/policies/memory_saver_mode_policy.h"
+ 
++#include <limits>
++
+ #include "base/feature_list.h"
+ #include "base/notreached.h"
+ #include "chrome/browser/performance_manager/policies/page_discarding_helper.h"
+@@ -217,8 +219,19 @@
+   }
+ }
+ 
++namespace {
++base::TimeDelta g_parallax_time_before_discard;
++}  // namespace
++
++void SetParallaxTimeBeforeDiscard(base::TimeDelta time) {
++  g_parallax_time_before_discard = time;
++}
++
+ base::TimeDelta MemorySaverModePolicy::GetTimeBeforeDiscardForCurrentMode()
+     const {
++  if (g_parallax_time_before_discard.is_positive()) {
++    return g_parallax_time_before_discard;
++  }
+   switch (mode_) {
+     case MemorySaverModeAggressiveness::kConservative:
+       return base::Hours(6);
+@@ -231,6 +244,11 @@
+ }
+ 
+ int MemorySaverModePolicy::GetMaxNumRevisitsForCurrentMode() const {
++  // Parallax: with a fixed sleep time, a tab sleeps however often it was
++  // revisited, as in Parallax WebKit.
++  if (g_parallax_time_before_discard.is_positive()) {
++    return std::numeric_limits<int>::max();
++  }
+   switch (mode_) {
+     case MemorySaverModeAggressiveness::kConservative:
+       return 5;

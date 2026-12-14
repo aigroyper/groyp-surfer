@@ -1,0 +1,11 @@
+--- a/chrome/browser/profiles/renderer_updater.h
++++ b/chrome/browser/profiles/renderer_updater.h
+@@ -118,6 +118,8 @@
+   BooleanPrefMember force_google_safesearch_;
+   IntegerPrefMember force_youtube_restrict_;
+   StringPrefMember allowed_domains_for_apps_;
++  // Parallax: Settings > Privacy > Block ads on YouTube.
++  BooleanPrefMember parallax_block_youtube_ads_;
+ 
+ #if BUILDFLAG(ENABLE_REQUEST_HEADER_INTEGRITY) && !BUILDFLAG(IS_ANDROID)
+   // The Platform Runtime header block is global rather than per-profile, so

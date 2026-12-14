@@ -1,0 +1,10 @@
+--- a/chrome/browser/resources/settings/search_page/search_page_index.ts
++++ b/chrome/browser/resources/settings/search_page/search_page_index.ts
+@@ -85,6 +85,7 @@
+     queueMicrotask(() => {
+       switch (newRoute) {
+         case routes.SEARCH:
++        case routes.GENERAL:  // Parallax: Search lives on General.
+           this.showDefaultViews_();
+           break;
+         case routes.SEARCH_ENGINES:

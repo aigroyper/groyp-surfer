@@ -1,0 +1,11 @@
+--- a/components/subresource_filter/content/mojom/subresource_filter.mojom
++++ b/components/subresource_filter/content/mojom/subresource_filter.mojom
+@@ -54,4 +54,8 @@
+   // Called when a render frame detects an ads violation. It is used to record
+   // ads violations within the ads intervention manager.
+   OnAdsViolationTriggered(AdsViolation violation);
++
++  // Parallax Shields: the number of loads this frame's document has blocked
++  // so far, for the toolbar's Shields button. Sent shortly after each block.
++  ParallaxSetBlockedCount(int32 count);
+ };

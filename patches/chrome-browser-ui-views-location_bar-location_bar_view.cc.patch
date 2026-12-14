@@ -1,0 +1,61 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ 
++#include "ui/views/layout/parallax_shape.h"
++#include "ui/gfx/geometry/rrect_f.h"
++#include "ui/gfx/geometry/size_conversions.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <ranges>
+@@ -175,6 +179,24 @@
+ 
+ namespace {
+ 
++// Parallax: the focus ring follows the field's rounded-rectangle shape
++// instead of Chromium's pill, so focusing the address bar doesn't make it
++// fully round.
++class LocationBarHighlightPathGenerator : public views::HighlightPathGenerator {
++ public:
++  LocationBarHighlightPathGenerator() = default;
++  LocationBarHighlightPathGenerator(const LocationBarHighlightPathGenerator&) =
++      delete;
++  LocationBarHighlightPathGenerator& operator=(
++      const LocationBarHighlightPathGenerator&) = delete;
++
++  // views::HighlightPathGenerator:
++  std::optional<gfx::RRectF> GetRoundRect(const gfx::RectF& rect) override {
++    return gfx::RRectF(rect, LocationBarView::ComputeBorderRadius(
++                                 gfx::ToRoundedSize(rect.size())));
++  }
++};
++
+ int IncrementalMinimumWidth(const views::View* view) {
+   return (view && view->GetVisible()) ? view->GetMinimumSize().width() : 0;
+ }
+@@ -259,7 +281,8 @@
+                  !v->ShouldUsePopupOpenAppearance();
+         }));
+     views::FocusRing::Get(this)->SetOutsetFocusRingDisabled(true);
+-    views::InstallPillHighlightPathGenerator(this);
++    views::HighlightPathGenerator::Install(
++        this, std::make_unique<LocationBarHighlightPathGenerator>());
+ 
+ #if BUILDFLAG(OS_LEVEL_GEOLOCATION_PERMISSION_SUPPORTED)
+     if (features::IsOsLevelGeolocationPermissionSupportEnabled()) {
+@@ -540,8 +563,10 @@
+ 
+ // static
+ int LocationBarView::ComputeBorderRadius(gfx::Size size) {
+-  return ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
+-      views::Emphasis::kMaximum, size);
++  // Parallax: Comet's address field is a rounded rectangle (6 at the default
++  // radius), not a pill.
++  return std::min(views::ParallaxRadius(views::ParallaxShape::kControl),
++                  size.height() / 2);
+ }
+ 
+ // static

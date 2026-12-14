@@ -1,0 +1,11 @@
+--- a/chrome/browser/net/profile_network_context_service.h
++++ b/chrome/browser/net/profile_network_context_service.h
+@@ -256,6 +256,8 @@
+ 
+   BooleanPrefMember quic_allowed_;
+   StringPrefMember pref_accept_language_;
++  // Parallax: Settings > Privacy > Reduce language fingerprinting.
++  BooleanPrefMember reduce_language_;
+   BooleanPrefMember enable_referrers_;
+   PrefChangeRegistrar pref_change_registrar_;
+   StringPrefMember profile_key_exchange_compliance_;

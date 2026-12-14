@@ -1,0 +1,33 @@
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/profiles/profile_menu_view.h"
+ 
++#include "chrome/browser/ui/chrome_pages.h"
++
+ #include <algorithm>
+ #include <optional>
+ #include <string>
+@@ -484,8 +486,8 @@
+   if (!perform_menu_actions()) {
+     return;
+   }
+-  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+-      ProfilePicker::EntryPoint::kProfileMenuAddNewProfile));
++  // Parallax: Settings > Profiles instead of Chrome's profile picker.
++  chrome::ShowSettingsSubPage(&browser(), "profiles?new=1");
+ }
+ 
+ void ProfileMenuView::OnManageProfilesButtonClicked() {
+@@ -493,8 +495,8 @@
+   if (!perform_menu_actions()) {
+     return;
+   }
+-  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+-      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
++  // Parallax: Settings > Profiles instead of Chrome's profile picker.
++  chrome::ShowSettingsSubPage(&browser(), "profiles");
+ }
+ 
+ void ProfileMenuView::OnEditProfileButtonClicked() {

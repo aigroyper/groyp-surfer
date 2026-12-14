@@ -1,0 +1,21 @@
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "third_party/blink/renderer/core/frame/parallax_farbling.h"
+ #include "third_party/blink/renderer/core/execution_context/navigator_base.h"
+ 
+ #include "base/feature_list.h"
+@@ -92,7 +93,9 @@
+ 
+   probe::ApplyHardwareConcurrencyOverride(
+       probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
+-  return hardware_concurrency;
++  // Parallax Shields: a per-site core count.
++  return ParallaxFarbleHardwareConcurrency(
++      GetParallaxFarbling(GetExecutionContext()), hardware_concurrency);
+ }
+ 
+ ExecutionContext* NavigatorBase::GetUAExecutionContext() const {

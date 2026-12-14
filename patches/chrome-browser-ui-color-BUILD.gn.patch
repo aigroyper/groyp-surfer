@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -22,6 +22,8 @@
+     "chrome_color_mixer.h",
+     "chrome_color_mixers.cc",
+     "chrome_color_mixers.h",
++    "parallax_color_mixer.cc",
++    "parallax_color_mixer.h",
+     "chrome_color_provider_utils.cc",
+     "chrome_color_provider_utils.h",
+     "material_chrome_color_mixer.cc",

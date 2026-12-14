@@ -1,0 +1,29 @@
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ 
++#include "chrome/browser/ui/views/tabs/parallax_hidden_tabs.h"
++
+ #include <map>
+ #include <memory>
+ #include <utility>
+@@ -287,9 +289,14 @@
+       last_active_time_ticks, last_active_time, session_storage_namespace,
+       user_agent_override, extra_data, initially_hidden, from_session_restore);
+ 
+-  return AddRestoredTabImpl(std::move(web_contents), browser, tab_index, group,
+-                            select, pin, from_session_restore,
+-                            is_active_browser);
++  WebContents* const restored = AddRestoredTabImpl(
++      std::move(web_contents), browser, tab_index, group, select, pin,
++      from_session_restore, is_active_browser);
++  // Parallax: a tab the session saved as hidden goes back off the strip.
++  if (from_session_restore) {
++    ParallaxHiddenTabs::MaybeHideRestoredTab(restored, extra_data);
++  }
++  return restored;
+ }
+ 
+ WebContents* ReplaceRestoredTab(

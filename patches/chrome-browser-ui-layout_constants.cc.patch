@@ -1,0 +1,105 @@
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -12,6 +12,7 @@
+ #include "ui/base/pointer/touch_ui_controller.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gfx/geometry/insets.h"
++#include "ui/views/layout/parallax_shape.h"
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "chromeos/constants/chromeos_features.h"
+@@ -54,7 +55,7 @@
+     case LayoutConstant::kLocationBarChildInternalSpacing:
+       return touch_ui ? 10 : 4;
+     case LayoutConstant::kLocationBarChildCornerRadius:
+-      return 12;
++      return views::ParallaxRadius(views::ParallaxShape::kControl);
+     case LayoutConstant::kLocationBarChipIconSize:
+       return 16;
+     case LayoutConstant::kLocationBarChipPadding:
+@@ -84,7 +85,9 @@
+     case LayoutConstant::kLocationBarTrailingDecorationInnerPadding:
+       return touch_ui ? 3 : 8;
+     case LayoutConstant::kLocationBarHeight:
+-      return touch_ui ? 36 : 34;
++      // Parallax: Comet's 28 DIP address field; density makes the toolbar row
++      // taller or shorter.
++      return (touch_ui ? 36 : 28) + views::ParallaxDensityDelta();
+     // LINT.IfChange(LocationBarIconSize)
+     case LayoutConstant::kLocationBarIconSize:
+       return touch_ui ? 20 : 16;
+@@ -108,9 +111,12 @@
+     case LayoutConstant::kTabAlertIndicatorIconWidth:
+       return touch_ui ? 12 : 16;
+     case LayoutConstant::kTabCloseButtonSize:
+-      return touch_ui ? 24 : (features::IsRoundedIconsEnabled() ? 14 : 16);
++      // Parallax: Parallax WebKit's 12 DIP tab close X.
++      return touch_ui ? 24 : 12;
+     case LayoutConstant::kTabHeight:
+-      return 34 + GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
++      // Parallax: Parallax WebKit's tabs, a 30 DIP pill with 6 DIP above it.
++      return 36 + views::ParallaxDensityDelta() +
++             GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
+     case LayoutConstant::kTabStripHeight:
+       return GetLayoutConstant(LayoutConstant::kTabHeight) +
+              GetLayoutConstant(LayoutConstant::kTabStripPadding);
+@@ -119,22 +125,25 @@
+     case LayoutConstant::kTabSeparatorHeight:
+       return touch_ui ? 24 : 20;
+     case LayoutConstant::kTabPreTitlePadding:
+-      return 8;
++      // Parallax: WebKit's 6 DIP between favicon and title.
++      return 6;
+     case LayoutConstant::kTabVerticalPadding:
+       return 6;
+     case LayoutConstant::kTabHorizontalPadding:
+-      return 8;
++      // Parallax: 10 DIP from the pill's edge to the favicon, as WebKit.
++      return 10;
+     case LayoutConstant::kTabStackDistance:
+       return touch_ui ? 4 : 6;
+     case LayoutConstant::kTabstripToolbarOverlap:
+       return 1;
+     case LayoutConstant::kToolbarButtonHeight:
+-      return touch_ui ? 48 : 34;
++      // Parallax: Comet's compact 28 DIP toolbar buttons.
++      return (touch_ui ? 48 : 28) + views::ParallaxDensityDelta();
+     case LayoutConstant::kToolbarButtonIconSize:
+-      return touch_ui ? kDefaultTouchableIconSize
+-                      : kDefaultIconSizeChromeRefresh;
++      // Parallax: Comet's toolbar icons are 16 DIP.
++      return touch_ui ? kDefaultTouchableIconSize : 16;
+     case LayoutConstant::kToolbarDividerCornerRadius:
+-      return 1;
++      return views::UseRoundedCorners() ? 1 : 0;
+     case LayoutConstant::kToolbarDividerHeight:
+       return touch_ui ? 20 : 16;
+     case LayoutConstant::kToolbarDividerSpacing:
+@@ -158,7 +167,7 @@
+     case LayoutConstant::kMainBackgroundRegionCornerRadius:
+     case LayoutConstant::kToolbarCornerRadius:
+     case LayoutConstant::kVerticalTabCornerRadius:
+-      return 8;
++      return views::ParallaxRadius(views::ParallaxShape::kCard);
+     case LayoutConstant::kVerticalTabHeight:
+       return 30;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+@@ -223,7 +232,7 @@
+     }
+ 
+     case TOOLBAR_BUTTON:
+-      return gfx::Insets(touch_ui ? 12 : 7);
++      return gfx::Insets(touch_ui ? 12 : 6);
+ 
+     case BROWSER_APP_MENU_CHIP_PADDING:
+       if (touch_ui) {
+@@ -246,7 +255,8 @@
+       }
+ 
+     case TOOLBAR_INTERIOR_MARGIN:
+-      return touch_ui ? gfx::Insets::VH(4, 0) : gfx::Insets::VH(6, 6);
++      // Parallax: Comet's toolbar is 36 DIP tall: 28 DIP controls plus 4.
++      return touch_ui ? gfx::Insets::VH(4, 0) : gfx::Insets::VH(4, 6);
+ 
+     case WEBUI_TAB_STRIP_TOOLBAR_INTERIOR_MARGIN:
+       return gfx::Insets::VH(4, 0);

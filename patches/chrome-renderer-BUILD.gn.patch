@@ -1,0 +1,19 @@
+--- a/chrome/renderer/BUILD.gn
++++ b/chrome/renderer/BUILD.gn
+@@ -73,6 +73,16 @@
+     "chrome_content_settings_agent_delegate.cc",
+     "chrome_content_settings_agent_delegate.h",
+     "chrome_render_frame_observer.cc",
++    "parallax/cosmetic_filter.cc",
++    "parallax/cosmetic_filter.h",
++    "parallax/page_scripts.cc",
++    "parallax/page_scripts.h",
++    "parallax/shields_state.cc",
++    "parallax/shields_state.h",
++    "parallax/shields_throttle.cc",
++    "parallax/shields_throttle.h",
++    "parallax/youtube_ad_block.cc",
++    "parallax/youtube_ad_block.h",
+     "chrome_render_frame_observer.h",
+     "chrome_render_thread_observer.cc",
+     "chrome_render_thread_observer.h",

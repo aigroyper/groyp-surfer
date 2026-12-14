@@ -1,0 +1,23 @@
+--- a/chrome/browser/ui/views/chrome_layout_provider.cc
++++ b/chrome/browser/ui/views/chrome_layout_provider.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
++#include "ui/views/layout/parallax_shape.h"
+ 
+ #include <algorithm>
+ 
+@@ -363,8 +364,11 @@
+     case kActionAppMenuBlockEntryCornerRadius:
+     case kExtensionsMenuButtonRadius:
+     case kFindBarViewRadius:
+-    case kOmniboxExpandedRadius:
+       return GetCornerRadiusMetric(GetShapeSysToken(token));
++    case kOmniboxExpandedRadius:
++      // Parallax: the focused omnibox and its results keep the address field's
++      // radius instead of Chromium's large expanded radius.
++      return views::ParallaxRadius(views::ParallaxShape::kControl);
+     case kRecentActivityFaviconContainerRadius:
+       return 9;
+   }

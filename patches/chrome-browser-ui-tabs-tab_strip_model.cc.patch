@@ -1,0 +1,86 @@
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ 
++#include "chrome/browser/ui/tabs/parallax_tab_strip_hooks.h"
++
+ #include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
+@@ -1326,12 +1328,40 @@
+   CloseTabs(closing_tabs, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+ }
+ 
++namespace {
++ParallaxKeepWindowOpenHook g_parallax_keep_window_open_hook = nullptr;
++}  // namespace
++
++void SetParallaxKeepWindowOpenHook(ParallaxKeepWindowOpenHook hook) {
++  g_parallax_keep_window_open_hook = hook;
++}
++
++namespace {
++ParallaxTabHiddenHook g_parallax_tab_hidden_hook = nullptr;
++}  // namespace
++
++void SetParallaxTabHiddenHook(ParallaxTabHiddenHook hook) {
++  g_parallax_tab_hidden_hook = hook;
++}
++
++void RunParallaxTabHiddenHook(content::WebContents* contents, bool hidden) {
++  if (g_parallax_tab_hidden_hook && contents) {
++    g_parallax_tab_hidden_hook(contents, hidden);
++  }
++}
++
+ void TabStripModel::CloseWebContents(content::WebContents* contents,
+                                      uint32_t close_types) {
+   ReentrancyCheck::ValidateNotReentrant(&reentrancy_guard_);
+ 
+   CHECK(contents);
+   CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
++  // Parallax: the last tab on the strip, with hidden tabs still running.
++  if (!closing_all_ && count() == 1 && delegate()->IsNormalWindow() &&
++      g_parallax_keep_window_open_hook &&
++      g_parallax_keep_window_open_hook(delegate())) {
++    delegate()->AddTabAt(GURL(), -1, true);
++  }
+   CloseTabs({contents}, close_types);
+ }
+ 
+@@ -2800,6 +2830,9 @@
+ 
+     case CommandToggleVertical:
+       return true;
++
++    case CommandParallaxHideTab:
++      return false;
+   }
+   SCOPED_CRASH_KEY_NUMBER("TabStripModel", "command_id", command_id);
+   NOTREACHED() << "Unsupported command: " << command_id;
+@@ -3152,6 +3185,9 @@
+     case CommandGlicSwitchToRecentConversation:
+       // These are handled by GlicTabSubMenuModel.
+       break;
++    case CommandParallaxHideTab:
++      // Handled by TabContextMenuController (ParallaxHiddenTabs).
++      break;
+     case CommandGlicUnshare: {
+       std::vector<int> indices = GetIndicesForCommand(context_index);
+       base::UmaHistogramCounts100("Glic.TabContextMenu.UnpinnedTabs",
+@@ -3433,8 +3469,11 @@
+   if (!tabs_to_close.empty() && !closing_all_ &&
+       static_cast<int>(tabs_to_close.size()) == count() &&
+       delegate()->IsNormalWindow() &&
+-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+-          "close-window-with-last-tab") == "never") {
++      (base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++           "close-window-with-last-tab") == "never" ||
++       // Parallax: hidden tabs are still running.
++       (g_parallax_keep_window_open_hook &&
++        g_parallax_keep_window_open_hook(delegate())))) {
+     delegate()->AddTabAt(GURL(), -1, true);
+   }
+   ReentrancyCheck reentrancy_check(&reentrancy_guard_);

@@ -1,0 +1,11 @@
+--- a/chrome/app/helper-Info.plist
++++ b/chrome/app/helper-Info.plist
+@@ -32,7 +32,7 @@
+ 	<key>NSCameraReactionEffectGesturesEnabledDefault</key>
+ 	<false/>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>Chromium uses your local network to access websites and devices on your network.</string>
++	<string>Groyp Surfer uses your local network to access websites and devices on your network.</string>
+ 	<key>NSSupportsAutomaticGraphicsSwitching</key>
+ 	<true/>
+ 	<key>NSCameraUseContinuityCameraDeviceType</key>

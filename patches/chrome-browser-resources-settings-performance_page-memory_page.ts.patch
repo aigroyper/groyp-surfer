@@ -1,0 +1,87 @@
+--- a/chrome/browser/resources/settings/performance_page/memory_page.ts
++++ b/chrome/browser/resources/settings/performance_page/memory_page.ts
+@@ -13,7 +13,6 @@
+ import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+-import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
+ import {loadTimeData} from '../i18n_setup.js';
+ 
+ import {getCss} from './memory_page.css.js';
+@@ -30,12 +29,6 @@
+ 
+ const SettingsMemoryPageElementBase = PrefServiceObserverMixinLit(CrLitElement);
+ 
+-export interface SettingsMemoryPageElement {
+-  $: {
+-    toggleButton: SettingsToggleButtonElement,
+-  };
+-}
+-
+ export class SettingsMemoryPageElement extends SettingsMemoryPageElementBase {
+   static get is() {
+     return 'settings-memory-page';
+@@ -54,6 +47,8 @@
+       numericUncheckedValues_: {type: Array},
+       numericCheckedValue_: {type: Number},
+       memorySaverStatePref_: {type: Object},
++      sleepMinutesPref_: {type: Object},
++      sleepChoices_: {type: Array},
+     };
+   }
+ 
+@@ -63,6 +58,9 @@
+       MemorySaverModeState.ENABLED;
+   protected accessor memorySaverStatePref_: chrome.settingsPrivate.PrefObject|
+       undefined;
++  protected accessor sleepMinutesPref_: chrome.settingsPrivate.PrefObject|
++      undefined;
++  protected accessor sleepChoices_: number[] = [0, 15, 30, 60, 120, 240];
+ 
+   private metricsProxy_: PerformanceMetricsProxy =
+       PerformanceMetricsProxyImpl.getInstance();
+@@ -70,6 +68,7 @@
+   override connectedCallback() {
+     super.connectedCallback();
+     this.mirrorPref(MEMORY_SAVER_MODE_PREF, 'memorySaverStatePref_');
++    this.mirrorPref('parallax.sleep_tabs_after_minutes', 'sleepMinutesPref_');
+   }
+ 
+   protected onMemorySaverModeChange_() {
+@@ -86,6 +85,36 @@
+             .value);
+   }
+ 
++  protected sleepLabel_(minutes: number): string {
++    if (minutes === 0) {
++      return 'Never';
++    }
++    if (minutes < 60) {
++      return `${minutes} min`;
++    }
++    return minutes === 60 ? '1 hour' : `${minutes / 60} hours`;
++  }
++
++  protected isSleepChoice_(minutes: number): boolean {
++    if (!this.isMemorySaverModeEnabled_()) {
++      return minutes === 0;
++    }
++    const current = (this.sleepMinutesPref_?.value as number | undefined) ?? 60;
++    return minutes === current;
++  }
++
++  protected onSleepChoiceClick_(e: Event) {
++    const minutes = Number((e.currentTarget as HTMLElement).dataset['minutes']);
++    const prefs = PrefService.getInstance();
++    if (minutes === 0) {
++      prefs.setPrefValue(MEMORY_SAVER_MODE_PREF, MemorySaverModeState.DISABLED);
++    } else {
++      prefs.setPrefValue('parallax.sleep_tabs_after_minutes', minutes);
++      prefs.setPrefValue(MEMORY_SAVER_MODE_PREF, MemorySaverModeState.ENABLED);
++    }
++    this.onMemorySaverModeChange_();
++  }
++
+   protected isMemorySaverModeEnabled_(): boolean {
+     if (!this.memorySaverStatePref_) {
+       return false;

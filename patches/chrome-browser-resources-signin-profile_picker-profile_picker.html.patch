@@ -1,0 +1,28 @@
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker.html
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker.html
+@@ -6,6 +6,8 @@
+     <meta name="color-scheme" content="light dark">
+     <link rel="stylesheet" href="chrome://resources/css/md_colors.css">
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
++    <!-- Parallax: the browser theme's colors (Comet palette). -->
++    <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+     <title>$i18n{mainViewTitle}</title>
+   </head>
+   <body>
+@@ -16,11 +18,11 @@
+         width: 100vw;
+       }
+ 
+-      @media (prefers-color-scheme: dark) {
+-        html {
+-          --md-background-color: rgba(41, 42, 45, 1);
+-          background: var(--md-background-color);
+-        }
++      /* Parallax: the window color behind everything, like Comet. */
++      html {
++        --md-background-color: var(--color-sys-header, #191A1A);
++        background: var(--md-background-color);
++        color: var(--color-sys-on-surface, #E3E3E1);
+       }
+     </style>
+     <profile-picker-app></profile-picker-app>

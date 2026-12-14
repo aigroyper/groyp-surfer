@@ -1,0 +1,51 @@
+--- a/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
+@@ -6,6 +6,9 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_menu_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "base/functional/bind.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/ui/views/tabs/parallax_hidden_tabs.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -74,6 +77,13 @@
+     return false;
+   }
+ #endif
++  if (command_id == TabStripModel::CommandParallaxHideTab) {
++    auto* const tab = tab_handle_.Get();
++    auto* const hidden =
++        tab ? ParallaxHiddenTabs::From(tab->GetBrowserWindowInterface())
++            : nullptr;
++    return hidden && hidden->CanHide(tab);
++  }
+   if (auto* tab = tab_handle_.Get()) {
+     return delegate_->IsContextMenuCommandEnabled(
+         tab, static_cast<TabStripModel::ContextMenuCommand>(command_id));
+@@ -114,6 +124,24 @@
+     return;
+   }
+ #endif
++  if (command_id == TabStripModel::CommandParallaxHideTab) {
++    // After the menu returns: hiding takes the tab, and maybe this menu's
++    // owner, off the strip.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(
++                       [](tabs::TabHandle handle) {
++                         tabs::TabInterface* const tab = handle.Get();
++                         if (!tab) {
++                           return;
++                         }
++                         if (auto* const hidden = ParallaxHiddenTabs::From(
++                                 tab->GetBrowserWindowInterface())) {
++                           hidden->Hide(tab);
++                         }
++                       },
++                       tab_handle_));
++    return;
++  }
+   if (auto* tab = tab_handle_.Get()) {
+     delegate_->ExecuteContextMenuCommand(
+         tab, static_cast<TabStripModel::ContextMenuCommand>(command_id),

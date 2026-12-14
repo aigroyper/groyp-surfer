@@ -1,0 +1,35 @@
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -2,6 +2,10 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/parallax/shields/profile_shields.h"
++#include "chrome/browser/parallax/shields/dangerous_sites.h"
++#include "chrome/browser/parallax/shields/filter_list_service.h"
++#include "chrome/browser/parallax/shields/shields_settings.h"
+ #include "chrome/browser/chrome_browser_main.h"
+ 
+ #include <memory>
+@@ -1731,6 +1735,10 @@
+ 
+   browser_process_->browser_policy_connector()->OnBrowserStarted();
+ 
++  // Parallax Shields: compile the filter lists on disk and keep them fresh.
++  parallax::shields::FilterListService::Get()->Start();
++  parallax::shields::DangerousSites::Get()->Start();
++
+ #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
+   // Allow ProcessSingleton to process messages.
+   // This is done here instead of just relying on the main message loop's start
+@@ -1771,6 +1779,10 @@
+ 
+ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreMainMessageLoopRunImpl");
++  // Parallax Shields: decide subresource filter activation for every page,
++  // before the first navigation (session restore included).
++  parallax::shields::InstallActivationHook();
++  parallax::shields::ShieldsTabHelper::InstallCountHook();
+ 
+ #if BUILDFLAG(IS_WIN)
+   // Windows parental controls calls can be slow, so we do an early init here

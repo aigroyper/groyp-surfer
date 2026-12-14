@@ -1,0 +1,17 @@
+--- a/chrome/browser/picture_in_picture/BUILD.gn
++++ b/chrome/browser/picture_in_picture/BUILD.gn
+@@ -173,7 +173,13 @@
+ 
+   if (use_web_contents_occlusion_helper) {
+     sources +=
+-        [ "auto_picture_in_picture_window_occlusion_helper_web_contents.cc" ]
++        [ "auto_picture_in_picture_window_occlusion_helper_web_contents.cc" ]    if (is_mac) {
++      sources += [
++        "parallax_window_hide_observer_mac.h",
++        "parallax_window_hide_observer_mac.mm",
++      ]
++      frameworks = [ "AppKit.framework" ]
++    }
+   }
+   if (use_widget_occlusion_helper) {
+     deps += [ "//chrome/browser/ui:browser_window_header" ]

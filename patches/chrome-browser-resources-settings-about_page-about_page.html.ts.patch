@@ -1,0 +1,111 @@
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -20,53 +20,59 @@
+         role="presentation">
+     <div class="product-title">$i18n{aboutProductTitle}</div>
+   </div>
+-  <div class="cr-row two-line">
+-    <!-- Set the icon from the iconset (when it's obsolete/EOL and
+-      when update is done) or set the src (when it's updating). -->
+-<if expr="False">
+-    <div class="icon-container"
+-        ?hidden="${!this.shouldShowIcons_()}">
+-      <cr-icon
+-          ?hidden="${this.shouldShowThrobber_()}"
+-          icon="${this.getUpdateStatusIcon_()}">
+-      </cr-icon>
+-      <img id="throbber" src="chrome://resources/images/throbber_small.svg"
+-          ?hidden="${!this.shouldShowThrobber_()}">
++  <div class="cr-row two-line" id="parallaxUpdate">
++    <div class="icon-container">
++      <cr-icon icon="${this.getParallaxStatusIcon_()}"
++          class="${this.updating_ ? 'spin' : ''}"></cr-icon>
+     </div>
+-</if>
+     <div class="flex cr-padded-text">
+-<if expr="False">
+-      <div id="updateStatusMessage" ?hidden="${!this.showUpdateStatus_}">
+-        <div role="alert" aria-live="polite"
+-            .innerHTML="${this.getUpdateStatusMessage_()}">
+-        </div>
+-        <a ?hidden="${!this.shouldShowLearnMoreLink_()}" target="_blank"
+-            href="https://support.9oo91e.qjz9zk/chrome?p=update_error"
+-            aria-label="$i18nPolymer{aboutLearnMoreUpdatingErrors}">
+-          $i18n{learnMore}
+-        </a>
++      <div id="parallaxStatus" role="status" aria-live="polite">
++        ${this.getParallaxStatusText_()}
+       </div>
+-      <span id="deprecationWarning"
+-          ?hidden="${!this.obsoleteSystemInfo_.obsolete}">
+-        $i18n{aboutObsoleteSystem}
+-        <a href="$i18n{aboutObsoleteSystemURL}" target="_blank"
+-            aria-label="$i18nPolymer{aboutLearnMoreSystemRequirements}">
+-          $i18n{learnMore}
+-        </a>
+-      </span>
+-</if>
+       <div class="secondary">$i18n{aboutBrowserVersion}</div>
++      ${this.info_.buildNumber ? html`
++        <div class="secondary">Groyp Surfer build number:
++          <span class="build-number">${this.info_.buildNumber}</span></div>
++      ` : ''}
+     </div>
++    <div class="separator"></div>
++    <span id="buttonContainer">
+ <if expr="not is_chromeos">
+-    <div class="separator" ?hidden="${!this.showButtonContainer_}"></div>
+-    <span id="buttonContainer" ?hidden="${!this.showButtonContainer_}">
+       <cr-button id="relaunch" ?hidden="${!this.showRelaunch_}"
+           @click="${this.onRelaunchClick_}">
+         $i18n{aboutRelaunch}
+       </cr-button>
+-    </span>
+ </if>
++      <cr-button id="updateFromSource" ?disabled="${this.updating_}"
++          @click="${this.onUpdateFromSourceClick_}">
++        ${this.updating_ ? this.getParallaxButtonText_() : 'Update from Source'}
++      </cr-button>
++    </span>
+   </div>
++  ${this.updating_ ? html`
++    <div class="cr-row continuation">
++      <div class="secondary parallax-update-detail">
++        <div class="parallax-progress ${this.updateTotal_ > 0 ? '' : 'indeterminate'}"
++            role="progressbar" aria-valuemin="0" aria-valuemax="100"
++            aria-valuenow="${this.progressAria_()}"
++            aria-label="${this.getParallaxStatusText_()}">
++          <div class="parallax-progress-fill"
++              style="${this.progressFillStyle_()}"></div>
++        </div>
++        <div class="parallax-update-step">${this.getParallaxStepText_()}</div>
++        <div>
++          Building <span class="parallax-mono">${this.info_.sourceDir}</span>.
++          Keep browsing: Groyp Surfer quits and reopens with your tabs when the
++          build is done.
++        </div>
++      </div>
++    </div>
++  ` : ''}
++  ${this.updateError_ ? html`
++    <div class="cr-row continuation">
++      <pre class="parallax-update-error">${this.updateError_}</pre>
++    </div>
++  ` : ''}
+ <if expr="_google_chrome and is_macosx">
+   ${!this.promoteUpdaterStatus_.hidden ? html`
+     <div id="promoteUpdater"
+@@ -111,7 +117,12 @@
+     </div>
+ 
+     <div class="info-section">
+-      <div class="secondary">$i18nRaw{aboutProductLicense}</div>
++      <div class="secondary">
++        Groyp Surfer is made possible by the
++        <a href="https://github.com/chromium/chromium" target="_blank">Chromium</a>
++        open source project and other
++        <a href="chrome://credits" target="_blank">open source software</a>.
++      </div>
+     </div>
+ <if expr="_google_chrome or _is_chrome_for_testing_branded">
+     <div class="secondary">

@@ -1,0 +1,15 @@
+--- a/chrome/browser/resources/settings/settings.html
++++ b/chrome/browser/resources/settings/settings.html
+@@ -34,6 +34,12 @@
+       background: var(--color-settings-webui-page-background);
+     }
+ 
++    /* Parallax: the page always takes the theme's window color. */
++    html:not(.parallax-unthemed) {
++      background: var(--color-settings-webui-page-background,
++          var(--md-background-color));
++    }
++
+ <if expr="is_chromeos">
+     html[settings-refresh-2026] body {
+       font-family: 'Google Sans', Roboto, sans-serif;

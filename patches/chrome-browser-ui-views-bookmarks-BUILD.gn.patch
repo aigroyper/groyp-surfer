@@ -1,0 +1,18 @@
+--- a/chrome/browser/ui/views/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/views/bookmarks/BUILD.gn
+@@ -97,6 +97,7 @@
+     "//chrome/browser/favicon",
+     "//chrome/browser/feature_engagement",
+     "//chrome/browser/image_fetcher",
++    "//chrome/browser/ntp_tiles",
+     "//chrome/browser/page_image_service",
+     "//chrome/browser/predictors",
+     "//chrome/browser/prefs",
+@@ -139,6 +140,7 @@
+     "//components/favicon/core",
+     "//components/feature_engagement/public",
+     "//components/image_fetcher/core",
++    "//components/ntp_tiles",
+     "//components/page_image_service",
+     "//components/policy/core/common:common_constants",
+     "//components/profile_metrics",

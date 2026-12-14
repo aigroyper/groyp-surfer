@@ -1,0 +1,44 @@
+--- a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
++++ b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
+@@ -21,6 +21,7 @@
+ #include "components/subresource_filter/content/browser/ad_tagging_utils.h"
+ #include "components/subresource_filter/content/browser/content_subresource_filter_web_contents_helper.h"
+ #include "components/subresource_filter/content/browser/page_load_statistics.h"
++#include "components/subresource_filter/content/browser/parallax_page_activation_throttle.h"
+ #include "components/subresource_filter/content/browser/profile_interaction_manager.h"
+ #include "components/subresource_filter/content/browser/safe_browsing_child_navigation_throttle.h"
+ #include "components/subresource_filter/content/browser/safe_browsing_page_activation_throttle.h"
+@@ -585,6 +586,11 @@
+   if (IsInSubresourceFilterRoot(&navigation_handle) && database_manager_) {
+     registry.AddThrottle(std::make_unique<SafeBrowsingPageActivationThrottle>(
+         registry, profile_interaction_manager_.get(), database_manager_));
++  } else if (IsInSubresourceFilterRoot(&navigation_handle) &&
++             HasParallaxActivationCallback()) {
++    // Parallax Shields: no Safe Browsing; Shields decide activation.
++    registry.AddThrottle(
++        std::make_unique<ParallaxPageActivationThrottle>(registry));
+   }
+ 
+   if (!dealer_handle_) {
+@@ -835,6 +841,21 @@
+   MaybeShowNotification(&receiver_.CurrentTargetFrame());
+ }
+ 
++void ContentSubresourceFilterThrottleManager::ParallaxSetBlockedCount(
++    int32_t count) {
++  content::RenderFrameHost& frame = receiver_.CurrentTargetFrame();
++  parallax_blocked_counts_[frame.GetGlobalId()] = std::max(0, count);
++  NotifyParallaxBlockedCount(frame.GetPage(), parallax_blocked_count());
++}
++
++int ContentSubresourceFilterThrottleManager::parallax_blocked_count() const {
++  int total = 0;
++  for (const auto& [frame, count] : parallax_blocked_counts_) {
++    total += count;
++  }
++  return total;
++}
++
+ void ContentSubresourceFilterThrottleManager::FrameIsAd() {
+   // `FrameIsAd()` can only be called for an initial empty document. As it won't
+   // pass through `ReadyToCommitNavigation()` (and has not yet passed through

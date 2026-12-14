@@ -1,0 +1,231 @@
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -2,9 +2,24 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/parallax/tor/tor_window.h"
++#include "chrome/browser/parallax/shields/dangerous_sites.h"
+ #include "chrome/browser/chrome_content_browser_client_navigation_throttles.h"
+ 
++#include <string_view>
++
+ #include "base/command_line.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_throttle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/schemeful_site.h"
++#include "ui/base/page_transition_types.h"
++#include "url/origin.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+ #include "build/buildflag.h"
+@@ -285,9 +300,190 @@
+ 
+ }  // namespace
+ 
++namespace {
++
++// Parallax: Settings > Advanced security measures > Block frames from other
++// sites. Embedded pages from another site (ads, videos, maps, comment boxes,
++// sign-in and payment widgets) don't load.
++class ParallaxThirdPartyFrameThrottle : public content::NavigationThrottle {
++ public:
++  explicit ParallaxThirdPartyFrameThrottle(
++      content::NavigationThrottleRegistry& registry)
++      : content::NavigationThrottle(registry) {}
++
++  ThrottleCheckResult WillStartRequest() override { return Check(); }
++  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
++  const char* GetNameForLogging() override {
++    return "ParallaxThirdPartyFrameThrottle";
++  }
++
++ private:
++  ThrottleCheckResult Check() {
++    content::NavigationHandle* handle = navigation_handle();
++    const GURL& url = handle->GetURL();
++    if (!url.SchemeIsHTTPOrHTTPS()) {
++      return PROCEED;
++    }
++    content::RenderFrameHost* parent = handle->GetParentFrameOrOuterDocument();
++    if (!parent) {
++      return PROCEED;
++    }
++    const url::Origin& top =
++        parent->GetOutermostMainFrame()->GetLastCommittedOrigin();
++    if (top.opaque() ||
++        net::SchemefulSite(top) == net::SchemefulSite(url)) {
++      return PROCEED;
++    }
++    return BLOCK_REQUEST;
++  }
++};
++
++// The Grok panel shares the profile's cookies, so "Sign in with X" is a real
++// navigation to x.com. That hop has to finish (the authorize page, then
++// accounts.x.ai). x.com's own site, including /i/grok, is not the panel.
++constexpr char kGrokPanelURL[] = "https://grok.com/";
++
++bool HostIs(std::string_view host, std::string_view root) {
++  if (host == root) {
++    return true;
++  }
++  return host.size() > root.size() &&
++         host[host.size() - root.size() - 1] == '.' && host.ends_with(root);
++}
++
++bool IsGrokSite(const GURL& url) {
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return false;
++  }
++  const std::string_view host = url.host();
++  return HostIs(host, "grok.com") || HostIs(host, "x.ai");
++}
++
++bool IsXHost(std::string_view host) {
++  return HostIs(host, "x.com") || HostIs(host, "twitter.com");
++}
++
++// The authorize page and X's login wall. Everything else on X is the product.
++bool IsXSignIn(const GURL& url) {
++  if (!url.SchemeIsHTTPOrHTTPS() || !IsXHost(url.host())) {
++    return false;
++  }
++  const std::string_view path = url.path();
++  static constexpr std::string_view kPrefixes[] = {
++      "/i/oauth", "/oauth",  "/i/flow",     "/login",
++      "/account", "/sessions", "/i/js_inst", "/i/jf",
++  };
++  for (const std::string_view prefix : kPrefixes) {
++    if (path.starts_with(prefix)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool IsXProduct(const GURL& url) {
++  return url.SchemeIsHTTPOrHTTPS() && IsXHost(url.host()) && !IsXSignIn(url);
++}
++
++// Kept on the panel's WebContents. Outlives a posted return-to-grok task via
++// its weak pointer; WebContents destroys this with itself.
++class GrokPanelNavigation : public base::SupportsUserData::Data {
++ public:
++  static void Mark(content::WebContents* contents) {
++    contents->SetUserData(UserDataKey(),
++                          std::make_unique<GrokPanelNavigation>(contents));
++  }
++
++  static GrokPanelNavigation* From(content::WebContents* contents) {
++    return static_cast<GrokPanelNavigation*>(
++        contents->GetUserData(UserDataKey()));
++  }
++
++  explicit GrokPanelNavigation(content::WebContents* contents)
++      : contents_(contents) {}
++
++  void CancelXProduct(const GURL& committed) {
++    if (IsGrokSite(committed) || return_posted_) {
++      return;
++    }
++    return_posted_ = true;
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&GrokPanelNavigation::ReturnToGrok,
++                                  weak_factory_.GetWeakPtr()));
++  }
++
++ private:
++  static const void* UserDataKey() {
++    static const int kKey = 0;
++    return &kKey;
++  }
++
++  void ReturnToGrok() {
++    return_posted_ = false;
++    if (!contents_ || IsGrokSite(contents_->GetLastCommittedURL())) {
++      return;
++    }
++    contents_->GetController().LoadURL(GURL(kGrokPanelURL), content::Referrer(),
++                                       ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++                                       std::string());
++  }
++
++  const raw_ptr<content::WebContents> contents_;
++  bool return_posted_ = false;
++  base::WeakPtrFactory<GrokPanelNavigation> weak_factory_{this};
++};
++
++class ParallaxGrokPanelThrottle : public content::NavigationThrottle {
++ public:
++  explicit ParallaxGrokPanelThrottle(
++      content::NavigationThrottleRegistry& registry)
++      : content::NavigationThrottle(registry) {}
++
++  ThrottleCheckResult WillStartRequest() override { return Check(); }
++  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
++  const char* GetNameForLogging() override {
++    return "ParallaxGrokPanelThrottle";
++  }
++
++ private:
++  ThrottleCheckResult Check() {
++    content::NavigationHandle* handle = navigation_handle();
++    if (!handle->IsInPrimaryMainFrame()) {
++      return PROCEED;
++    }
++    GrokPanelNavigation* panel =
++        GrokPanelNavigation::From(handle->GetWebContents());
++    if (!panel || !IsXProduct(handle->GetURL())) {
++      return PROCEED;
++    }
++    // Drop X's own pages. A sign-in redirect that lands there (the authorize
++    // page never committed) is sent back to grok.com.
++    panel->CancelXProduct(handle->GetWebContents()->GetLastCommittedURL());
++    return CANCEL_AND_IGNORE;
++  }
++};
++
++}  // namespace
++
++void MarkParallaxGrokPanel(content::WebContents* contents) {
++  GrokPanelNavigation::Mark(contents);
++}
++
+ void CreateAndAddChromeThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   content::NavigationHandle& handle = registry.GetNavigationHandle();
++  if (!handle.IsInMainFrame() &&
++      Profile::FromBrowserContext(
++          handle.GetWebContents()->GetBrowserContext())
++          ->GetPrefs()
++          ->GetBoolean("parallax.security.block_third_party_frames")) {
++    registry.AddThrottle(
++        std::make_unique<ParallaxThirdPartyFrameThrottle>(registry));
++  }
++  // Parallax: Settings > Privacy > Block dangerous sites.
++  parallax::shields::DangerousSiteThrottle::MaybeCreateAndAdd(registry);
++  // Parallax: Tor windows follow Onion-Location.
++  parallax::tor::MaybeAddOnionLocationThrottle(registry);
+   if (handle.IsInMainFrame()) {
+     // MetricsNavigationThrottle requires that it runs before
+     // NavigationThrottles that may delay or cancel navigations, so only
+@@ -299,6 +495,12 @@
+     // NavigationThrottleRegistry::AddThrottle().
+     page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
+ 
++    // Cancels x.com once the Grok panel has left the sign-in hop.
++    if (GrokPanelNavigation::From(handle.GetWebContents())) {
++      registry.AddThrottle(
++          std::make_unique<ParallaxGrokPanelThrottle>(registry));
++    }
++
+     // Appends the X-Geo header to the navigation request if needed.
+     if (auto throttle =
+             GeolocationNavigationThrottle::MaybeCreateThrottleFor(registry)) {

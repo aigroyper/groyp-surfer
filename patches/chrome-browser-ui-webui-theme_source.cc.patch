@@ -1,0 +1,91 @@
+--- a/chrome/browser/ui/webui/theme_source.cc
++++ b/chrome/browser/ui/webui/theme_source.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/webui/theme_source.h"
+ 
++#include "base/strings/stringprintf.h"
++#include "ui/views/layout/parallax_shape.h"  // nogncheck
++
+ #include <algorithm>
+ #include <string_view>
+ 
+@@ -269,6 +272,47 @@
+ }
+ 
+ // static
++namespace {
++// Parallax: expose the corner radius tiers to every WebUI page as CSS vars,
++// so settings and other pages follow the Settings > Appearance radius.
++void AppendParallaxShapeVars(std::string& css) {
++  css.append(base::StringPrintf(
++      "--parallax-radius:%dpx;--parallax-radius-badge:%dpx;"
++      "--parallax-radius-control:%dpx;--parallax-radius-card:%dpx;"
++      "--parallax-radius-panel:%dpx;--parallax-radius-large:%dpx;",
++      views::GetParallaxCornerRadius(),
++      views::ParallaxRadius(views::ParallaxShape::kBadge),
++      views::ParallaxRadius(views::ParallaxShape::kControl),
++      views::ParallaxRadius(views::ParallaxShape::kCard),
++      views::ParallaxRadius(views::ParallaxShape::kPanel),
++      views::ParallaxRadius(views::ParallaxShape::kLarge)));
++  // Fonts, text size, label casing and density (Settings > Appearance).
++  const views::ParallaxFonts& fonts = views::GetParallaxFonts();
++  auto family = [](const std::string& name, const char* fallback) {
++    std::string safe;
++    for (char c : name) {
++      if (c != '"' && c != '\\' && c != ';' && c != '}' && c != '{') {
++        safe.push_back(c);
++      }
++    }
++    return safe.empty() ? std::string(fallback)
++                        : base::StrCat({"\"", safe, "\", ", fallback});
++  };
++  css.append(base::StringPrintf(
++      "--parallax-font-display:%s;--parallax-font-body:%s;"
++      "--parallax-font-mono:%s;--parallax-font-scale:%.2f;"
++      "--parallax-label-transform:%s;--parallax-label-tracking:%s;"
++      "--parallax-density:%d;",
++      family(fonts.display, "system-ui").c_str(),
++      family(fonts.body, "system-ui").c_str(),
++      family(fonts.mono, "ui-monospace, Menlo, monospace").c_str(),
++      fonts.scale_percent / 100.0,
++      fonts.uppercase_labels ? "uppercase" : "none",
++      fonts.uppercase_labels ? "0.6px" : "normal",
++      views::ParallaxDensityDelta()));
++}
++}  // namespace
++
+ std::optional<std::string> ThemeSource::GenerateColorsCss(
+     const ui::ColorProvider& color_provider,
+     const GURL& url,
+@@ -353,6 +397,7 @@
+     } else if (is_baseline) {
+       css_string.append("--user-color-source:baseline-default;");
+     }
++    AppendParallaxShapeVars(css_string);
+ 
+     for (const auto& def : definitions) {
+       if (!std::ranges::contains(color_id_sets, def.name)) {
+@@ -450,6 +495,7 @@
+   } else if (is_baseline) {
+     base::StrAppend(&css_header, {"--user-color-source:baseline-default;"});
+   }
++  AppendParallaxShapeVars(css_header);
+ 
+   // Reserve memory to reduce reallocations. 75KB is a reasonable heuristic for
+   // a full theme dump, minimizing string resizing during the loop.
+@@ -498,10 +544,12 @@
+   bool is_grayscale = false;
+   bool is_baseline = true;
+ #else
++  // Parallax: the profile picker runs on the system profile, which has no
++  // ThemeService; it gets the default (non-grayscale, baseline) colors.
+   const auto* theme_service =
+       ThemeServiceFactory::GetForProfile(profile_->GetOriginalProfile());
+-  bool is_grayscale = theme_service->GetIsGrayscale();
+-  bool is_baseline = theme_service->GetIsBaseline();
++  const bool is_grayscale = theme_service && theme_service->GetIsGrayscale();
++  const bool is_baseline = !theme_service || theme_service->GetIsBaseline();
+ #endif
+ 
+   std::optional<std::string> css_content =

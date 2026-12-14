@@ -1,0 +1,96 @@
+--- a/chrome/browser/resources/settings/about_page/about_page.css
++++ b/chrome/browser/resources/settings/about_page/about_page.css
+@@ -54,3 +54,93 @@
+ cr-button {
+   white-space: nowrap;
+ }
++
++/* Parallax: About Parallax > Update from Source, laid out like Comet. */
++#parallaxUpdate .icon-container {
++  align-self: center;
++}
++
++#parallaxUpdate cr-icon {
++  --iron-icon-height: 22px;
++  --iron-icon-width: 22px;
++  color: var(--cr-secondary-text-color);
++}
++
++#parallaxUpdate cr-icon[icon='lucide:circle-alert'] {
++  color: var(--settings-error-color);
++}
++
++#parallaxUpdate cr-icon.spin {
++  animation: parallax-spin 1s linear infinite;
++}
++
++@keyframes parallax-spin {
++  to {
++    transform: rotate(360deg);
++  }
++}
++
++#parallaxStatus {
++  color: var(--cr-primary-text-color);
++}
++
++.build-number {
++  color: var(--cr-primary-text-color);
++  font-weight: 500;
++}
++
++.parallax-mono,
++.parallax-update-error {
++  font-family: var(--parallax-font-mono, ui-monospace, Menlo, monospace);
++  font-size: 11px;
++}
++
++.parallax-update-detail {
++  padding-inline-start: calc(32px + var(--about-page-image-space));
++}
++
++.parallax-progress {
++  background: color-mix(in srgb, currentColor 18%, transparent);
++  border-radius: 99px;
++  height: 4px;
++  margin: 2px 0 8px;
++  max-width: 440px;
++  overflow: hidden;
++}
++
++.parallax-progress-fill {
++  background: var(--cr-primary-text-color);
++  border-radius: 99px;
++  height: 100%;
++  transition: width 0.4s ease;
++}
++
++.parallax-progress.indeterminate .parallax-progress-fill {
++  animation: parallax-progress-indeterminate 1.4s ease-in-out infinite;
++  width: 40%;
++}
++
++@keyframes parallax-progress-indeterminate {
++  0% {
++    transform: translateX(-120%);
++  }
++  100% {
++    transform: translateX(280%);
++  }
++}
++
++.parallax-update-step {
++  color: var(--cr-primary-text-color);
++  margin-bottom: 4px;
++}
++
++.parallax-update-error {
++  color: var(--cr-secondary-text-color);
++  margin: 0 0 12px;
++  padding-inline-start: calc(32px + var(--about-page-image-space));
++  white-space: pre-wrap;
++}
++
++.info-sections a {
++  color: inherit;
++}

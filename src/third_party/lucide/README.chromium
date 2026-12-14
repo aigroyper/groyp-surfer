@@ -1,0 +1,14 @@
+Name: Lucide
+Short Name: lucide
+URL: https://github.com/lucide-icons/lucide
+Version: 1.73.0
+License: ISC
+License File: LICENSE
+Shipped: yes
+Security Critical: no
+
+Description:
+Toolbar, menu, Settings and side panel icons. scripts/gen-lucide.py and
+scripts/gen-settings-icons.py convert the lucide-static SVGs into Chromium
+vector icons. Portions derived from Feather Icons are MIT licensed; the
+LICENSE file includes that notice.

@@ -1,0 +1,39 @@
+--- a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h
++++ b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h
+@@ -6,6 +6,8 @@
+ #define COMPONENTS_SUBRESOURCE_FILTER_CONTENT_BROWSER_CONTENT_SUBRESOURCE_FILTER_THROTTLE_MANAGER_H_
+ 
+ #include <map>
++
++#include "content/public/browser/global_routing_id.h"
+ #include <memory>
+ #include <optional>
+ #include <vector>
+@@ -138,6 +140,9 @@
+   // return nullptr in that case.
+   static ContentSubresourceFilterThrottleManager* FromPage(content::Page& page);
+ 
++  // Parallax Shields: loads blocked on this page so far, across its frames.
++  int parallax_blocked_count() const;
++
+   // FromNavigationHandle will retrieve a throttle manager that should be used
+   // for the given `navigation_handle`. This is a bit more subtle than FromPage
+   // as only those navigations that create a throttle-manager-holding page
+@@ -317,6 +322,7 @@
+ 
+   // mojom::SubresourceFilterHost:
+   void DidDisallowFirstSubresource() override;
++  void ParallaxSetBlockedCount(int32_t count) override;
+   void FrameIsAd() override;
+   void FrameWasCreatedByAdScript() override;
+   void SetDocumentLoadStatistics(
+@@ -421,6 +427,9 @@
+   // the WebContents.
+   const raw_ref<ContentSubresourceFilterWebContentsHelper> web_contents_helper_;
+ 
++  // Parallax Shields: blocked counts by frame.
++  std::map<content::GlobalRenderFrameHostId, int> parallax_blocked_counts_;
++
+   base::WeakPtrFactory<ContentSubresourceFilterThrottleManager>
+       weak_ptr_factory_{this};
+ };

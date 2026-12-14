@@ -1,0 +1,301 @@
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -5,14 +5,264 @@
+ import {html} from '//resources/lit/v3_0/lit.rollup.js';
+ 
+ import type {SettingsAppearancePageElement} from './appearance_page.js';
++import {DENSITIES, FONT_ROLES, QUICK_SHAPES} from './parallax_palettes.js';
+ 
+ export function getHtml(this: SettingsAppearancePageElement) {
+   // clang-format off
+   return html`<!--_html_template_start_-->
+-<settings-section page-title="$i18n{appearancePageTitle}">
++<settings-section page-title="$i18n{appearancePageTitle}" parallax-cards>
+   <div route-path="default">
++    <div class="parallax-card-title">Mode</div>
++    <div class="parallax-card">
++    <div id="colorSchemeModeRow" class="cr-row"
++        ?hidden="${!this.showColorSchemeMode_()}">
++      <div id="colorSchemeModeLabel" class="flex cr-padded-text"
++          aria-hidden="true">
++        $i18n{colorSchemeMode}
++      </div>
++      <div class="parallax-segments" role="radiogroup"
++          aria-labelledby="colorSchemeModeLabel">
++        ${[0, 1, 2].map(mode => this.colorSchemeModeOptions_.find(
++            item => item.value === mode)).map(item => html`
++          <button class="parallax-segment" role="radio"
++              data-mode="${item!.value}"
++              aria-checked="${this.isSelectedColorSchemeMode_(item!.value)}"
++              ?selected="${this.isSelectedColorSchemeMode_(item!.value)}"
++              @click="${this.onColorSchemeSegmentClick_}">
++            ${item!.value === 0 ? 'System' : item!.name}
++          </button>
++        `)}
++      </div>
++      <select id="colorSchemeModeSelect" class="md-select" hidden
++          @change="${this.onColorSchemeModeChange_}"
++          aria-labelledby="colorSchemeModeLabel">
++        ${this.colorSchemeModeOptions_.map(item => html`
++          <option value="${item.value}"
++              ?selected="${this.isSelectedColorSchemeMode_(item.value)}">
++            ${item.name}
++          </option>
++        `)}
++      </select>
++    </div>
++    </div>
++    <div class="parallax-card-footer">Changes Groyp Surfer’s tabs, toolbar and new-tab page. Websites choose their own colors.</div>
++
++    <div class="parallax-card-title">Themes</div>
++    <div class="parallax-card">
++    <div class="cr-row parallax-themes-row" id="parallaxThemesRow">
++      <div class="parallax-label">Built-in</div>
++      <div class="parallax-theme-grid">
++        ${this.parallaxThemes_.map(t => html`
++          <button class="parallax-theme-tile" data-theme-id="${t.id}"
++              ?active="${this.isActiveParallaxTheme_(t.id)}"
++              aria-pressed="${this.isActiveParallaxTheme_(t.id)}"
++              @click="${this.onParallaxThemeClick_}">
++            <div class="parallax-theme-preview"
++                style="background:${t.dark.window};border-radius:${Math.min(t.radius, 8)}px">
++              <div class="parallax-theme-preview-bar">
++                <span class="dot" style="background:${t.dark.raised}"></span>
++                <span class="tab" style="background:${t.dark.raised}"></span>
++                <span class="tab" style="background:${t.dark.chrome}"></span>
++              </div>
++              <div class="parallax-theme-preview-field"
++                  style="background:${t.dark.chrome};border-radius:${Math.min(t.radius, 8) * 0.6}px">
++                <span class="accent" style="background:${t.dark.accent};border-radius:${Math.min(t.radius, 8) * 0.4}px"></span>
++              </div>
++              <div class="parallax-theme-preview-cards">
++                ${[0, 1, 2].map(() => html`<span style="background:${t.dark.chrome};border-radius:${Math.min(t.radius, 8) * 0.6}px"></span>`)}
++              </div>
++            </div>
++            <div class="parallax-theme-name">
++              ${t.name}
++              ${this.isActiveParallaxTheme_(t.id) ? html`<span class="check">✓</span>` : ''}
++            </div>
++            <div class="parallax-theme-blurb">
++              <span class="swatch" style="background:linear-gradient(90deg, ${t.dark.accent} 50%, ${t.light.accent} 50%)"></span>
++              <span class="swatch" style="background:linear-gradient(90deg, ${t.dark.window} 50%, ${t.light.window} 50%)"></span>
++              ${t.blurb}
++            </div>
++          </button>
++        `)}
++      </div>
++    </div>
++      ${this.savedThemes_().length ? html`
++        <div class="cr-row parallax-themes-row">
++          <div class="parallax-label">Your themes</div>
++          <div class="parallax-theme-grid">
++            ${this.savedThemes_().map(t => html`
++              <div class="parallax-saved-tile">
++                <button class="parallax-theme-tile" data-saved-id="${t.id}"
++                    ?active="${this.isActiveParallaxTheme_(t.id)}"
++                    aria-pressed="${this.isActiveParallaxTheme_(t.id)}"
++                    @click="${this.onSavedThemeClick_}">
++                  <div class="parallax-theme-preview"
++                      style="background:${t.dark?.['window'] || '#161616'};border-radius:${Math.min(t.cornerRadius || 0, 8)}px">
++                    <div class="parallax-theme-preview-bar">
++                      <span class="dot" style="background:${t.dark?.['surfaceRaised'] || '#2C2C2C'}"></span>
++                      <span class="tab" style="background:${t.dark?.['surfaceRaised'] || '#2C2C2C'}"></span>
++                      <span class="tab" style="background:${t.dark?.['chrome'] || '#202020'}"></span>
++                    </div>
++                    <div class="parallax-theme-preview-field"
++                        style="background:${t.dark?.['chrome'] || '#202020'}">
++                      <span class="accent" style="background:${t.dark?.['accent'] || '#B5A5FF'}"></span>
++                    </div>
++                  </div>
++                  <div class="parallax-theme-name">
++                    ${t.name}
++                    ${this.isActiveParallaxTheme_(t.id) ? html`<span class="check">✓</span>` : ''}
++                  </div>
++                </button>
++                <cr-icon-button class="parallax-delete-theme" iron-icon="cr:close"
++                    data-saved-id="${t.id}" aria-label="Delete ${t.name}"
++                    @click="${this.onDeleteSavedThemeClick_}">
++                </cr-icon-button>
++              </div>
++            `)}
++          </div>
++        </div>
++      ` : ''}
++      <div class="cr-row parallax-buttons-row">
++        <cr-input id="parallaxThemeName" class="parallax-theme-name-input"
++            placeholder="Theme name" .value="${this.newThemeName_}"
++            @value-changed="${this.onThemeNameValueChanged_}">
++        </cr-input>
++        <cr-button @click="${this.onSaveThemeClick_}">Save theme</cr-button>
++        <div class="flex"></div>
++        <cr-button @click="${this.onImportThemeClick_}">Import…</cr-button>
++        <cr-button @click="${this.onExportThemeClick_}">Export…</cr-button>
++        <input type="file" id="parallaxThemeFile" hidden
++            accept=".parallaxtheme,.json,application/json"
++            @change="${this.onThemeFileChange_}">
++      </div>
++      <div class="cr-row parallax-buttons-row">
++        <div class="flex"></div>
++        <cr-button @click="${this.onResetParallaxThemeClick_}"
++            ?disabled="${this.isParallaxThemeDefault_()}">
++          Reset to Parallax
++        </cr-button>
++      </div>
++    </div>
++    <div class="parallax-card-footer">Picking a theme also sets its corner radius. Color edits below apply on top of the theme you pick. Saved and exported themes use the .parallaxtheme format.</div>
++
++    <div class="parallax-card-title">Shape</div>
++    <div class="parallax-card">
++    <div class="cr-row" id="cornerRadiusRow">
++      <div class="flex cr-padded-text" aria-hidden="true">
++        <div>Corner radius</div>
++        <div class="secondary">0 is fully square; higher values round corners more.</div>
++      </div>
++      <settings-slider pref-key="parallax.corner_radius"
++          .ticks="${this.cornerRadiusTicks_}" label-aria="Corner radius"
++          label-min="Square" label-max="Round">
++      </settings-slider>
++    </div>
++      <div class="cr-row">
++        <div class="flex cr-padded-text">Quick shape</div>
++        <div class="parallax-button-group">
++          ${QUICK_SHAPES.map(shape => html`
++            <cr-button data-radius="${shape.radius}" @click="${this.onQuickShapeClick_}">
++              ${shape.label}
++            </cr-button>
++          `)}
++        </div>
++      </div>
++      <div class="cr-row">
++        <div class="flex cr-padded-text">
++          <div>Density</div>
++          <div class="secondary">Spacing and the height of the toolbar and address field.</div>
++        </div>
++        <div class="parallax-segments" role="radiogroup" aria-label="Density">
++          ${DENSITIES.map(d => html`
++            <button class="parallax-segment" role="radio" data-density="${d.id}"
++                aria-checked="${this.densityValue_() === d.id}"
++                ?selected="${this.densityValue_() === d.id}"
++                @click="${this.onDensityClick_}">
++              ${d.label}
++            </button>
++          `)}
++        </div>
++      </div>
++    </div>
++
++    <div class="parallax-card-title">Colors</div>
++    <div class="parallax-card">
++      <div class="cr-row">
++        <div class="flex cr-padded-text">Palette</div>
++        <div class="parallax-segments" role="radiogroup" aria-label="Palette">
++          ${['dark', 'light'].map(side => html`
++            <button class="parallax-segment" role="radio" data-side="${side}"
++                aria-checked="${this.editingPaletteSide_ === side}"
++                ?selected="${this.editingPaletteSide_ === side}"
++                @click="${this.onPaletteSideClick_}">
++              ${side === 'dark' ? 'Dark' : 'Light'}
++            </button>
++          `)}
++        </div>
++      </div>
++      ${this.visibleColorRoles_().map(role => html`
++        <div class="cr-row parallax-color-row">
++          <div class="flex cr-padded-text">
++            ${role.label}
++            ${this.isColorEdited_(role.id) ? html`<span class="parallax-edited">Edited</span>` : ''}
++          </div>
++          <span class="parallax-hex">${this.colorHex_(role.id)}</span>
++          <label class="parallax-swatch"
++              style="background:${this.colorHex_(role.id)}">
++            <input type="color" data-role="${role.id}"
++                .value="${this.colorHex_(role.id).slice(0, 7)}"
++                aria-label="${role.label} color"
++                @change="${this.onColorChange_}">
++          </label>
++        </div>
++      `)}
++      <div class="cr-row parallax-buttons-row">
++        <cr-button @click="${this.onToggleAllColorsClick_}">
++          ${this.showAllColors_ ? 'Fewer colors' : 'All colors'}
++        </cr-button>
++        <div class="flex"></div>
++        <cr-button @click="${this.onRevertColorsClick_}"
++            ?disabled="${!this.hasColorEdits_()}">
++          Revert colors
++        </cr-button>
++      </div>
++    </div>
++    <div class="parallax-card-footer">Each theme has a dark and a light palette; Groyp Surfer uses the one that matches the mode above.</div>
++
++    <div class="parallax-card-title">Fonts</div>
++    <div class="parallax-card">
++      ${FONT_ROLES.map(role => html`
++        <div class="cr-row">
++          <div class="flex cr-padded-text">${role.label}</div>
++          <select class="md-select" data-pref="${role.pref}"
++              aria-label="${role.label} font"
++              style="font-family:${this.fontCss_(role.pref)}"
++              @change="${this.onFontChange_}">
++            ${this.fontChoices_(role.pref).map(choice => html`
++              <option value="${choice.value}"
++                  ?selected="${this.fontValue_(role.pref) === choice.value}">
++                ${choice.name}
++              </option>
++            `)}
++          </select>
++        </div>
++      `)}
++      <div class="cr-row">
++        <div class="flex cr-padded-text" aria-hidden="true">Text size</div>
++        <settings-slider pref-key="parallax.font_scale"
++            .ticks="${this.fontScaleTicks_}" label-aria="Text size"
++            label-min="85%" label-max="130%">
++        </settings-slider>
++      </div>
++      <settings-toggle-button pref-key="parallax.uppercase_labels"
++          label="Uppercase labels">
++      </settings-toggle-button>
++    </div>
++    <div class="parallax-card-footer">The interface font and text size apply to the browser's own toolbar and menus after you restart Groyp Surfer; Settings and other built-in pages update right away.</div>
++
++    <div class="parallax-card-title">Browser</div>
++    <div class="parallax-card">
+     <div class="cr-row first" id="themeRow"
+-        ?hidden="${!this.pageVisibility_.setTheme}">
++        ?hidden="${!this.pageVisibility_.setTheme || !this.themeIdPref_?.value}">
+       <div class="flex cr-padded-text">
+         <div>$i18n{themes}</div><div class="secondary">${this.themeSublabel_}</div>
+       </div>
+@@ -60,23 +310,6 @@
+         </cr-button>
+       ` : ''}
+     </div>
+-    <div id="colorSchemeModeRow" class="cr-row"
+-        ?hidden="${!this.showColorSchemeMode_()}">
+-      <div id="colorSchemeModeLabel" class="flex cr-padded-text"
+-          aria-hidden="true">
+-        $i18n{colorSchemeMode}
+-      </div>
+-      <select id="colorSchemeModeSelect" class="md-select"
+-          @change="${this.onColorSchemeModeChange_}"
+-          aria-labelledby="colorSchemeModeLabel">
+-        ${this.colorSchemeModeOptions_.map(item => html`
+-          <option value="${item.value}"
+-              ?selected="${this.isSelectedColorSchemeMode_(item.value)}">
+-            ${item.name}
+-          </option>
+-        `)}
+-      </select>
+-    </div>
+     <div class="hr"
+         ?hidden="${!this.showHr_(
+             this.pageVisibility_.setTheme, this.pageVisibility_.homeButton)}">
+@@ -335,6 +568,7 @@
+         label="$i18n{warnBeforeQuitting}">
+     </settings-toggle-button>
+ </if>
++    </div>
+   </div>
+   <settings-toggle-button class="hr" id="splitViewDragAndDrop"
+       pref-key="browser.split_view_drag_and_drop_enabled"

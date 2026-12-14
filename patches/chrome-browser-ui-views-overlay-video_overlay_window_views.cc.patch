@@ -1,0 +1,23 @@
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -99,6 +99,7 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/views/overlay/parallax_native_pip_window_mac.h"
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+@@ -423,6 +424,12 @@
+ // static
+ std::unique_ptr<content::VideoOverlayWindow> CreateVideoOverlayWindow(
+     content::VideoPictureInPictureWindowController* controller) {
++#if BUILDFLAG(IS_MAC)
++  // Parallax: the macOS system picture-in-picture window, like Safari.
++  if (auto native_window = ParallaxMaybeCreateNativePipWindow(controller)) {
++    return native_window;
++  }
++#endif
+   return VideoOverlayWindowViews::Create(controller);
+ }
+ 

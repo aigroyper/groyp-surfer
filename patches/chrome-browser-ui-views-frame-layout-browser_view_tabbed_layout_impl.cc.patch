@@ -1,0 +1,97 @@
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h"
+ 
++#include "ui/views/layout/parallax_shape.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <optional>
+@@ -875,6 +877,15 @@
+     }
+     layout.AddChild(views().horizontal_tab_strip_region_view, tabstrip_bounds,
+                     layout_data_->tab_strip_type == TabStripType::kHorizontal);
++
++    // Parallax: the toolbar, bookmarks bar and page sit in one card, inset
++    // from the window edges so the window background frames it, as in
++    // Parallax WebKit. BrowserFrameViewMac paints the border just outside.
++    if (layout_data_->tab_strip_type == TabStripType::kHorizontal) {
++      params.Inset(gfx::Insets::TLBR(0, views::kParallaxCardContentInset,
++                                     views::kParallaxCardContentInset,
++                                     views::kParallaxCardContentInset));
++    }
+   }
+ 
+   // This will be the area next to the vertical tab strip (if present) that will
+@@ -1541,6 +1552,21 @@
+     }
+   }
+ 
++  // Parallax: the top container is the top of the framed card, so round its
++  // top corners like the toolbar's and leave the area outside the curve
++  // transparent, letting the card border painted by the frame show there.
++  if (layout_data_->tab_strip_type == TabStripType::kHorizontal &&
++      !IsParentedTo(views().horizontal_tab_strip_region_view,
++                    views().top_container) &&
++      !is_fullscreen(layout_data_->window_state)) {
++    const int radius = views::ParallaxRadius(views::ParallaxShape::kPanel);
++    for (auto orientation :
++         {CornerOrientation::kTopLeading, CornerOrientation::kTopTrailing}) {
++      corners[orientation].type = CustomCornersBackground::CornerType::kRounded;
++      corners[orientation].radius = radius;
++    }
++  }
++
+   background->SetCorners(corners);
+ }
+ 
+@@ -1593,6 +1619,16 @@
+       }
+     }
+     views().multi_contents_view->SetBackgroundRadii(content_corners);
++  } else if (layout_data_->tab_strip_type == TabStripType::kHorizontal) {
++    // Parallax: round the bottom of the framed card (the page), matching the
++    // toolbar's rounded top. Square in fullscreen.
++    gfx::RoundedCornersF content_corners;
++    if (!is_fullscreen(layout_data_->window_state)) {
++      const float radius = views::ParallaxRadius(views::ParallaxShape::kPanel);
++      content_corners.set_lower_left(radius);
++      content_corners.set_lower_right(radius);
++    }
++    views().multi_contents_view->SetBackgroundRadii(content_corners);
+   }
+ 
+   // Want to cut the vertical tabstrip and its decorations out of the top
+@@ -1829,19 +1865,17 @@
+       const gfx::Rect toolbar_bounds = views().toolbar->GetBoundsInScreen();
+       const gfx::Rect tabstrip_bounds =
+           views().horizontal_tab_strip_region_view->GetBoundsInScreen();
+-      if (toolbar_bounds.y() <= tabstrip_bounds.bottom()) {
+-        // Trailing curve is always shown for normal horizontal tabstrip when
+-        // the two are vertically adjacent.
+-        toolbar_corners[CornerOrientation::kTopTrailing].type =
+-            CustomCornersBackground::CornerType::kRoundedWithBackground;
+-
+-        // If there is anything on the leading side or the first tab is not
+-        // selected, then the corner radius is shown, otherwise we hide the
+-        // corner radius. (Don't show if the left edges don't line up.)
+-        if (!delegate().IsActiveTabAtLeadingWindowEdge() &&
+-            toolbar_bounds.x() <= tabstrip_bounds.x()) {
+-          toolbar_corners[CornerOrientation::kTopLeading].type =
+-              CustomCornersBackground::CornerType::kRoundedWithBackground;
++      if (toolbar_bounds.y() <= tabstrip_bounds.bottom() &&
++          !is_fullscreen(layout_data_->window_state)) {
++        // Parallax: the toolbar is the top of a detached card, so both top
++        // corners are always rounded. The area outside the curve stays
++        // transparent so the card border painted by the frame shows there.
++        const int radius = views::ParallaxRadius(views::ParallaxShape::kPanel);
++        for (auto orientation :
++             {CornerOrientation::kTopLeading, CornerOrientation::kTopTrailing}) {
++          toolbar_corners[orientation].type =
++              CustomCornersBackground::CornerType::kRounded;
++          toolbar_corners[orientation].radius = radius;
+         }
+       }
+       break;

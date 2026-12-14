@@ -1,0 +1,98 @@
+--- a/ui/webui/resources/cr_elements/cr_toggle/cr_toggle.css
++++ b/ui/webui/resources/cr_elements/cr_toggle/cr_toggle.css
+@@ -12,24 +12,23 @@
+   --cr-toggle-checked-bar-color:
+       var(--color-toggle-button-track-on,
+           var(--cr-fallback-color-primary));
+-  --cr-toggle-checked-button-color:
+-      var(--color-toggle-button-thumb-on,
+-          var(--cr-fallback-color-on-primary));
++  /* Parallax: knob in the window color on the accent track. */
++  --cr-toggle-checked-button-color: var(--color-sys-header, #161616);
+   --cr-toggle-checked-ripple-color: var(
+       --cr-active-neutral-on-subtle-background-color);
+   --cr-toggle-ripple-diameter: 20px;
+-  --cr-toggle-unchecked-bar-color:
+-      var(--color-toggle-button-track-off,
+-          var(--cr-fallback-color-surface-variant));
+-  --cr-toggle-unchecked-button-color:
+-      var(--color-toggle-button-thumb-off,
+-          var(--cr-fallback-color-outline));
++  --cr-toggle-unchecked-bar-color: var(--color-sys-surface-container-highest,
++      rgba(128, 128, 128, 0.2));  /* Parallax */
++  --cr-toggle-unchecked-button-color: var(--color-sys-on-surface-subtle,
++      var(--cr-secondary-text-color));  /* Parallax */
+   --cr-toggle-unchecked-ripple-color: var(
+       --cr-active-neutral-on-subtle-background-color);
+-  --cr-toggle-bar-border-color: var(--cr-toggle-unchecked-button-color);
++  --cr-toggle-bar-border-color: var(--color-sys-neutral-outline,
++      rgba(128, 128, 128, 0.3));  /* Parallax */
+   --cr-toggle-bar-border: 1px solid var(--cr-toggle-bar-border-color);
+-  --cr-toggle-bar-width: 26px;
+-  --cr-toggle-knob-diameter: 8px;
++  /* Parallax: SquareSwitch, 38x20 with a 14px knob that follows the radius. */
++  --cr-toggle-bar-width: 38px;
++  --cr-toggle-knob-diameter: 14px;
+   -webkit-tap-highlight-color: transparent;
+   cursor: pointer;
+   display: block;
+@@ -53,16 +52,16 @@
+ }
+ 
+ :host(:active) {
+-  --cr-toggle-knob-diameter: 10px;
++  --cr-toggle-knob-diameter: 14px;
+ }
+ 
+ :host([checked]) {
+   --cr-toggle-bar-border-color: var(--cr-toggle-checked-bar-color);
+-  --cr-toggle-knob-diameter: 12px;
++  --cr-toggle-knob-diameter: 14px;
+ }
+ 
+ :host([checked]:active) {
+-  --cr-toggle-knob-diameter: 14px;
++  --cr-toggle-knob-diameter: 14px;  /* Parallax: knob keeps its size. */
+ }
+ 
+ :host([disabled]) {
+@@ -88,10 +87,10 @@
+ #bar {
+   background-color: var(--cr-toggle-unchecked-bar-color);
+   border: var(--cr-toggle-bar-border);
+-  border-radius: 50px;
++  border-radius: min(calc(var(--parallax-radius-control, 6px) * 1.5), 10px);  /* Parallax */
+   box-sizing: border-box;
+   display: block;
+-  height: 16px;
++  height: 20px;  /* Parallax */
+   left: 3px;
+   opacity: 1;
+   position: initial;
+@@ -114,7 +113,7 @@
+ #knob {
+   /* Distance between knob center to the edge of the control is the same
+      for both checked and unchecked. */
+-  --cr-toggle-knob-center-edge-distance_: 8px;
++  --cr-toggle-knob-center-edge-distance_: 10px;  /* Parallax: 3px inset. */
+ 
+   /* Direction for on/off states
+       - +1 means 'off' to the left, 'on' to the right, used in LTR.
+@@ -142,7 +141,7 @@
+       var(--cr-toggle-knob-travel-distance_));
+ 
+   background-color: var(--cr-toggle-unchecked-button-color);
+-  border-radius: 50%;
++  border-radius: max(calc(min(calc(var(--parallax-radius-control, 6px) * 1.5), 10px) - 3px), 0px);  /* Parallax */
+   box-shadow: none;
+   display: block;
+   height: var(--cr-toggle-knob-diameter);
+@@ -175,7 +174,7 @@
+ 
+ :host(:hover) #knob::before {
+   background-color: var(--cr-hover-on-subtle-background-color);
+-  border-radius: 50%;
++  border-radius: max(calc(min(calc(var(--parallax-radius-control, 6px) * 1.5), 10px) - 3px), 0px);  /* Parallax */
+   content: '';
+   height: var(--cr-toggle-ripple-diameter);
+   left: 50%;

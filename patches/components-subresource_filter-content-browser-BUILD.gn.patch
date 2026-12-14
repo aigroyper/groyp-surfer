@@ -1,0 +1,11 @@
+--- a/components/subresource_filter/content/browser/BUILD.gn
++++ b/components/subresource_filter/content/browser/BUILD.gn
+@@ -26,6 +26,8 @@
+     "navigation_console_logger.h",
+     "page_load_statistics.cc",
+     "page_load_statistics.h",
++    "parallax_page_activation_throttle.cc",
++    "parallax_page_activation_throttle.h",
+     "profile_interaction_manager.cc",
+     "profile_interaction_manager.h",
+     "ruleset_publisher.cc",

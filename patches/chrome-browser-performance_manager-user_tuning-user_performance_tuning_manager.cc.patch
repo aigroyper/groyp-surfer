@@ -1,0 +1,26 @@
+--- a/chrome/browser/performance_manager/user_tuning/user_performance_tuning_manager.cc
++++ b/chrome/browser/performance_manager/user_tuning/user_performance_tuning_manager.cc
+@@ -244,6 +244,11 @@
+   UpdateMemorySaverModeState();
+ 
+   pref_change_registrar_.Add(
++      "parallax.sleep_tabs_after_minutes",
++      base::BindRepeating(
++          &UserPerformanceTuningManager::OnMemorySaverAggressivenessPrefChanged,
++          base::Unretained(this)));
++  pref_change_registrar_.Add(
+       prefs::kMemorySaverModeAggressiveness,
+       base::BindRepeating(
+           &UserPerformanceTuningManager::OnMemorySaverAggressivenessPrefChanged,
+@@ -282,6 +287,11 @@
+ void UserPerformanceTuningManager::OnMemorySaverAggressivenessPrefChanged() {
+   prefs::MemorySaverModeAggressiveness mode =
+       prefs::GetCurrentMemorySaverMode(pref_change_registrar_.prefs());
++  // Parallax: the sleep time from Settings > Performance; SetMode restarts
++  // the timers with it.
++  policies::SetParallaxTimeBeforeDiscard(base::Minutes(
++      pref_change_registrar_.prefs()->GetInteger(
++          "parallax.sleep_tabs_after_minutes")));
+   memory_saver_mode_delegate_->SetMode(mode);
+ }
+ 

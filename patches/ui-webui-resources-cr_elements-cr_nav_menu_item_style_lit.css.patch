@@ -1,0 +1,37 @@
+--- a/ui/webui/resources/cr_elements/cr_nav_menu_item_style_lit.css
++++ b/ui/webui/resources/cr_elements/cr_nav_menu_item_style_lit.css
+@@ -25,8 +25,8 @@
+   /* Sizes icons for cr-icons. */
+   --cr-icon-ripple-size: 20px;
+   align-items: center;
+-  border-end-end-radius: 100px;
+-  border-start-end-radius: 100px;
++  border-end-end-radius: var(--parallax-radius-control, 6px);  /* Parallax */
++  border-start-end-radius: var(--parallax-radius-control, 6px);  /* Parallax */
+   box-sizing: border-box;
+   color: var(--cr-nav-menu-item-color);
+   display: flex;
+@@ -129,3 +129,23 @@
+     forced-color-adjust: none;
+   }
+ }
++
++/* Parallax: sidebar rows like Parallax's settings sidebar: square on the
++ * left, where the selected row's accent bar sits, and rounded on the right
++ * with the theme radius; inset from the edges, regular weight. */
++:is(.cr-nav-menu-item) {
++  border-radius: 0 var(--parallax-radius-control, 6px)
++      var(--parallax-radius-control, 6px) 0;
++  font-size: 13px;
++  font-weight: 400;
++  margin-inline: 12px;
++  min-height: 36px;
++  padding-inline-start: 14px;
++}
++
++:is(.cr-nav-menu-item)[selected] {
++  background: var(--color-sys-surface-container-highest, rgba(128, 128, 128, 0.16));
++  box-shadow: inset 2px 0 0 var(--color-sys-primary, currentColor);
++  color: var(--cr-primary-text-color);
++  font-weight: 500;
++}

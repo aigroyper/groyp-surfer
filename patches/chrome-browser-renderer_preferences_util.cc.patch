@@ -1,0 +1,37 @@
+--- a/chrome/browser/renderer_preferences_util.cc
++++ b/chrome/browser/renderer_preferences_util.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/parallax/shields/shields_settings.h"
+ #include "chrome/browser/renderer_preferences_util.h"
+ 
+ #include <stdint.h>
+@@ -164,6 +165,13 @@
+     prefs->is_global_privacy_control_setting_enabled = pref_service->GetBoolean(
+         universal_optout::prefs::kUniversalOptOutEnabled);
+   }
++  // Parallax: Settings > Privacy > Send Global Privacy Control (on by
++  // default). Sends Sec-GPC and sets navigator.globalPrivacyControl.
++  if (const PrefService::Preference* gpc =
++          pref_service->FindPreference("parallax.send_gpc")) {
++    prefs->is_global_privacy_control_setting_enabled =
++        gpc->GetValue()->GetIfBool().value_or(false);
++  }
+   prefs->enable_encrypted_media =
+       pref_service->GetBoolean(prefs::kEnableEncryptedMedia);
+ 
+@@ -206,6 +214,12 @@
+       pref_service->GetList(prefs::kWebRtcLocalIpsAllowedUrls));
+   prefs->accept_languages = GetLanguageListForProfile(
+       profile, pref_service->GetString(language::prefs::kAcceptLanguages));
++  // Parallax: Settings > Privacy > Reduce language fingerprinting. Pages see
++  // only the first language (navigator.languages), as in Brave.
++  if (pref_service->GetBoolean(parallax::shields::kReduceLanguagePref)) {
++    prefs->accept_languages =
++        prefs->accept_languages.substr(0, prefs->accept_languages.find(','));
++  }
+ #if !BUILDFLAG(IS_MAC)
+   prefs->plugin_fullscreen_allowed =
+       pref_service->GetBoolean(prefs::kFullscreenAllowed);

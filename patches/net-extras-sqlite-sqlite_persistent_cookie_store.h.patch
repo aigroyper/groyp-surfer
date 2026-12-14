@@ -1,0 +1,21 @@
+--- a/net/extras/sqlite/sqlite_persistent_cookie_store.h
++++ b/net/extras/sqlite/sqlite_persistent_cookie_store.h
+@@ -64,6 +64,18 @@
+   // Deletes the cookies whose origins match those given in |cookies|.
+   void DeleteAllInList(const std::list<CookieOrigin>& cookies);
+ 
++  // Groyp Surfer: cookies the current key can't decrypt are parked in a side
++  // table instead of being deleted, and are put back on a later start whose
++  // key can read them. Deletes the parked cookies for which `predicate`
++  // returns true (it gets the parked cookie's host_key and whether it was
++  // secure), or all of them for a null `predicate`. Call it whenever the user
++  // clears cookies, so parked ones can't come back afterwards. `predicate`
++  // runs on the background sequence.
++  using ParkedCookiePredicate =
++      base::RepeatingCallback<bool(const std::string& host_key,
++                                   bool is_secure)>;
++  void DeleteParkedCookies(ParkedCookiePredicate predicate);
++
+   // CookieMonster::PersistentCookieStore:
+   void Load(LoadedCallback loaded_callback,
+             const NetLogWithSource& net_log) override;

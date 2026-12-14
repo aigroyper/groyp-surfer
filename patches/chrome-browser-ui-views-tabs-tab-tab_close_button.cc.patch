@@ -1,0 +1,116 @@
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ 
+ #include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+ #include "chrome/browser/ui/views/tabs/tab_slot_controller.h"
+@@ -24,6 +25,9 @@
+ #include "ui/views/animation/ink_drop.h"
+ #include "ui/views/controls/focus_ring.h"
+ #include "ui/views/controls/highlight_path_generator.h"
++#include "ui/color/color_provider.h"
++#include "ui/views/border.h"
++#include "ui/views/layout/parallax_shape.h"
+ #include "ui/views/property_effects.h"
+ #include "ui/views/rect_based_targeting_utils.h"
+ #include "ui/views/view_class_properties.h"
+@@ -36,7 +40,8 @@
+ gfx::Size GetButtonSize() {
+   // The close button is larger than the icon inside to provide a larger hit
+   // target.
+-  constexpr int kButtonPadding = 12;
++  // Parallax: a 22 DIP box around the 12 DIP X, as Parallax WebKit.
++  constexpr int kButtonPadding = 10;
+   const int icon_size = GetLayoutConstant(LayoutConstant::kTabCloseButtonSize);
+   const int button_size = icon_size + kButtonPadding;
+   return gfx::Size(button_size, button_size);
+@@ -57,11 +62,15 @@
+   // inkdrop state.
+   SetHasInkDropActionOnClick(true);
+ 
+-  views::InkDrop::Get(this)->SetMode(views::InkDropHost::InkDropMode::ON);
+-  views::InkDrop::Get(this)->SetHighlightOpacity(0.16f);
+-  views::InkDrop::Get(this)->SetVisibleOpacity(0.14f);
++  // Parallax: no ink drop; OnPaintBackground paints Parallax WebKit's
++  // text-at-9% hover and text-at-18% pressed fill over the whole 22 DIP box.
++  views::InkDrop::Get(this)->SetMode(views::InkDropHost::InkDropMode::OFF);
++  SetBorder(views::CreateEmptyBorder(0));
+ 
+   SetImageCentered(true);
++  // Parallax: center the X in its 22 DIP box (LabelButton left-aligns the
++  // image by default, which put the X 5 DIP left of the hover fill's center).
++  SetHorizontalAlignment(gfx::ALIGN_CENTER);
+ 
+   // Disable animation so that the hover indicator shows up immediately to help
+   // avoid mis-clicks.
+@@ -77,7 +86,8 @@
+   // TODO(http://crbug.com/40120351): Make ink drops in RTL work the same way as
+   // focus rings.
+   auto ink_drop_highlight_path =
+-      std::make_unique<views::CircleHighlightPathGenerator>(gfx::Insets());
++      std::make_unique<views::RoundRectHighlightPathGenerator>(
++          gfx::Insets(), views::ParallaxRadius(views::ParallaxShape::kControl));
+   ink_drop_highlight_path->set_use_contents_bounds(true);
+   ink_drop_highlight_path->set_use_mirrored_rect(true);
+   views::HighlightPathGenerator::Install(this,
+@@ -87,7 +97,8 @@
+   // TODO(http://crbug.com/40120351): Once this bug is solved and explicit
+   // mirroring for ink drops is not needed, we can combine these two.
+   auto ring_highlight_path =
+-      std::make_unique<views::CircleHighlightPathGenerator>(gfx::Insets());
++      std::make_unique<views::RoundRectHighlightPathGenerator>(
++          gfx::Insets(), views::ParallaxRadius(views::ParallaxShape::kControl));
+   ring_highlight_path->set_use_contents_bounds(true);
+   views::FocusRing::Get(this)->SetPathGenerator(std::move(ring_highlight_path));
+ 
+@@ -210,18 +221,40 @@
+                          ? kCloseWeight500CustomIcon
+                          : kCloseTabChromeRefreshOldIcon;
+ 
++  // Parallax: textSecondary at rest, text under the pointer.
++  const int size = GetLayoutConstant(LayoutConstant::kTabCloseButtonSize);
+   SetImageModel(views::Button::STATE_NORMAL,
+                 ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
++                    icon, kColorTabForegroundInactiveFrameActive, size));
+   SetImageModel(views::Button::STATE_HOVERED,
+                 ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
++                    icon, kColorTabForegroundActiveFrameActive, size));
+   SetImageModel(views::Button::STATE_PRESSED,
+                 ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
++                    icon, kColorTabForegroundActiveFrameActive, size));
++}
++
++void TabCloseButton::StateChanged(ButtonState old_state) {
++  views::LabelButton::StateChanged(old_state);
++  SchedulePaint();
++}
++
++void TabCloseButton::OnPaintBackground(gfx::Canvas* canvas) {
++  const ButtonState state = GetState();
++  const auto* const color_provider = GetColorProvider();
++  if (!color_provider ||
++      (state != STATE_HOVERED && state != STATE_PRESSED)) {
++    return;
++  }
++  const SkColor ink =
++      color_provider->GetColor(kColorTabForegroundActiveFrameActive);
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(SkColorSetA(
++      ink, (state == STATE_PRESSED ? 0.18f : 0.09f) * SK_AlphaOPAQUE + 0.5f));
++  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),
++                        views::ParallaxRadius(views::ParallaxShape::kControl),
++                        flags);
+ }
+ 
+ BEGIN_METADATA(TabCloseButton)

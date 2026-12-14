@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/tab_helpers.cc
++++ b/chrome/browser/ui/tab_helpers.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/parallax/shields/profile_shields.h"  // nogncheck
+ #include "chrome/browser/ui/tab_helpers.h"
+ 
+ #include <cstdint>
+@@ -88,6 +89,9 @@
+   // helpers may rely on that.
+   CreateSessionServiceTabHelper(web_contents);
+ 
++  // Parallax Shields: Forget me when I close this site, Block scripts.
++  parallax::shields::ShieldsTabHelper::CreateForWebContents(web_contents);
++
+   // ZoomController comes before common tab helpers since ChromeAutofillClient
+   // may want to register as a ZoomObserver with it.
+   zoom::ZoomController::CreateForWebContents(web_contents);

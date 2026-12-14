@@ -1,0 +1,29 @@
+--- a/components/search_engines/template_url_prepopulate_data.cc
++++ b/components/search_engines/template_url_prepopulate_data.cc
+@@ -192,7 +192,16 @@
+     return t_urls;
+   }
+ 
+-  return base::ToVector(regional_prepopulated_engines,
++  // Parallax: the same engines everywhere. Perplexity first, so it is the
++  // default. Google is offered only as a choice the user picks; it is never
++  // the default.
++  static const PrepopulatedEngine* const kParallaxEngines[] = {
++      &perplexity, &brave, &google, &duckduckgo};
++  std::vector<raw_ptr<const PrepopulatedEngine>> parallax_engines;
++  for (const PrepopulatedEngine* engine : kParallaxEngines) {
++    parallax_engines.push_back(engine);
++  }
++  return base::ToVector(parallax_engines,
+                         &PrepopulatedEngineToTemplateURLData);
+ }
+ 
+@@ -318,7 +327,7 @@
+     const std::vector<raw_ptr<const PrepopulatedEngine>>&
+         regional_prepopulated_engines) {
+   return FindPrepopulatedEngineInternal(prefs, regional_prepopulated_engines,
+-                                        google.id,
++                                        perplexity.id,
+                                         /*use_first_as_fallback=*/true);
+ }
+ 

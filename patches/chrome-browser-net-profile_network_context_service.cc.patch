@@ -1,0 +1,34 @@
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/parallax/shields/shields_settings.h"  // nogncheck
+ #include "chrome/browser/net/profile_network_context_service.h"
+ 
+ #include <memory>
+@@ -531,6 +532,10 @@
+       language::prefs::kAcceptLanguages, profile_prefs,
+       base::BindRepeating(&ProfileNetworkContextService::UpdateAcceptLanguage,
+                           base::Unretained(this)));
++  reduce_language_.Init(
++      parallax::shields::kReduceLanguagePref, profile_prefs,
++      base::BindRepeating(&ProfileNetworkContextService::UpdateAcceptLanguage,
++                          base::Unretained(this)));
+   enable_referrers_.Init(
+       prefs::kEnableReferrers, profile_prefs,
+       base::BindRepeating(&ProfileNetworkContextService::UpdateReferrersEnabled,
+@@ -712,6 +717,12 @@
+ }
+ 
+ std::string ProfileNetworkContextService::ComputeAcceptLanguage() const {
++  // Parallax: Settings > Privacy > Reduce language fingerprinting. Requests
++  // carry only the first language.
++  if (reduce_language_.GetValue()) {
++    std::string languages = pref_accept_language_.GetValue();
++    return ComputeAcceptLanguageFromPref(languages.substr(0, languages.find(',')));
++  }
+   return ComputeAcceptLanguageFromPref(
+       content::ReduceAcceptLanguageUtils::GetLanguagesWithMaxCount(
+           profile_->IsOffTheRecord() ? language::GetIncognitoLanguageList(

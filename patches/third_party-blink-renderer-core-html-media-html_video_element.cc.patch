@@ -1,0 +1,123 @@
+--- a/third_party/blink/renderer/core/html/media/html_video_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_video_element.cc
+@@ -37,6 +37,7 @@
+ #include "media/base/media_switches.h"
+ #include "media/base/video_frame.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/media/parallax_auto_pip.h"
+ #include "third_party/blink/public/mojom/blob/blob.mojom-blink.h"
+ #include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
+ #include "third_party/blink/public/platform/web_fullscreen_video_status.h"
+@@ -47,6 +48,8 @@
+ #include "third_party/blink/renderer/core/css/css_property_names.h"
+ #include "third_party/blink/renderer/core/dom/attribute.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
++#include "third_party/blink/renderer/core/dom/element_traversal.h"
++#include "third_party/blink/renderer/core/geometry/dom_rect.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+ #include "third_party/blink/renderer/core/dom/shadow_root.h"
+ #include "third_party/blink/renderer/core/execution_context/agent.h"
+@@ -62,6 +65,7 @@
+ #include "third_party/blink/renderer/core/html/media/media_custom_controls_fullscreen_detector.h"
+ #include "third_party/blink/renderer/core/html/media/media_remoting_interstitial.h"
+ #include "third_party/blink/renderer/core/html/media/media_video_visibility_tracker.h"
++#include "third_party/blink/renderer/core/html/media/parallax_auto_pip.h"
+ #include "third_party/blink/renderer/core/html/media/picture_in_picture_interstitial.h"
+ #include "third_party/blink/renderer/core/html/media/video_frame_callback_requester.h"
+ #include "third_party/blink/renderer/core/html/media/video_wake_lock.h"
+@@ -734,8 +738,76 @@
+   }
+ }
+ 
++namespace {
++
++// Parallax: the video auto picture in picture floats in `document`: playing
++// (or paused only because the page went hidden), with a picture, allowed to
++// float, and either audible or covering at least 30% of the window. Audible
++// beats muted; then the larger visible area wins.
++HTMLVideoElement* ParallaxBestVideoToFloat(Document& document) {
++  LocalDOMWindow* window = document.domWindow();
++  if (!window) {
++    return nullptr;
++  }
++  const double view_width = window->innerWidth();
++  const double view_height = window->innerHeight();
++  const double view_area = view_width * view_height;
++  PictureInPictureController& controller =
++      PictureInPictureController::From(document);
++
++  HTMLVideoElement* best = nullptr;
++  bool best_audible = false;
++  double best_area = -1;
++  for (HTMLVideoElement& video :
++       Traversal<HTMLVideoElement>::DescendantsOf(document)) {
++    const bool playing = !video.paused() && !video.ended();
++    if (!playing && !ParallaxIsPausedBecauseHidden(video)) {
++      continue;
++    }
++    if (!video.HasVideo() ||
++        video.getReadyState() < HTMLMediaElement::kHaveCurrentData) {
++      continue;
++    }
++    if (controller.IsElementAllowed(video, /*report_failure=*/false) !=
++        PictureInPictureController::Status::kEnabled) {
++      continue;
++    }
++    DOMRect* rect = video.GetBoundingClientRect();
++    const double width =
++        std::min(rect->right(), view_width) - std::max(rect->left(), 0.0);
++    const double height =
++        std::min(rect->bottom(), view_height) - std::max(rect->top(), 0.0);
++    const double area = std::max(width, 0.0) * std::max(height, 0.0);
++    const bool audible =
++        video.HasAudio() && !video.muted() && video.volume() > 0;
++    if (!audible && (view_area <= 0 || area < 0.3 * view_area)) {
++      continue;
++    }
++    if (best && best_audible && !audible) {
++      continue;
++    }
++    if (best && best_audible == audible && area <= best_area) {
++      continue;
++    }
++    best = &video;
++    best_audible = audible;
++    best_area = area;
++  }
++  return best;
++}
++
++}  // namespace
++
+ void HTMLVideoElement::RequestEnterPictureInPicture(
+     const std::optional<gfx::Size>& min_size) {
++  // Parallax: the browser asks this document to float its best video.
++  if (min_size == kParallaxAutoPictureInPictureRequest) {
++    if (HTMLVideoElement* video = ParallaxBestVideoToFloat(GetDocument())) {
++      PictureInPictureController::From(GetDocument())
++          .EnterPictureInPicture(video, /*promise=*/nullptr);
++    }
++    return;
++  }
+   bool meets_constraint =
+       MeetsRequestEnterPictureInPictureSizeConstraint(min_size);
+ 
+@@ -1296,16 +1368,8 @@
+   }
+ 
+   UpdatePictureInPictureAvailability();
+-
+-  if (params.new_value.IsNull()) {
+-    return;
+-  }
+-
+-  PictureInPictureController& controller =
+-      PictureInPictureController::From(GetDocument());
+-  if (controller.PictureInPictureElement(GetTreeScope()) == *this) {
+-    controller.ExitPictureInPicture(this, nullptr);
+-  }
++  // Parallax: setting disablePictureInPicture no longer closes a floating
++  // video; the attribute is ignored (see PictureInPictureControllerImpl).
+ }
+ 
+ void HTMLVideoElement::OnRequestVideoFrameCallback() {

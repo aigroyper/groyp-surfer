@@ -1,0 +1,68 @@
+/* Copyright 2026 The Parallax Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #import=../settings_shared_lit.css.js
+ * #css_wrapper_metadata_end */
+
+:host {
+  display: block;
+}
+
+.parallax-intro {
+  color: var(--cr-secondary-text-color);
+  font-size: 12px;
+  margin: 4px 4px 0;
+}
+
+.cr-row > .parallax-segments,
+.cr-row > select,
+.cr-row > cr-toggle,
+.cr-row > cr-button {
+  flex-shrink: 0;
+  margin-inline-start: 16px;
+}
+
+.cr-row > cr-button.remove {
+  margin-inline-start: 8px;
+}
+
+.list-status {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.list-status.error {
+  color: var(--cr-input-error-color, var(--color-sys-error));
+}
+
+.add-list {
+  gap: 12px;
+  padding-bottom: 12px;
+  padding-top: 12px;
+}
+
+.custom-filters {
+  padding: 12px 0;
+}
+
+.custom-filters textarea {
+  background: transparent;
+  border: 1px solid var(--parallax-stroke);
+  border-radius: var(--parallax-radius-control, 6px);
+  box-sizing: border-box;
+  color: var(--cr-primary-text-color);
+  font-family: var(--parallax-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  min-height: 140px;
+  padding: 8px 10px;
+  resize: vertical;
+  width: 100%;
+}
+
+.custom-filters textarea:focus {
+  border-color: var(--color-sys-primary);
+  outline: none;
+}

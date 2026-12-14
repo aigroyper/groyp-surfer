@@ -1,0 +1,32 @@
+diff --git a/build.sh b/build.sh
+--- a/build.sh
++++ b/build.sh
+@@ -77,6 +77,20 @@
+   echo 'mac_sdk_path = "//out/Default/sdk/selected_macos_sdk"' >> "$_src_dir/out/Default/args.gn"
+ fi
+ 
++# Optional Groyp Surfer build for a Mac that cannot link an official ThinLTO
++# binary (about 8 GB of RAM). Do not use this for a release build.
++sed -i '' -E '/^(is_official_build|use_thin_lto|chrome_pgo_phase|symbol_level)=/d' "$_src_dir/out/Default/args.gn"
++cat >> "$_src_dir/out/Default/args.gn" <<'ARGS'
++is_official_build=false
++use_thin_lto=false
++chrome_pgo_phase=0
++symbol_level=0
++enable_precompiled_headers=false
++# DCHECKs default on for non-official builds and abort on upstream
++# bookkeeping checks; keep them off.
++dcheck_always_on=false
++ARGS
++
+ # Set target_cpu to the corresponding architecture
+ if [[ $_arch == "arm64" ]]; then
+   echo 'target_cpu = "arm64"' >> "$_src_dir/out/Default/args.gn"
+@@ -107,6 +121,6 @@
+ 
+ ./out/Default/gn gen out/Default --fail-on-unused-args
+ 
+-ninja -C out/Default chrome chromedriver
++ninja -C out/Default -j4 chrome
+ 
+ CHROMIUM_SRC_DIR="$_src_dir" "$_root_dir/sign_and_package_app.sh"

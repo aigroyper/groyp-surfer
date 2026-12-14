@@ -1,0 +1,79 @@
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+@@ -17,6 +17,11 @@
+ #include "chrome/browser/ui/webui/cr_components/most_visited/most_visited_handler.h"
+ #include "chrome/browser/ui/webui/favicon_source.h"
+ #include "chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h"
++#include "chrome/browser/ui/webui/new_tab_page_third_party/parallax_site_art_source.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
++#include "base/functional/bind.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
+ #include "chrome/browser/ui/webui/page_not_available_for_guest/page_not_available_for_guest_ui.h"
+ #include "chrome/browser/ui/webui/theme_source.h"
+ #include "chrome/common/pref_names.h"
+@@ -90,6 +95,11 @@
+ 
+   source->AddLocalizedStrings(kStrings);
+ 
++  // Parallax: the WebKit-style page (wordmark, clock, Destinations cards).
++  // Card art comes from chrome://parallax-site-art; favicons are local only.
++  source->AddBoolean("parallaxShowSiteArt",
++                     profile->GetPrefs()->GetBoolean("parallax.ntp.show_site_art"));
++
+ #if BUILDFLAG(IS_ANDROID)
+   // TODO(crbug.com/572046023): Add support for custom background images.
+   // The ThemeProvider lookup methods are not available for Android, as they
+@@ -181,6 +191,32 @@
+   webui::SetupWebUIDataSource(
+       source, kNewTabPageThirdPartyResources,
+       IDR_NEW_TAB_PAGE_THIRD_PARTY_NEW_TAB_PAGE_THIRD_PARTY_HTML);
++
++  // Site art is served from the page's own origin: Blink will not fetch
++  // another chrome:// origin (the scheme is not CORS-enabled).
++  source->SetRequestFilter(
++      base::BindRepeating([](const std::string& path) {
++        return base::StartsWith(path, "parallax-site-art");
++      }),
++      base::BindRepeating(
++          [](Profile* profile, const std::string& path,
++             content::WebUIDataSource::GotDataCallback callback) {
++            ParallaxSiteArtSource(profile).StartDataRequest(
++                GURL(base::StrCat({"chrome://", "new-tab-page-third-party/",
++                                   path})),
++                content::WebContents::Getter(), std::move(callback));
++          },
++          base::Unretained(profile)));
++
++  // After SetupWebUIDataSource, which resets these directives.
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ConnectSrc,
++      "connect-src chrome://resources "
++      "chrome://theme 'self';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src chrome://favicon2 chrome://theme chrome://resources data: "
++      "'self';");
+ }
+ }  // namespace
+ 
+@@ -198,6 +234,8 @@
+                     profile_, chrome::FaviconUrlFormat::kFavicon2));
+   content::URLDataSource::Add(profile_,
+                               std::make_unique<ThemeSource>(profile_));
++  content::URLDataSource::Add(
++      profile_, std::make_unique<ParallaxSiteArtSource>(profile_));
+ }
+ 
+ WEB_UI_CONTROLLER_TYPE_IMPL(NewTabPageThirdPartyUI)
+@@ -255,7 +293,9 @@
+           profile_, GURL(chrome::kChromeUINewTabPageThirdPartyURL),
+           navigation_start_time_ticks_),
+       navigation_start_time_);
++  // Parallax: shortcuts are the person's own list (empty at first), not the
++  // most visited sites, like Parallax WebKit.
+   most_visited_page_handler_->EnableTileTypes(
+-      ntp_tiles::MostVisitedSites::EnableTileTypesOptions().with_top_sites(
++      ntp_tiles::MostVisitedSites::EnableTileTypesOptions().with_custom_links(
+           true));
+ }

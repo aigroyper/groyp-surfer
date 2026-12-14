@@ -1,0 +1,14 @@
+diff --git a/flags.macos.gn b/flags.macos.gn
+index 39fbb20..7ea98ed 100644
+--- a/flags.macos.gn
++++ b/flags.macos.gn
+@@ -10,6 +10,9 @@ ffmpeg_branding="Chrome"
+ is_clang=true
+ is_debug=false
+ is_official_build=true
++# Non-official builds turn this on. It stringifies every paint chunk on every
++# frame in ContentLayerClientImpl::UpdateCcPictureLayer.
++enable_expensive_dchecks=false
+ proprietary_codecs=true
+ rust_crubit_root="//third_party/rust-toolchain/crubit"
+ symbol_level=1

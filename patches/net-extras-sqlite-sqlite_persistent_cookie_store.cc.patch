@@ -1,0 +1,421 @@
+--- a/net/extras/sqlite/sqlite_persistent_cookie_store.cc
++++ b/net/extras/sqlite/sqlite_persistent_cookie_store.cc
+@@ -9,7 +9,11 @@
+ #include <memory>
+ #include <optional>
+ #include <set>
++#include <string>
++#include <string_view>
+ #include <tuple>
++#include <utility>
++#include <vector>
+ 
+ #include "base/feature_list.h"
+ #include "base/files/file_path.h"
+@@ -44,6 +48,7 @@
+ #include "net/extras/sqlite/sqlite_persistent_store_backend_base.h"
+ #include "net/log/net_log.h"
+ #include "net/log/net_log_values.h"
++#include "sql/database.h"
+ #include "sql/error_delegate_util.h"
+ #include "sql/meta_table.h"
+ #include "sql/statement.h"
+@@ -411,6 +416,10 @@
+   // Post background delete of all cookies that match |cookies|.
+   void DeleteAllInList(const std::list<CookieOrigin>& cookies);
+ 
++  // Groyp Surfer: post background delete of parked cookies; see
++  // SQLitePersistentCookieStore::DeleteParkedCookies().
++  void DeleteParkedCookies(ParkedCookiePredicate predicate);
++
+  private:
+   // You should call Close() before destructing this object.
+   ~Backend() override {
+@@ -491,6 +500,19 @@
+ 
+   void DeleteSessionCookiesOnStartup();
+ 
++  // Groyp Surfer: cookies the current key can't decrypt (a lost or swapped
++  // Keychain key, or Keychain access denied) are parked in a side table
++  // instead of being deleted, and put back on a later start whose key can
++  // read them again.
++  void ParallaxParkUnreadable(const std::set<std::string>& domains);
++  void ParallaxRestoreUnreadable();
++  void ParallaxDropParked(const std::string& host_key);
++  void BackgroundDeleteParkedCookies(ParkedCookiePredicate predicate);
++  // The columns of the live `cookies` table, quoted and comma separated, read
++  // from its schema so a Chromium schema migration can't break parking.
++  // Empty if the schema can't be read.
++  const std::string& ParallaxCookieColumns();
++
+   void BackgroundDeleteAllInList(const std::list<CookieOrigin>& cookies);
+ 
+   // Shared code between the different load strategies to be used after all
+@@ -527,6 +549,14 @@
+   // Crypto instance, or nullptr if encryption is disabled.
+   std::unique_ptr<CookieCryptoDelegate> crypto_;
+ 
++  // Groyp Surfer: set when a row in the current load group couldn't be
++  // decrypted.
++  bool parallax_unreadable_ = false;
++  // Groyp Surfer: whether the side table of parked cookies exists.
++  bool parallax_parked_table_ = false;
++  // Groyp Surfer: cache for ParallaxCookieColumns().
++  std::string parallax_cookie_columns_;
++
+   // If true, LoadAndNotifyInBackground has not yet been called.
+   bool first_load_and_notify_in_background_ = true;
+ };
+@@ -695,6 +725,40 @@
+   return db->Execute(kCreateTableQuery) && db->Execute(kCreateIndexQuery);
+ }
+ 
++// Groyp Surfer: side table for cookies that couldn't be decrypted. It has the
++// columns of `cookies` (copied from the live schema when the table is made),
++// plus when each row was parked and the cookie database version it was parked
++// under. Parked rows are kept 30 days. The table name is internal and kept
++// from the browser's earlier name.
++constexpr char kParallaxParkedTable[] = "parallax_unreadable_cookies";
++constexpr char kParallaxParkedUtcColumn[] = "parallax_parked_utc";
++constexpr char kParallaxParkedVersionColumn[] = "parallax_schema_version";
++constexpr base::TimeDelta kParallaxParkedLifetime = base::Days(30);
++
++// Groyp Surfer: the column names of `table` in schema order, from
++// PRAGMA table_info. Empty if the table doesn't exist or can't be read.
++std::vector<std::string> ParallaxTableColumns(sql::Database* db,
++                                              std::string_view table) {
++  std::vector<std::string> columns;
++  sql::Statement info(db->GetUniqueStatement(
++      base::StrCat({"PRAGMA table_info(", table, ")"})));
++  if (!info.is_valid()) {
++    return columns;
++  }
++  // PRAGMA table_info columns: 0 cid, 1 name, 2 type, 3 notnull, ...
++  while (info.Step()) {
++    columns.push_back(info.ColumnString(1));
++  }
++  return columns;
++}
++
++// Groyp Surfer: `name` as a quoted SQL identifier.
++std::string ParallaxQuoteIdentifier(std::string_view name) {
++  std::string quoted;
++  base::ReplaceChars(name, "\"", "\"\"", &quoted);
++  return base::StrCat({"\"", quoted, "\""});
++}
++
+ }  // namespace
+ 
+ void SQLitePersistentCookieStore::Backend::MaybeInitializeDatabaseEarly() {
+@@ -835,6 +899,8 @@
+               perfetto::Flow::FromPointer(this));
+   DCHECK(db());
+ 
++  ParallaxRestoreUnreadable();
++
+   // Retrieve all the domains
+   sql::Statement smt(
+       db()->GetUniqueStatement("SELECT DISTINCT host_key FROM cookies"));
+@@ -932,6 +998,7 @@
+   std::vector<NonCanonicalCookieDeleteInfo> non_canonical_cookies_to_delete;
+   auto it = domains.begin();
+   bool ok = true;
++  parallax_unreadable_ = false;
+   for (; it != domains.end() && ok; ++it) {
+     smt.BindString(0, *it);
+     ok =
+@@ -954,6 +1021,11 @@
+     // constraints and not go through.
+     //
+     // For data consistency, we drop the entire eTLD group.
++    // Groyp Surfer: keep a copy first when the cause was a key that can't read
++    // them, so a later start with the right key gets the logins back.
++    if (parallax_unreadable_) {
++      ParallaxParkUnreadable(domains);
++    }
+     for (const std::string& domain : domains) {
+       delete_statement.BindString(0, domain);
+       if (!delete_statement.Run()) {
+@@ -1042,19 +1114,23 @@
+     if (!encrypted_value.empty()) {
+       if (!crypto_) {
+         RecordCookieLoadProblem(CookieLoadProblem::kNoCrypto);
++        parallax_unreadable_ = true;
+         ok = false;
+         continue;
+       }
+       bool decrypt_ok = crypto_->DecryptString(encrypted_value, &value);
+       if (!decrypt_ok) {
+         RecordCookieLoadProblem(CookieLoadProblem::kDecryptFailed);
++        parallax_unreadable_ = true;
+         ok = false;
+         continue;
+       }
+       std::string correct_hash = crypto::SHA256HashString(domain);
+       if (!base::StartsWith(value, correct_hash,
+                             base::CompareCase::SENSITIVE)) {
++        // A wrong key can also "decrypt" to garbage that fails this check.
+         RecordCookieLoadProblem(CookieLoadProblem::kHashFailed);
++        parallax_unreadable_ = true;
+         ok = false;
+         continue;
+       }
+@@ -1421,6 +1497,7 @@
+           break;
+ 
+         case PendingOperation::OperationType::kDelete:
++          ParallaxDropParked(po->cc().Domain());
+           delete_statement.Reset(true);
+           delete_statement.BindString(0, po->cc().Name());
+           delete_statement.BindString(1, po->cc().Domain());
+@@ -1476,10 +1553,230 @@
+   }
+ }
+ 
++const std::string&
++SQLitePersistentCookieStore::Backend::ParallaxCookieColumns() {
++  DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
++  if (parallax_cookie_columns_.empty()) {
++    std::vector<std::string> quoted;
++    for (const std::string& column : ParallaxTableColumns(db(), "cookies")) {
++      quoted.push_back(ParallaxQuoteIdentifier(column));
++    }
++    parallax_cookie_columns_ = base::JoinString(quoted, ", ");
++  }
++  return parallax_cookie_columns_;
++}
++
++void SQLitePersistentCookieStore::Backend::ParallaxParkUnreadable(
++    const std::set<std::string>& domains) {
++  DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
++  const std::string& columns = ParallaxCookieColumns();
++  if (columns.empty()) {
++    return;
++  }
++  if (!parallax_parked_table_) {
++    // Copies the column names (and declared types) of the live schema.
++    const std::string create = base::StrCat(
++        {"CREATE TABLE IF NOT EXISTS ", kParallaxParkedTable, " AS SELECT ",
++         columns, ", 0 AS ", kParallaxParkedUtcColumn, ", 0 AS ",
++         kParallaxParkedVersionColumn, " FROM cookies WHERE 0"});
++    if (!db()->Execute(create)) {
++      LOG(WARNING) << "Couldn't create the unreadable cookie table.";
++      return;
++    }
++    parallax_parked_table_ = true;
++  }
++  sql::Statement park(db()->GetUniqueStatement(base::StrCat(
++      {"INSERT INTO ", kParallaxParkedTable, " (", columns, ", ",
++       kParallaxParkedUtcColumn, ", ", kParallaxParkedVersionColumn,
++       ") SELECT ", columns, ", ?, ? FROM cookies WHERE host_key = ?"})));
++  if (!park.is_valid()) {
++    return;
++  }
++  for (const std::string& domain : domains) {
++    park.Reset(true);
++    park.BindTime(0, base::Time::Now());
++    park.BindInt(1, kCurrentVersionNumber);
++    park.BindString(2, domain);
++    if (!park.Run()) {
++      LOG(WARNING) << "Couldn't park unreadable cookies.";
++    }
++  }
++}
++
++void SQLitePersistentCookieStore::Backend::ParallaxRestoreUnreadable() {
++  DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
++  parallax_parked_table_ = db()->DoesTableExist(kParallaxParkedTable);
++  if (!parallax_parked_table_) {
++    return;
++  }
++  // The parked table must have exactly the live `cookies` columns plus the
++  // two bookkeeping columns. Otherwise the cookies schema was migrated since
++  // (or the table predates the version column): rows in an old layout can't
++  // safely go back, so drop them all.
++  std::vector<std::string> expected = ParallaxTableColumns(db(), "cookies");
++  if (expected.empty()) {
++    return;  // Can't read the schema; leave the parked rows alone.
++  }
++  expected.push_back(kParallaxParkedUtcColumn);
++  expected.push_back(kParallaxParkedVersionColumn);
++  if (ParallaxTableColumns(db(), kParallaxParkedTable) != expected) {
++    if (!db()->Execute(
++            base::StrCat({"DROP TABLE IF EXISTS ", kParallaxParkedTable}))) {
++      LOG(WARNING) << "Couldn't drop the outdated unreadable cookie table.";
++      return;
++    }
++    parallax_parked_table_ = false;
++    return;
++  }
++  const std::string& columns = ParallaxCookieColumns();
++  if (columns.empty()) {
++    return;
++  }
++
++  sql::Transaction transaction(db());
++  if (!transaction.Begin()) {
++    return;
++  }
++  // Drop parked rows that are too old, have expired anyway, or were parked
++  // under another cookie database version (a migration that only changed how
++  // values are stored keeps the columns but not the meaning).
++  sql::Statement prune(db()->GetUniqueStatement(base::StrCat(
++      {"DELETE FROM ", kParallaxParkedTable, " WHERE ",
++       kParallaxParkedUtcColumn, " < ? OR ", kParallaxParkedVersionColumn,
++       " != ? OR (has_expires = 1 AND expires_utc < ?)"})));
++  if (prune.is_valid()) {
++    prune.BindTime(0, base::Time::Now() - kParallaxParkedLifetime);
++    prune.BindInt(1, kCurrentVersionNumber);
++    prune.BindTime(2, base::Time::Now());
++    prune.Run();
++  }
++  if (crypto_) {
++    sql::Statement rows(db()->GetUniqueStatement(
++        base::StrCat({"SELECT rowid, host_key, encrypted_value FROM ",
++                      kParallaxParkedTable})));
++    std::vector<int64_t> readable;
++    if (rows.is_valid()) {
++      while (rows.Step()) {
++        std::string encrypted_value = rows.ColumnString(2);
++        if (!encrypted_value.empty()) {
++          std::string value;
++          if (!crypto_->DecryptString(encrypted_value, &value) ||
++              !base::StartsWith(value,
++                                crypto::SHA256HashString(rows.ColumnString(1)),
++                                base::CompareCase::SENSITIVE)) {
++            continue;
++          }
++        }
++        readable.push_back(rows.ColumnInt64(0));
++      }
++    }
++    // A cookie set since then (same unique key) wins over the parked one.
++    sql::Statement restore(db()->GetUniqueStatement(base::StrCat(
++        {"INSERT OR IGNORE INTO cookies (", columns, ") SELECT ", columns,
++         " FROM ", kParallaxParkedTable, " WHERE rowid = ?"})));
++    sql::Statement forget(db()->GetUniqueStatement(base::StrCat(
++        {"DELETE FROM ", kParallaxParkedTable, " WHERE rowid = ?"})));
++    if (restore.is_valid() && forget.is_valid()) {
++      for (int64_t rowid : readable) {
++        restore.Reset(true);
++        restore.BindInt64(0, rowid);
++        if (!restore.Run()) {
++          continue;
++        }
++        forget.Reset(true);
++        forget.BindInt64(0, rowid);
++        forget.Run();
++      }
++    }
++  }
++  if (!transaction.Commit()) {
++    LOG(WARNING) << "Couldn't restore parked cookies.";
++  }
++}
++
++void SQLitePersistentCookieStore::Backend::ParallaxDropParked(
++    const std::string& host_key) {
++  if (!parallax_parked_table_) {
++    return;
++  }
++  sql::Statement drop(db()->GetCachedStatement(
++      SQL_FROM_HERE, base::StrCat({"DELETE FROM ", kParallaxParkedTable,
++                                   " WHERE host_key = ?"})));
++  if (!drop.is_valid()) {
++    return;
++  }
++  drop.BindString(0, host_key);
++  drop.Run();
++}
++
++void SQLitePersistentCookieStore::Backend::DeleteParkedCookies(
++    ParkedCookiePredicate predicate) {
++  if (background_task_runner()->RunsTasksInCurrentSequence()) {
++    BackgroundDeleteParkedCookies(std::move(predicate));
++  } else {
++    PostBackgroundTask(
++        FROM_HERE, base::BindOnce(&Backend::BackgroundDeleteParkedCookies,
++                                  this, std::move(predicate)));
++  }
++}
++
++void SQLitePersistentCookieStore::Backend::BackgroundDeleteParkedCookies(
++    ParkedCookiePredicate predicate) {
++  DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
++  // Before the database is open the parked table isn't known yet; look it up
++  // directly so a clear that comes early still reaches it.
++  if (!db() || !db()->DoesTableExist(kParallaxParkedTable)) {
++    return;
++  }
++  if (!predicate) {
++    if (!db()->Execute(
++            base::StrCat({"DELETE FROM ", kParallaxParkedTable}))) {
++      LOG(WARNING) << "Couldn't delete parked cookies.";
++    }
++    return;
++  }
++  sql::Statement origins(db()->GetUniqueStatement(base::StrCat(
++      {"SELECT DISTINCT host_key, is_secure FROM ", kParallaxParkedTable})));
++  sql::Statement drop(db()->GetUniqueStatement(
++      base::StrCat({"DELETE FROM ", kParallaxParkedTable,
++                    " WHERE host_key = ? AND is_secure = ?"})));
++  if (!origins.is_valid() || !drop.is_valid()) {
++    return;
++  }
++  std::vector<CookieOrigin> to_drop;
++  while (origins.Step()) {
++    CookieOrigin origin(origins.ColumnString(0), origins.ColumnBool(1));
++    if (predicate.Run(origin.first, origin.second)) {
++      to_drop.push_back(std::move(origin));
++    }
++  }
++  sql::Transaction transaction(db());
++  if (!transaction.Begin()) {
++    return;
++  }
++  for (const CookieOrigin& origin : to_drop) {
++    drop.Reset(true);
++    drop.BindString(0, origin.first);
++    drop.BindBool(1, origin.second);
++    if (!drop.Run()) {
++      LOG(WARNING) << "Couldn't delete parked cookies.";
++    }
++  }
++  if (!transaction.Commit()) {
++    LOG(WARNING) << "Couldn't delete parked cookies.";
++  }
++}
++
+ void SQLitePersistentCookieStore::Backend::DeleteSessionCookiesOnStartup() {
+   DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
+   if (!db()->Execute("DELETE FROM cookies WHERE is_persistent != 1"))
+     LOG(WARNING) << "Unable to delete session cookies.";
++  // Groyp Surfer: parked session cookies would never be restored anyway.
++  if (parallax_parked_table_ &&
++      !db()->Execute(base::StrCat({"DELETE FROM ", kParallaxParkedTable,
++                                   " WHERE is_persistent != 1"}))) {
++    LOG(WARNING) << "Unable to delete parked session cookies.";
++  }
+ }
+ 
+ // TODO(crbug.com/40188414) Investigate including top_frame_site_key in the
+@@ -1520,6 +1817,7 @@
+     if (!delete_statement.Run()) {
+       LOG(WARNING) << "Could not delete a cookie from the DB.";
+     }
++    ParallaxDropParked(cookie.first);
+   }
+ 
+   if (!transaction.Commit())
+@@ -1565,6 +1863,11 @@
+   backend_->DeleteAllInList(cookies);
+ }
+ 
++void SQLitePersistentCookieStore::DeleteParkedCookies(
++    ParkedCookiePredicate predicate) {
++  backend_->DeleteParkedCookies(std::move(predicate));
++}
++
+ void SQLitePersistentCookieStore::Load(LoadedCallback loaded_callback,
+                                        const NetLogWithSource& net_log) {
+   DCHECK(!loaded_callback.is_null());

@@ -1,0 +1,61 @@
+--- a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
++++ b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+@@ -28,7 +28,7 @@
+     // existing data should get a new version. Otherwise, existing data may
+     // continue to be used and updates made here will not always appear.
+     // Also then run tools/search_engine_choice/generate_search_engine_icons.py.
+-    "kCurrentDataVersion": 215
++    "kCurrentDataVersion": 216
+   },
+ 
+   // The following engines are included in country lists and are added to the
+@@ -83,8 +83,6 @@
+       "favicon_url": "https://cdn.search.brave.com/serp/favicon.ico",
+       "base_builtin_resource_id": "SEARCH_ENGINE_BRAVE",
+       "search_url": "https://search.brave.com/search?q={searchTerms}",
+-      "suggest_url": "https://search.brave.com/api/suggest?q={searchTerms}&rich=true&rich_verticals=true",
+-      "new_tab_url": "https://search.brave.com/chrome_newtab",
+       "type": "SEARCH_ENGINE_BRAVE",
+       "id": 109,
+       "regulatory_extensions": [
+@@ -124,10 +122,7 @@
+       "keyword": "duckduckgo.com",
+       "favicon_url": "https://duckduckgo.com/favicon.ico",
+       "base_builtin_resource_id": "SEARCH_ENGINE_DUCKDUCKGO",
+-      "logo_url": "https://staticcdn.duckduckgo.com/android/DuckDuckGoLogo.png",
+       "search_url": "https://duckduckgo.com/?q={searchTerms}",
+-      "suggest_url": "https://duckduckgo.com/ac/?q={searchTerms}&type=list",
+-      "new_tab_url": "https://duckduckgo.com/chrome_newtab",
+       "type": "SEARCH_ENGINE_DUCKDUCKGO",
+       "id": 92,
+       "regulatory_extensions": [
+@@ -173,15 +168,11 @@
+     },
+ 
+     "google": {
+-      "name": "No Search",
+-      "keyword": "nosearch",
+-      "favicon_url": "about:blank",
+-      "search_url": "http://{searchTerms}",
+-      "new_tab_url": "about:blank",
++      "name": "Google",
++      "keyword": "google.com",
++      "favicon_url": "",
++      "search_url": "https://www.google.com/search?q={searchTerms}",
+       "type": "SEARCH_ENGINE_GOOGLE",
+-      "preconnect_to_search_url" : "ALLOWED",
+-      "prefetch_likely_navigations" : "ALLOWED",
+-      "send_x_geo_header": true,
+       "id": 1
+     },
+ 
+@@ -322,9 +313,7 @@
+       "keyword": "perplexity.ai",
+       "favicon_url": "https://www.perplexity.ai/favicon.ico",
+       "base_builtin_resource_id": "SEARCH_ENGINE_PERPLEXITY",
+-      "logo_url": "https://frontend-cdn.perplexity.ai/_agi_assets/chrome/new-tab-logo-v1.png",
+       "search_url": "https://www.perplexity.ai/search?q={searchTerms}",
+-      "suggest_url": "https://suggest.perplexity.ai/suggest?q={searchTerms}",
+       "type": "SEARCH_ENGINE_PERPLEXITY",
+       "id": 117,
+       "regulatory_extensions": [

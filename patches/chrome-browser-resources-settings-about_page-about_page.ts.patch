@@ -1,0 +1,194 @@
+--- a/chrome/browser/resources/settings/about_page/about_page.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.ts
+@@ -17,6 +17,7 @@
+ import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
+ import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
+ import 'chrome://resources/cr_elements/icons.html.js';
++import '../parallax_icons.js';
+ 
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+ import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
+@@ -35,6 +36,8 @@
+ 
+ import {getCss} from './about_page.css.js';
+ import {getHtml} from './about_page.html.js';
++import {getParallaxUpdateInfo, updateParallaxFromSource} from './parallax_update_proxy.js';
++import type {ParallaxUpdateInfo, ParallaxUpdateProgress} from './parallax_update_proxy.js';
+ import type {AboutPageBrowserProxy, UpdateStatusChangedEvent} from './about_page_browser_proxy.js';
+ import {AboutPageBrowserProxyImpl, UpdateStatus} from './about_page_browser_proxy.js';
+ // clang-format off
+@@ -94,6 +97,13 @@
+       // </if>
+ 
+       feedbackAllowedPref_: {type: Object},
++
++      info_: {type: Object},
++      updating_: {type: Boolean},
++      updateError_: {type: String},
++      updateDone_: {type: Number},
++      updateTotal_: {type: Number},
++      updateStep_: {type: String},
+     };
+   }
+ 
+@@ -129,6 +139,24 @@
+   protected accessor feedbackAllowedPref_:
+       chrome.settingsPrivate.PrefObject<boolean>|undefined;
+ 
++  // Parallax: About Parallax > Update from Source.
++  protected accessor info_: ParallaxUpdateInfo = {
++    sourceDir: '',
++    buildNumber: 0,
++    sourceBuildNumber: 0,
++    updating: false,
++    done: 0,
++    total: 0,
++    step: '',
++  };
++  protected accessor updating_: boolean = false;
++  protected accessor updateError_: string = '';
++  // Ninja progress for the build Update from Source is running. total is 0
++  // until the first `[done/total]` line shows up in the rebuild log.
++  protected accessor updateDone_: number = 0;
++  protected accessor updateTotal_: number = 0;
++  protected accessor updateStep_: string = '';
++
+   private aboutBrowserProxy_: AboutPageBrowserProxy =
+       AboutPageBrowserProxyImpl.getInstance();
+ 
+@@ -136,6 +164,24 @@
+     super.connectedCallback();
+ 
+     this.aboutBrowserProxy_.pageReady();
++    this.addWebUiListener(
++        'parallax-update-progress',
++        (progress: ParallaxUpdateProgress) => {
++          this.onParallaxProgress_(progress);
++        });
++    getParallaxUpdateInfo().then(info => {
++      this.info_ = info;
++      if (info.updating) {
++        this.updating_ = true;
++        this.updateError_ = '';
++        this.onParallaxProgress_({
++          active: true,
++          done: info.done,
++          total: info.total,
++          step: info.step,
++        });
++      }
++    });
+ 
+     // <if expr="not is_chromeos">
+     this.startListening_();
+@@ -225,6 +271,110 @@
+     this.aboutBrowserProxy_.openHelpPage();
+   }
+ 
++  protected async onUpdateFromSourceClick_() {
++    this.updating_ = true;
++    this.updateError_ = '';
++    this.updateDone_ = 0;
++    this.updateTotal_ = 0;
++    this.updateStep_ = '';
++    const result = await updateParallaxFromSource();
++    this.updating_ = false;
++    if (!result.ok) {
++      this.updateError_ = result.output || 'The build failed.';
++    }
++  }
++
++  private onParallaxProgress_(progress: ParallaxUpdateProgress) {
++    if (!progress.active) {
++      return;
++    }
++    if (!this.updating_) {
++      this.updating_ = true;
++      this.updateError_ = '';
++    }
++    this.updateDone_ = progress.done;
++    this.updateTotal_ = progress.total;
++    this.updateStep_ = progress.step;
++  }
++
++  // "5.1%" early on, when a tenth of a percent is still a lot of files, then
++  // whole percents. Empty until ninja has printed a step.
++  private percentLabel_(): string {
++    if (this.updateTotal_ <= 0) {
++      return '';
++    }
++    const pct = Math.min(100, (this.updateDone_ / this.updateTotal_) * 100);
++    if (pct >= 99.95) {
++      return '100%';
++    }
++    if (pct < 10) {
++      return `${pct.toFixed(1)}%`;
++    }
++    return `${Math.floor(pct)}%`;
++  }
++
++  protected progressFillStyle_(): string {
++    if (this.updateTotal_ <= 0) {
++      return '';
++    }
++    const pct = Math.min(100, (this.updateDone_ / this.updateTotal_) * 100);
++    return `width: ${pct}%`;
++  }
++
++  protected progressAria_(): number {
++    if (this.updateTotal_ <= 0) {
++      return 0;
++    }
++    return Math.round(
++        Math.min(100, (this.updateDone_ / this.updateTotal_) * 100));
++  }
++
++  protected getParallaxStepText_(): string {
++    if (this.updateTotal_ <= 0) {
++      return 'Starting the build\u2026';
++    }
++    const counts = `${this.updateDone_.toLocaleString()} of ${
++        this.updateTotal_.toLocaleString()}`;
++    return this.updateStep_ ? `${counts} \u00b7 ${this.updateStep_}` : counts;
++  }
++
++  protected getParallaxButtonText_(): string {
++    const pct = this.percentLabel_();
++    return pct ? `Updating\u2026 ${pct}` : 'Updating\u2026';
++  }
++
++  protected getParallaxStatusIcon_(): string {
++    if (this.updating_) {
++      return 'lucide:loader-circle';
++    }
++    if (this.updateError_) {
++      return 'lucide:circle-alert';
++    }
++    return this.hasSourceChanges_() ? 'lucide:circle-arrow-up' :
++                                      'lucide:circle-check';
++  }
++
++  protected getParallaxStatusText_(): string {
++    if (this.updating_) {
++      const pct = this.percentLabel_();
++      return pct ? `Updating Groyp Surfer\u2026 ${pct}` : 'Updating Groyp Surfer\u2026';
++    }
++    if (this.updateError_) {
++      return 'Groyp Surfer couldn\u2019t be updated';
++    }
++    if (this.hasSourceChanges_()) {
++      const n = this.info_.sourceBuildNumber - this.info_.buildNumber;
++      return n === 1 ? 'Source has 1 new change' :
++                       `Source has ${n} new changes`;
++    }
++    return 'Groyp Surfer is up to date';
++  }
++
++  private hasSourceChanges_(): boolean {
++    return this.info_.buildNumber > 0 &&
++        this.info_.sourceBuildNumber > this.info_.buildNumber;
++  }
++
+   protected onRelaunchClick_() {
+     this.performRestart(RestartType.RELAUNCH);
+   }

@@ -1,0 +1,222 @@
+--- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
++++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
+ 
++#include "base/containers/adapters.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+@@ -21,6 +22,7 @@
+ #include "chrome/browser/picture_in_picture/auto_picture_in_picture_window_occlusion_helper_base.h"
+ #include "chrome/browser/picture_in_picture/auto_pip_setting_helper.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
++#include "content/public/browser/web_contents_delegate.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/recently_audible_helper.h"
+ #include "components/content_settings/browser/page_specific_content_settings.h"
+@@ -29,6 +31,7 @@
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/media_session.h"
+ #include "content/public/browser/media_session_service.h"
++#include "content/public/browser/parallax_picture_in_picture.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "media/base/media_switches.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+@@ -39,6 +42,7 @@
+ #include "chrome/browser/picture_in_picture/auto_pip_setting_overlay_view.h"
+ #include "chrome/browser/picture_in_picture/hats/auto_picture_in_picture_hats_service.h"
+ #include "chrome/browser/picture_in_picture/hats/auto_picture_in_picture_hats_service_factory.h"
++#include "chrome/browser/ui/tabs/parallax_tab_strip_hooks.h"
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+@@ -81,6 +85,51 @@
+              : nullptr;
+ }
+ 
++// Parallax: the WebContentsDelegate of a hidden tab, for Picture-in-Picture
++// only (as ChromeAppDelegate does).
++class ParallaxHiddenTabDelegate : public content::WebContentsDelegate {
++ public:
++  content::PictureInPictureResult EnterPictureInPicture(
++      content::WebContents* web_contents) override {
++    return PictureInPictureWindowManager::GetInstance()
++        ->EnterVideoPictureInPicture(web_contents);
++  }
++  void ExitPictureInPicture() override {
++    PictureInPictureWindowManager::GetInstance()->ExitPictureInPicture();
++  }
++};
++
++namespace {
++
++void ParallaxTabHiddenChanged(content::WebContents* contents, bool hidden) {
++  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents)) {
++    helper->ParallaxOnTabHiddenChanged(hidden);
++  }
++}
++
++}  // namespace
++
++void AutoPictureInPictureTabHelper::ParallaxOnTabHiddenChanged(bool hidden) {
++  if (!hidden) {
++    // Back in a window, which set its own delegate; ours is detached already.
++    if (parallax_hidden_delegate_ &&
++        web_contents()->GetDelegate() == parallax_hidden_delegate_.get()) {
++      web_contents()->SetDelegate(nullptr);
++    }
++    parallax_hidden_delegate_.reset();
++    OnTabBecameActive();
++    return;
++  }
++  if (!web_contents()->GetDelegate()) {
++    parallax_hidden_delegate_ = std::make_unique<ParallaxHiddenTabDelegate>();
++    web_contents()->SetDelegate(parallax_hidden_delegate_.get());
++  }
++  if (!is_in_picture_in_picture_) {
++    MaybeEnterAutoPictureInPicture();
++    MaybeScheduleAsyncTasks();
++  }
++}
++
+ AutoPictureInPictureTabHelper::AutoPictureInPictureTabHelper(
+     tabs::TabInterface& tab,
+     content::WebContents* web_contents)
+@@ -93,6 +142,9 @@
+           Profile::FromBrowserContext(web_contents->GetBrowserContext()))),
+       clock_(base::DefaultTickClock::GetInstance()),
+       scoped_unowned_user_data_(tab.GetUnownedUserDataHost(), *this) {
++#if !BUILDFLAG(IS_ANDROID)
++  SetParallaxTabHiddenHook(&ParallaxTabHiddenChanged);
++#endif
+   // `base::Unretained` is safe here since we own `tab_observer_helper_`.
+   tab_observer_helper_ = AutoPictureInPictureTabObserverHelperBase::Create(
+       web_contents,
+@@ -608,6 +660,16 @@
+ }
+ 
+ void AutoPictureInPictureTabHelper::MaybeEnterAutoPictureInPicture() {
++  // Parallax: a request of ours is already on its way to the page.
++  if (clock_->NowTicks() < parallax_request_pending_until_) {
++    return;
++  }
++  // Parallax: float the page's best playing video, muted or not, even with
++  // several players. Pages that registered their own enterpictureinpicture
++  // handler (and calls) keep Chromium's path below.
++  if (ParallaxMaybeEnterAutoPictureInPicture()) {
++    return;
++  }
+   if (!IsEligibleForAutoPictureInPicture(
+           /*should_record_blocking_metrics=*/true)) {
+     if (!IsUsingCameraOrMicrophone() && !has_safe_url_) {
+@@ -698,7 +760,8 @@
+ 
+ void AutoPictureInPictureTabHelper::MaybeStartOrStopObservers() {
+   if (is_enter_auto_picture_in_picture_available_ ||
+-      is_in_auto_picture_in_picture_) {
++      is_in_auto_picture_in_picture_ || !parallax_playing_videos_.empty() ||
++      clock_->NowTicks() < parallax_request_pending_until_) {
+     tab_observer_helper_->StartObserving();
+ 
+     if (window_occlusion_helper_) {
+@@ -713,6 +776,85 @@
+   }
+ }
+ 
++void AutoPictureInPictureTabHelper::MediaStartedPlaying(
++    const MediaPlayerInfo& video_type,
++    const content::MediaPlayerId& id) {
++  std::erase_if(parallax_playing_videos_,
++                [&id](const auto& entry) { return entry.first == id; });
++  parallax_playing_videos_.emplace_back(id, video_type.has_video);
++  MaybeStartOrStopObservers();
++}
++
++void AutoPictureInPictureTabHelper::MediaStoppedPlaying(
++    const MediaPlayerInfo& video_type,
++    const content::MediaPlayerId& id,
++    WebContentsObserver::MediaStoppedReason reason) {
++  std::erase_if(parallax_playing_videos_,
++                [&id](const auto& entry) { return entry.first == id; });
++  MaybeStartOrStopObservers();
++}
++
++bool AutoPictureInPictureTabHelper::ParallaxMaybeEnterAutoPictureInPicture() {
++  if (parallax_playing_videos_.empty()) {
++    return false;
++  }
++  // Video calls and pages with their own handler use Chromium's path.
++  if (IsUsingCameraOrMicrophone()) {
++    return false;
++  }
++  if (is_enter_auto_picture_in_picture_available_ &&
++      !CanEnterBrowserInitiatedAutoPictureInPicture()) {
++    return false;
++  }
++  auto* manager = PictureInPictureWindowManager::GetInstance();
++  if (manager->IsPictureInPictureDisabled() ||
++      manager->GetWebContents() != nullptr) {
++    return false;
++  }
++  if (PrimaryMainFrameHasOpaqueOrigin()) {
++    return false;
++  }
++  const GURL url = web_contents()->GetLastCommittedURL();
++  if (!url.SchemeIs(url::kHttpsScheme) && !url.SchemeIsFile()) {
++    return false;
++  }
++  if (GetCurrentContentSetting() == CONTENT_SETTING_BLOCK) {
++    return false;
++  }
++
++  // Knock on one player: main frame beats subframes, video beats unknown or
++  // audio-only, newest wins ties. That player's document then picks which of
++  // its videos floats: one with sound first, else a muted one covering at
++  // least 30% of the window.
++  const content::MediaPlayerId* door = nullptr;
++  int door_score = -1;
++  for (const auto& [id, has_video] :
++       base::Reversed(parallax_playing_videos_)) {
++    auto* rfh = content::RenderFrameHost::FromID(id.frame_routing_id);
++    if (!rfh) {
++      continue;
++    }
++    const int score = (rfh->IsInPrimaryMainFrame() ? 2 : 0) + (has_video ? 1 : 0);
++    if (score > door_score) {
++      door = &id;
++      door_score = score;
++    }
++  }
++  if (!door ||
++      !content::ParallaxRequestAutoPictureInPicture(web_contents(), *door)) {
++      return false;
++  }
++
++  // Count the window that opens as auto picture in picture, so coming back
++  // to the tab (or restoring the window) puts the video back in the page.
++  auto_picture_in_picture_activation_time_ =
++      clock_->NowTicks() + blink::kActivationLifespan;
++  parallax_request_pending_until_ = clock_->NowTicks() + base::Seconds(2);
++  auto_pip_trigger_reason_ =
++      media::PictureInPictureEventsInfo::AutoPipReason::kBrowserInitiated;
++  return true;
++}
++
+ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+     bool should_record_blocking_metrics) {
+   // Don't try to autopip if picture-in-picture is currently disabled.
+@@ -850,6 +992,12 @@
+           url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE)) {
+     return CONTENT_SETTING_BLOCK;
+   }
++  // Parallax: the settings page calls the default "allowed", so it is: no
++  // per-site prompt and no media-engagement history needed. Blocking a site
++  // (or the whole category) in Site settings still turns it off.
++  if (setting == CONTENT_SETTING_ASK) {
++    return CONTENT_SETTING_ALLOW;
++  }
+   return setting;
+ }
+ 

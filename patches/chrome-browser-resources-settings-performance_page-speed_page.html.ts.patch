@@ -1,0 +1,12 @@
+--- a/chrome/browser/resources/settings/performance_page/speed_page.html.ts
++++ b/chrome/browser/resources/settings/performance_page/speed_page.html.ts
+@@ -16,8 +16,7 @@
+   <settings-toggle-button id="preloadingToggle"
+       pref-key="net.network_prediction_options"
+       label="$i18n{preloadingPageTitle}"
+-      sub-label-with-link="$i18n{preloadingToggleSummary}"
+-      @sub-label-link-clicked="${this.onPreloadingSubLabelLinkClicked_}"
++      sub-label="Loads pages you are likely to open next, so they appear faster. The pages are fetched from the sites themselves."
+       .numericUncheckedValues="${this.numericUncheckedValues_}"
+       .numericCheckedValue="${NetworkPredictionOptions.STANDARD}"
+       @change="${this.onPreloadingStateChange_}">

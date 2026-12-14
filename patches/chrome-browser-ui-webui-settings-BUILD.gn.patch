@@ -1,0 +1,22 @@
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -13,6 +13,9 @@
+     "about_handler.h",
+     "accessibility_main_handler.h",
+     "appearance_handler.h",
++    "parallax_profiles_handler.h",
++    "parallax_shields_handler.h",
++    "parallax_update_handler.h",
+     "browser_lifetime_handler.h",
+     "captions_handler.h",
+     "custom_home_pages_table_model.h",
+@@ -144,6 +147,9 @@
+     "about_handler.cc",
+     "accessibility_main_handler.cc",
+     "appearance_handler.cc",
++    "parallax_profiles_handler.cc",
++    "parallax_shields_handler.cc",
++    "parallax_update_handler.cc",
+     "browser_lifetime_handler.cc",
+     "captions_handler.cc",
+     "custom_home_pages_table_model.cc",

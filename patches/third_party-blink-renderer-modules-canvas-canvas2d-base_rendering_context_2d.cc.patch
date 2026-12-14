@@ -1,0 +1,22 @@
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "third_party/blink/renderer/core/frame/parallax_farbling.h"
+ #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
+ 
+ #include <inttypes.h>
+@@ -879,6 +880,11 @@
+     if (read_pixels_successful && RuntimeEnabledFeatures::FingerprintingCanvasImageDataNoiseEnabled()) {
+       StaticBitmapImage::ShuffleSubchannelColorData(image_data_pixmap.addr(), image_data_pixmap.info());
+     }
++    // Parallax Shields: fingerprinting protection.
++    if (read_pixels_successful) {
++      ParallaxFarblePixmap(GetParallaxFarbling(GetTopExecutionContext()),
++                           image_data_pixmap);
++    }
+   }
+ 
+   return image_data;

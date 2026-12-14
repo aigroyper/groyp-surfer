@@ -1,0 +1,37 @@
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -89,8 +89,12 @@
+                                   scale;
+ 
+   // Selected, hover, and inactive tab fills are a detached squarcle tab.
++  // Parallax: the active tab and its border are detached pills too, sitting on
++  // the window background instead of flowing into the toolbar.
+   if (path_type == TabStyle::PathType::kHighlight ||
+-      path_type == TabStyle::PathType::kHitTest) {
++      path_type == TabStyle::PathType::kHitTest ||
++      path_type == TabStyle::PathType::kActiveTab ||
++      path_type == TabStyle::PathType::kBorder) {
+     float top_left_corner_radius = content_corner_radius;
+     float top_right_corner_radius = content_corner_radius;
+     float bottom_left_corner_radius = content_corner_radius;
+@@ -509,6 +513,10 @@
+ 
+ TabStyle::SeparatorOpacities HorizontalTabStyleViews::GetSeparatorOpacities(
+     bool for_layout) const {
++  // Parallax: pill tabs never show separators between them.
++  if (!for_layout) {
++    return {0.0f, 0.0f};
++  }
+   // Adjacent slots should be visually separated from each other. This can be
+   // achieved in multiple ways:
+   //   - Contrasting background colors for tabs, due to:
+@@ -670,7 +678,8 @@
+   }
+ 
+   if (delegate_->IsActive()) {
+-    return delegate_->GetStrokeThickness();
++    // Parallax: the active pill always has Parallax WebKit's 1px stroke.
++    return std::max(1, delegate_->GetStrokeThickness());
+   }
+ 
+   if (delegate_->IsPinned() && tabs::IsNewHorizontalPinnedTabStylingEnabled()) {

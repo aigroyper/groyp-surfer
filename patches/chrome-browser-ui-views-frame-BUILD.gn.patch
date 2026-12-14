@@ -1,0 +1,18 @@
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -485,7 +485,14 @@
+ 
+ source_set("horizontal_tab_strip_region_view") {
+   public = [ "horizontal_tab_strip_region_view.h" ]
+-  sources = [ "horizontal_tab_strip_region_view.cc" ]
++  sources = [
++    "horizontal_tab_strip_region_view.cc",
++
++    # Parallax: hidden tabs. Here so the tab strip, the tab context menu and
++    # BrowserWindowFeatures all link it.
++    "../tabs/parallax_hidden_tabs.cc",
++    "../tabs/parallax_hidden_tabs.h",
++  ]
+   public_deps = [
+     ":base_tab_strip_region_view",
+     ":frame",

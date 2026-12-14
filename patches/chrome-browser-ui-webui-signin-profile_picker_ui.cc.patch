@@ -1,0 +1,22 @@
+--- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/webui/signin/profile_picker_ui.h"
+ 
++#include "chrome/browser/ui/webui/theme_source.h"
++#include "content/public/browser/url_data_source.h"
++
+ #include "base/check_deref.h"
+ #include "base/feature_list.h"
+ #include "base/strings/stringprintf.h"
+@@ -334,6 +337,9 @@
+   webui::SetupWebUIDataSource(html_source, kProfilePickerResources,
+                               IDR_PROFILE_PICKER_PROFILE_PICKER_HTML);
+ 
++  // Parallax: chrome://theme/colors.css gives the picker the browser theme.
++  content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
++
+   ui::TrackedElementHandlerDocumentSingleton::Register(
+       this, std::vector<ui::ElementIdentifier>{});
+ }
