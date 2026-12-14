@@ -19,10 +19,11 @@ release is built on (for example 157.0.8103.78), plus a build number.
 
 ### Fixes
 
-- Keychain: a profile that already has data can copy its encryption key out
-  of the old "Chromium Safe Storage" item. That item is left in place, so a
-  Chromium install keeps its own key. Cookies the current key cannot decrypt
-  are parked and restored on a later start, instead of being deleted.
+- Keychain: the encryption key is stored as "Groyp Surfer Safe Storage".
+  A previous "Parallax Safe Storage" item is copied once and left in place.
+  Chrome's and Chromium's Keychain items are not read or changed. Cookies
+  the current key cannot decrypt are parked and restored on a later start,
+  instead of being deleted.
 - AI assistant: the agent can no longer open or act on `chrome://` pages
   (settings, extensions and other internal pages are locked down).
 - AI assistant: auto mode still asks for approval before actions that need it.

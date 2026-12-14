@@ -24,7 +24,7 @@
 +  registry->RegisterIntegerPref(parallax::shields::kReferrersPref, 1);
 +  // Parallax: the build folder Settings > General > Update from Source uses.
 +  registry->RegisterStringPref("parallax.source_dir",
-+                               "~/Projects/parallax");
++                               "");
 +  // Parallax: app-wide corner radius, density and fonts, mirrored into each
 +  // profile's parallax.* prefs by ThemeService (they can't differ per window).
 +  registry->RegisterDictionaryPref("parallax.app_style");
