@@ -98,13 +98,52 @@ stamp="$(source_version | tr ' /' '--')"
 mkdir -p "$build/release"
 dmg="$build/release/Groyp-Surfer-${short}-${stamp}-arm64.dmg"
 rm -f "$dmg"
-pkg="$src/chrome/installer/mac/pkg-dmg"
-if [[ -f "$pkg" ]]; then
-  "$pkg" --sourcefile --source "$packed" --target "$dmg" \
-    --volname "Groyp Surfer" --symlink /Applications:/Applications \
-    --format UDBZ --verbosity 2
-else
-  hdiutil create -volname "Groyp Surfer" -srcfolder "$packed" -ov -format UDZO "$dmg"
+
+# The open-me window: deep green, Groyper yellow, an arrow from the app to
+# Applications. Finder only uses the picture if the disk's .DS_Store says so,
+# which the AppleScript below writes.
+background="$build/release/background.png"
+swift "$repo/scripts/make-dmg-background.swift" "$background"
+mkdir -p "$stage/.background"
+cp "$background" "$stage/.background/background.png"
+ln -sfn /Applications "$stage/Applications"
+
+volname="Groyp Surfer"
+rw="$build/release/rw.dmg"
+rm -f "$rw"
+hdiutil create -volname "$volname" -srcfolder "$stage" -ov -format UDRW "$rw" >/dev/null
+# A previous mount of this name would make Finder style the wrong disk.
+if [[ -d "/Volumes/$volname" ]]; then
+  hdiutil detach "/Volumes/$volname" >/dev/null || true
 fi
+mount_point="$build/release/mnt"
+rm -rf "$mount_point"
+mkdir -p "$mount_point"
+hdiutil attach -readwrite -noverify -noautoopen -mountpoint "$mount_point" "$rw" >/dev/null
+# The image is mounted outside /Volumes, so Finder is pointed at the folder
+# rather than at a disk name. Icon positions match the wells in the picture.
+osascript <<APPLESCRIPT
+tell application "Finder"
+  set theDisk to POSIX file "$mount_point" as alias
+  set theWindow to make new Finder window to theDisk
+  set current view of theWindow to icon view
+  set toolbar visible of theWindow to false
+  set statusbar visible of theWindow to false
+  set the bounds of theWindow to {200, 120, 880, 540}
+  set viewOptions to the icon view options of theWindow
+  set arrangement of viewOptions to not arranged
+  set icon size of viewOptions to 128
+  set background picture of viewOptions to file ".background:background.png" of theDisk
+  set position of item "Groyp Surfer.app" of theWindow to {176, 214}
+  set position of item "Applications" of theWindow to {504, 214}
+  delay 1
+  close theWindow
+end tell
+APPLESCRIPT
+# Finder writes the window layout into .DS_Store after a short pause.
+sleep 2
+hdiutil detach "$mount_point" >/dev/null
+hdiutil convert "$rw" -format UDBZ -ov -o "$dmg" >/dev/null
+rm -f "$rw"
 shasum -a 256 "$dmg" | tee "$dmg.sha256"
 echo "Wrote $dmg"
