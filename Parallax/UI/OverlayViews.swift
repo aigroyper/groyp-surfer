@@ -34,25 +34,63 @@ struct ErrorPageView: View {
                         .frame(maxWidth: 460)
                         .textSelection(.enabled)
                 }
-                HStack(spacing: 10) {
-                    if tab.canGoBack {
-                        Button("Go Back") { tab.goBack() }
-                            .buttonStyle(PillButtonStyle(prominent: !error.canRetry))
-                    }
-                    if error.canRetry {
-                        Button("Try Again") { tab.reload() }
+                if error.danger != nil {
+                    HStack(spacing: 10) {
+                        Button("Go Back") { leaveDangerousSite() }
                             .buttonStyle(PillButtonStyle(prominent: true))
                             .keyboardShortcut(.defaultAction)
+                        if let url = error.failingURL {
+                            Button("Visit Anyway") { visitAnyway(url) }
+                                .buttonStyle(PillButtonStyle(prominent: false))
+                        }
                     }
+                    .padding(.top, 8)
+                    Text("Visit Anyway lets this site load in this profile until you quit Parallax. You can turn the check off in Settings ▸ Advanced security measures.")
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                } else {
+                    HStack(spacing: 10) {
+                        if tab.canGoBack {
+                            Button("Go Back") { tab.goBack() }
+                                .buttonStyle(PillButtonStyle(prominent: !error.canRetry))
+                        }
+                        if error.canRetry {
+                            Button("Try Again") { tab.reload() }
+                                .buttonStyle(PillButtonStyle(prominent: true))
+                                .keyboardShortcut(.defaultAction)
+                        }
+                    }
+                    .padding(.top, 8)
+                    Text(verbatim: "Error \(error.code)")
+                        .font(theme.ui(TypeScale.caption))
+                        .foregroundStyle(theme.textTertiary.opacity(0.7))
+                        .padding(.top, 4)
                 }
-                .padding(.top, 8)
-                Text(verbatim: "Error \(error.code)")
-                    .font(theme.ui(TypeScale.caption))
-                    .foregroundStyle(theme.textTertiary.opacity(0.7))
-                    .padding(.top, 4)
             }
             .padding(40)
         }
+    }
+
+    /// The blocked page never started loading, so the page the person was on is still in the tab:
+    /// Go Back just uncovers it. A tab opened straight onto the blocked address goes back to the
+    /// new tab page if it came from one, and closes otherwise.
+    private func leaveDangerousSite() {
+        if tab.webView.backForwardList.currentItem != nil {
+            tab.loadError = nil
+        } else if tab.canGoBack {
+            tab.goBack()
+        } else {
+            store.closeTab(tab)
+        }
+    }
+
+    private func visitAnyway(_ url: URL) {
+        if let host = url.host() { DangerousSites.shared.bypass(host, profile: store.profile) }
+        tab.load(url)
     }
 }
 

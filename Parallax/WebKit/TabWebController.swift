@@ -39,6 +39,11 @@ protocol TabHost: AnyObject {
     func noteSecurityBlock(_ block: SecurityBlock)
     /// The assistant is driving this tab: its pop-ups go to the assistant (`AgentDialogs`).
     func agentDrives(_ tab: BrowserTab) -> Bool
+    /// Settings ▸ Privacy ▸ Link cleaning for a main-frame load from `page` to `destination`.
+    /// All off when either is on a site the person allowed.
+    func linkCleaning(from page: URL?, to destination: URL) -> LinkCleaning.Options
+    /// Settings ▸ Advanced security measures ▸ Block dangerous sites, for this window's profile.
+    var blocksDangerousSites: Bool { get }
 }
 
 /// WKNavigationDelegate + WKUIDelegate for one tab. All policy decisions are made here,
@@ -52,8 +57,23 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var pendingReplacement: URL?
     /// The last URL a navigation was rewritten to. Cleared when a load finishes or fails.
     private var lastReplacement: URL?
+    /// Who sent the person to `pendingReplacement`, so the reload is judged like the navigation it
+    /// replaces: a same-site link upgraded to HTTPS keeps its parameters.
+    private var replacementSource: (url: URL, host: String?)?
+    /// The main-frame address this load last reached. A server redirect counts as a link from it.
+    private var mainFrameRequest: URL?
+    /// The address of the last document the main frame committed. Pages loaded from a string have
+    /// no back/forward item, so this stands in for one.
+    private var committedURL: URL?
+    /// The canonical page an AMP document sent this tab to. That page isn't sent on again, so two
+    /// AMP pages naming each other can't bounce the tab back and forth.
+    private var ampCanonicalVisit: URL?
 
-    init(host: TabHost?) { self.host = host }
+    init(host: TabHost?) {
+        self.host = host
+        // Load the lists on disk before the first page, so it is checked too.
+        if host?.blocksDangerousSites == true { DangerousSites.shared.start() }
+    }
 
     // MARK: Navigation policy
 
@@ -75,6 +95,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 Fingerprinting.apply(host.protectsFingerprinting, to: preferences)
                 Fingerprinting.applyFonts(host.protectsFingerprinting, to: webView.configuration.preferences)
             }
+        }
+        if decision == .allow, navigationAction.targetFrame?.isMainFrame ?? true {
+            mainFrameRequest = navigationAction.request.url
         }
         let replacement = pendingReplacement
         pendingReplacement = nil
@@ -118,7 +141,11 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return .cancel
         case .allow:
-            if let replacement = replacementURL(for: url, navigation: navigationAction) {
+            if isMainFrame, !opensInNewTab(navigationAction), let danger = dangerousSite(url) {
+                tab?.loadError = .dangerousSite(danger, url: url)
+                return .cancel
+            }
+            if let replacement = replacementURL(for: url, navigation: navigationAction, webView: webView) {
                 pendingReplacement = replacement
                 return .cancel
             }
@@ -145,31 +172,95 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             applyPopupPolicy(for: url, on: webView)
         }
 
-        // Cmd-click / middle-click on a link → new tab (background unless Shift is held).
-        if navigationAction.navigationType == .linkActivated,
-           navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
-           let tab, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            host?.openInNewTab(url, from: tab, select: navigationAction.modifierFlags.contains(.shift))
+        // Cmd-click / middle-click on a link → new tab (background unless Shift is held). The link is
+        // cleaned here, where its source is known; the new tab checks it for danger on its own.
+        if opensInNewTab(navigationAction), let tab {
+            let cleaned = cleanedLink(url, from: sourceHost(of: navigationAction, url: url, webView: webView), webView: webView) ?? url
+            host?.openInNewTab(cleaned, from: tab, select: navigationAction.modifierFlags.contains(.shift))
             return .cancel
         }
 
         return .allow
     }
 
-    /// HTTPS-only for public hosts, and tracking parameters dropped on a main-frame load.
+    /// Cmd-click or middle-click on a web link.
+    private func opensInNewTab(_ navigationAction: WKNavigationAction) -> Bool {
+        guard navigationAction.navigationType == .linkActivated,
+              navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
+              let scheme = navigationAction.request.url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    // MARK: Dangerous sites and link cleaning
+
+    /// Why `url` is on a dangerous-site list, while the profile checks. Server redirects reach
+    /// this too, so a link that bounces to a listed site is stopped at the bounce.
+    private func dangerousSite(_ url: URL) -> SiteDanger? {
+        guard let host, host.blocksDangerousSites else { return nil }
+        return DangerousSites.shared.danger(for: url, profile: host.profile)
+    }
+
+    /// `url` with redirectors skipped, AMP copies swapped and tracking parameters dropped, as
+    /// Settings ▸ Privacy ▸ Link cleaning says. Nil when nothing changes.
+    private func cleanedLink(_ url: URL, from source: String?, webView: WKWebView) -> URL? {
+        guard let host else { return nil }
+        // The committed page, not a provisional one: the page the person is leaving.
+        let page = webView.backForwardList.currentItem?.url ?? committedURL
+        let options = host.linkCleaning(from: page, to: url)
+        guard !options.isEmpty else { return nil }
+        return LinkCleaning.clean(url, from: source, options: options)
+    }
+
+    /// Who sent the person to `url`. A server redirect is judged as if the redirecting address had
+    /// linked here. Nil for the address bar, a bookmark, another app or an opaque origin.
+    private func sourceHost(of navigation: WKNavigationAction, url: URL, webView: WKWebView) -> String? {
+        if let pending = replacementSource, pending.url == url {
+            replacementSource = nil
+            return pending.host
+        }
+        if Self.isRedirect(navigation) {
+            return mainFrameRequest?.host()
+        }
+        if Self.isBrowserInitiated(navigation, webViewURL: webView.url) { return nil }
+        // `sourceFrame` is declared non-null, but older WebKit leaves it nil for loads the app starts.
+        // Newer WebKit gives the main frame with the current page's origin for those, which is why
+        // they are told apart above.
+        guard let frame = navigation.value(forKey: "sourceFrame") as? WKFrameInfo else { return nil }
+        let origin = frame.securityOrigin.host
+        return origin.isEmpty ? nil : origin
+    }
+
+    /// A load the browser started with `webView.load`: the address bar, a bookmark, another app.
+    ///
+    /// WebKit doesn't say so directly, and `sourceFrame` is the current page either way. But while
+    /// the app's request waits for this decision, `webView.url` already shows it, whereas a link or
+    /// script on the page leaves `webView.url` on that page until the load starts. A page's own
+    /// navigations also carry a Referer by now (unless its referrer policy drops it). Redirects
+    /// are checked before this.
+    nonisolated static func isBrowserInitiated(_ navigation: WKNavigationAction, webViewURL: URL?) -> Bool {
+        guard let requested = navigation.request.url, webViewURL == requested else { return false }
+        return navigation.request.value(forHTTPHeaderField: "Referer") == nil
+    }
+
+    /// A server redirect (WebKit's private `_isRedirect`, there since macOS 10.13).
+    static func isRedirect(_ navigation: WKNavigationAction) -> Bool {
+        guard navigation.responds(to: NSSelectorFromString("_isRedirect")) else { return false }
+        return (navigation.value(forKey: "_isRedirect") as? Bool) ?? false
+    }
+
+    /// HTTPS-only for public hosts, and link cleaning (`cleanedLink`) on a main-frame load.
     /// A URL the person typed as `http://` is left on HTTP. A remembered exception is too.
     ///
     /// The replacement is loaded with `webView.load`, which always targets the main frame, so it only
     /// applies to a main-frame GET that is not a back/forward step. Rewriting a subframe would let an
     /// iframe navigate the whole tab, and rewriting a POST would drop its body.
-    private func replacementURL(for url: URL, navigation: WKNavigationAction) -> URL? {
+    private func replacementURL(for url: URL, navigation: WKNavigationAction, webView: WKWebView) -> URL? {
         guard Self.mayReplace(isMainFrame: navigation.targetFrame?.isMainFrame,
                               method: navigation.request.httpMethod,
-                              type: navigation.navigationType) else { return nil }
-        var next = url
-        if let stripped = NavigationPolicy.droppingTrackers(from: url) {
-            next = stripped
-        }
+                              type: navigation.navigationType),
+              !opensInNewTab(navigation) else { return nil }
+        let source = sourceHost(of: navigation, url: url, webView: webView)
+        let next = cleanedLink(url, from: source, webView: webView) ?? url
         let strict = host?.security.httpsOnly ?? false
         let typed = (tab?.consumeTypedHTTP() ?? false) && !strict
         let key = SiteHost.key(for: next) ?? ""
@@ -183,6 +274,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The second identical rewrite in one load is let through as the server sent it.
         if result == lastReplacement { return nil }
         lastReplacement = result
+        replacementSource = (result, source)
         return result
     }
 
@@ -265,14 +357,54 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         site == .allow && !security.blockPopups
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        committedURL = webView.url
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         lastReplacement = nil
+        followAmpCanonical(in: webView)
         tab?.noteMainFramePainted()
         tab?.noteNavigationFinished()
         tab?.isShowingPDF = PDFMarkupSession.isDisplayingPDF(webView)
         tab?.refreshFavicon()
         tab?.refreshLoginFormState()
         if let tab { host?.pageDidFinishLoading(tab) }
+    }
+
+    // MARK: AMP pages
+
+    /// Brave's second de-AMP step, behind the same setting: a page that turns out to be an AMP
+    /// document (`<html amp>` or `<html ⚡>`) whose canonical link is on another host is swapped for
+    /// that page. `location.replace` drops the AMP copy from history, so Back doesn't return to it.
+    private func followAmpCanonical(in webView: WKWebView) {
+        guard let page = webView.url, LinkCleaning.isWeb(page), let host else { return }
+        let arrivedFromAmp = ampCanonicalVisit.map { $0.host() == page.host() } ?? false
+        ampCanonicalVisit = nil
+        guard !arrivedFromAmp, host.linkCleaning(from: page, to: page).deAmp else { return }
+        webView.evaluateJavaScript(Self.ampCanonicalScript, in: nil, in: .defaultClient) { [weak self, weak webView] result in
+            guard let self, let webView, webView.url == page, case .success(let value) = result,
+                  let target = LinkCleaning.ampCanonicalTarget(page: page, canonical: value as? String),
+                  let literal = Self.javaScriptString(target.absoluteString) else { return }
+            self.ampCanonicalVisit = target
+            webView.evaluateJavaScript("location.replace(\(literal))", in: nil, in: .defaultClient) { _ in }
+        }
+    }
+
+    /// The canonical address of an AMP document, or an empty string for any other page.
+    static let ampCanonicalScript = """
+        (() => {
+          const root = document.documentElement;
+          if (!root || !(root.hasAttribute('amp') || root.hasAttribute('⚡'))) return '';
+          const link = document.querySelector('link[rel~="canonical"][href]');
+          return link ? link.href : '';
+        })()
+        """
+
+    /// `value` as a JavaScript string literal.
+    nonisolated static func javaScriptString(_ value: String) -> String? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -28,6 +28,17 @@ struct PrivacySettings: View {
                 Text("On").font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.textSecondary)
             }
         }
+        SettingsCard(title: "Link cleaning",
+                     footer: "Applies to pages you open from another site, the address bar, a bookmark or another app. A site’s links to its own pages are left as they are. Nothing is cleaned on a site you allowed ads and trackers on, so allowing a site that breaks fixes it.") {
+            ToggleRow(title: "Remove tracking from addresses", isOn: $settings.stripTrackingParams,
+                      detail: "Drops click ids such as fbclid, gclid and msclkid, and campaign tags (utm_), which tell a site who followed a link. The rest of the address stays as it is.")
+            RowDivider()
+            ToggleRow(title: "Skip tracking redirects", isOn: $settings.debounceRedirects,
+                      detail: "Goes straight to the page a Google, Facebook, Instagram, Reddit, YouTube, Outlook or affiliate link leads to, so the redirect can’t log the click.")
+            RowDivider()
+            ToggleRow(title: "Open the original page instead of AMP", isOn: $settings.deAmp,
+                      detail: "Google AMP links, and AMP pages that name their original, open on the publisher’s own site.")
+        }
         SettingsCard(title: "Media",
                      footer: "When autoplay is blocked, sites can still play muted video on their own, but sound waits until you click. Allow or block a single site from the site info button in the address bar.") {
             ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)

@@ -1186,7 +1186,7 @@ final class TabStore: ObservableObject, TabHost {
         let input = InputClassifier.classify(text)
         switch input {
         case .navigate(let url):
-            navigateSelected(to: NavigationPolicy.droppingTrackers(from: url) ?? url)
+            navigateSelected(to: cleanedTypedAddress(url))
         case .prompt(let text):
             // Not an address: search the web with the chosen engine.
             if let url = WebSearch.url(for: text, engine: settings.searchEngine) { navigateSelected(to: url) }

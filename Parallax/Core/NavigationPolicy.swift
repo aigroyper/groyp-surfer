@@ -23,9 +23,6 @@ enum NavigationPolicy {
     /// Schemes that must never be opened, either in-page or externally.
     static let blockedSchemes: Set<String> = ["file", "filesystem", "vbscript", "javascript", "x-apple-data-detectors"]
 
-    /// Query names stripped from a main-frame click or an address-bar load.
-    static let trackingNames: Set<String> = ["fbclid", "gclid", "mc_eid", "igshid", "dclid", "msclkid", "twclid", "gbraid", "wbraid"]
-
     static func decide(for url: URL) -> Decision {
         guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return .block }
         if inWebViewSchemes.contains(scheme) { return .allow }
@@ -78,18 +75,11 @@ enum NavigationPolicy {
         }
     }
 
-    /// Drops known click-tracking parameters. Returns nil when nothing changed.
+    /// Drops known click-tracking parameters (`LinkCleaning.trackingParameters`), whatever the
+    /// settings say. Returns nil when nothing changed. Navigations go through `LinkCleaning.clean`,
+    /// which follows Settings ▸ Privacy ▸ Link cleaning.
     static func droppingTrackers(from url: URL) -> URL? {
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let items = parts.queryItems, !items.isEmpty else { return nil }
-        let kept = items.filter { item in
-            let name = item.name.lowercased()
-            if name.hasPrefix("utm_") { return false }
-            return !trackingNames.contains(name)
-        }
-        guard kept.count != items.count else { return nil }
-        parts.queryItems = kept.isEmpty ? nil : kept
-        return parts.url
+        LinkCleaning.strippingTrackingParameters(from: url)
     }
 }
 
