@@ -24,10 +24,12 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 }
 
 /// How strictly the downloaded filter lists block (Settings ▸ General ▸ Ads and trackers).
+/// Which lists are on is a separate choice (`enabledFilterLists`).
 enum AdBlockLevel: String, CaseIterable, Identifiable {
-    /// Third-party ad and tracker loads, like Brave's Standard.
+    /// Third-party ad and tracker loads, like Brave's Standard. A list's first-party-only rules
+    /// are left out; `$document` rules (scam and malware sites) still stop the page.
     case standard
-    /// First-party ones too, and the annoyance lists. Can break some sites.
+    /// First-party loads too, as the lists write them. Can break some sites.
     case aggressive
     var id: String { rawValue }
     var label: String {
