@@ -66,7 +66,12 @@ final class TabStoreTests: XCTestCase {
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
         XCTAssertFalse(suffix.contains("Parallax"))
         let sources = Set(tab.webView.configuration.userContentController.userScripts.map(\.source))
-        XCTAssertEqual(sources, [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, ViewportMetrics.pageSource, LinkContext.pageSource, SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource, PictureInPicture.pageSource, PrivacyControls.gpcScript.source])
+        let expected: Set<String> = [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, RumbleAdBlock.pageSource,
+                                     ViewportMetrics.pageSource, LinkContext.pageSource,
+                                     SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource,
+                                     PictureInPicture.pageSource, PrivacyControls.gpcScript.source]
+        // On failure, name the scripts by their first line instead of dumping every source.
+        XCTAssertEqual(sources, expected, "differs: \(sources.symmetricDifference(expected).map { String($0.prefix(120)) })")
     }
 
     func testWebViewsAllowPictureInPicture() {
