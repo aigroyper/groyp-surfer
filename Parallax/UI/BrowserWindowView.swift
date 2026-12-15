@@ -198,6 +198,10 @@ struct ContentArea: View {
                 }
             }
 
+            if store.isTor {
+                TorConnectionCard(store: store, tab: tab)
+            }
+
             VStack(alignment: .trailing, spacing: 10) {
                 if focused && store.isFindBarVisible && !tab.isStartPage {
                     FindBarView(store: store, tab: tab)
@@ -381,7 +385,8 @@ private struct ReaderOverlay: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             (scheme == .dark ? Color(red: 0.067, green: 0.071, blue: 0.078) : Color(red: 0.984, green: 0.98, blue: 0.969))
-            ReaderView(article: article, dark: scheme == .dark, fontSize: settings.readerFontSize) { url, newTab in
+            ReaderView(article: article, dark: scheme == .dark, fontSize: settings.readerFontSize,
+                       dataStore: store.isTor ? store.dataStore : nil) { url, newTab in
                 if newTab {
                     store.openInNewTab(url, from: tab, select: false)
                 } else {

@@ -88,7 +88,7 @@ enum PageContextMenu {
         case copy, searchSelection
     }
 
-    /// Chrome's sections for a hit. `private` hides Open Link in Private Window.
+    /// Chrome's sections for a hit. `private` (Private and Tor windows) hides Open Link in Private Window.
     static func sections(for hit: LinkContext.Hit, inPrivateWindow: Bool) -> [[Entry]] {
         var sections: [[Entry]] = []
         if hit.link != nil {
@@ -157,7 +157,7 @@ enum PageContextMenu {
     static func rebuild(_ menu: NSMenu, hit: LinkContext.Hit, tab: BrowserTab) {
         let host = tab.controller.host
         let actions = LinkMenuActions(hit: hit, opener: tab, host: host)
-        let isPrivate = host?.profile == .private
+        let isPrivate = host?.profile.isPrivate ?? false
         let entries = sections(for: hit, inPrivateWindow: isPrivate)
         let ours = entries.map { section in
             section.map { item(for: $0, hit: hit, tab: tab, actions: actions) }

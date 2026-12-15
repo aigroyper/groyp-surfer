@@ -189,7 +189,8 @@ struct StartPageView: View {
                         // ⌘-click opens a background tab, ⇧⌘-click a foreground one, as on bookmarks and links.
                         openFromBrowserPage(s.url, store: store)
                     }
-                    .task(id: s.url) { if settings.showSiteArt { siteArt.request(s.url) } }
+                    // Site art is fetched outside any window's proxy: Tor windows show only what is cached.
+                    .task(id: s.url) { if settings.showSiteArt && !store.isTor { siteArt.request(s.url) } }
                     // While held, the tile's slot stays in the grid (so the others make room) but is
                     // drawn by the floating copy below instead, which never animates away from the pointer.
                     .opacity(drag?.id == s.id ? 0.001 : 1)

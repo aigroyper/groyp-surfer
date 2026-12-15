@@ -176,13 +176,15 @@ struct ReaderView: NSViewRepresentable {
     let article: ReaderArticle
     let dark: Bool
     let fontSize: Int
+    /// A Tor window passes its own store, so the article's images load through tor too.
+    var dataStore: WKWebsiteDataStore? = nil
     let openLink: (URL, Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = dataStore ?? .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator

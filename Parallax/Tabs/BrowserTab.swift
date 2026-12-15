@@ -900,6 +900,8 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     func refreshFavicon() {
+        // The loader fetches icons with its own connection, outside a Tor window's proxy.
+        if controller.host?.profile.isTor == true { return }
         FaviconLoader.shared.loadIcon(for: webView) { [weak self] image in
             if let image { self?.favicon = image }
         }

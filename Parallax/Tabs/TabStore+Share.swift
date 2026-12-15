@@ -40,6 +40,8 @@ extension TabStore {
     }
 
     func share(using service: NSSharingService) {
+        // Messages, Mail and the rest fetch a link preview themselves, outside Tor.
+        guard !isTor else { TorWindow.noteUnavailable("Sharing", in: self); return }
         let items = shareItems
         guard !items.isEmpty else { return }
         if let title = selectedTab?.displayTitle, !title.isEmpty { service.subject = title }
@@ -48,6 +50,7 @@ extension TabStore {
 
     /// The system share sheet, under the toolbar's right end.
     func showSharePicker() {
+        guard !isTor else { TorWindow.noteUnavailable("Sharing", in: self); return }
         let items = shareItems
         guard !items.isEmpty, let view = window?.contentView else { return }
         let picker = NSSharingServicePicker(items: items)

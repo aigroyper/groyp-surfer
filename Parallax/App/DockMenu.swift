@@ -29,6 +29,9 @@ enum DockMenu {
         let privateWindow = ActionItem(title: "New Private Window") { app.openWindow(profile: .private) }
         privateWindow.isEnabled = enabled
         menu.addItem(privateWindow)
+        let torWindow = ActionItem(title: "New Private Window with Tor") { app.openWindow(profile: .tor) }
+        torWindow.isEnabled = enabled
+        menu.addItem(torWindow)
         return menu
     }
 }

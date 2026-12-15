@@ -60,5 +60,6 @@ struct PrivacySettings: View {
                 .buttonStyle(SettingsButtonStyle())
             }
         }
+        TorSettingsCard()
     }
 }

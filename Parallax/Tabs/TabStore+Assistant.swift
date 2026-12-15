@@ -39,6 +39,7 @@ extension TabStore {
 
     /// Sends the column composer. Shared page content is added in `sendToPanel`.
     func sendPanelDraft() {
+        guard !isTor else { return }
         guard !assistant.busy else { return }
         // A picture on its own is a question too ("what's this?"), so an empty draft sends when something is attached.
         guard assistant.canSendDraft else { return }
@@ -127,6 +128,8 @@ extension TabStore {
     /// full brief only once per tab and URL in a CLI session. Later turns carry just a new selection.
     /// A verbatim turn (from a chat saved before this rule) is resent as written.
     private func sendToPanel(question: String, verbatim: Bool, attachments: [PanelAttachment] = []) {
+        // The assistant's models run outside Tor; a Tor window's pages never go to them.
+        guard !isTor else { return }
         let first = assistant.sessionID.isEmpty
         let template = settings.assistantPreamble
         let tab = selectedTab
@@ -331,6 +334,7 @@ extension TabStore {
     /// this window's chat, same as New chat. The last choice seeds the first window of the next launch.
     func setAssistantPanelOpen(_ open: Bool) {
         guard assistantPanelOpen != open else { return }
+        if open && isTor { TorWindow.noteUnavailable("The assistant", in: self); return }
         assistantPanelOpen = open
         if !profile.isPrivate { settings.assistantPanelOpenAtLaunch = open }
         // A reply still running keeps going as a background task; an idle chat ends, as New chat does.

@@ -44,10 +44,11 @@ final class NoteEditorController: NSObject, ObservableObject {
     private var watchedURL: URL?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(library: NotesLibrary = .shared) {
+    /// `dataStore`: a Tor window's store, so pictures in a note opened there load through tor.
+    init(library: NotesLibrary = .shared, dataStore: WKWebsiteDataStore? = nil) {
         self.library = library
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = dataStore ?? .nonPersistent()
         config.suppressesIncrementalRendering = true
         config.preferences.isTextInteractionEnabled = true
         let handler = NoteSchemeHandler()

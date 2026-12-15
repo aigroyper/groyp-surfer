@@ -27,6 +27,7 @@ enum AddressInput: Equatable {
 ///  6. Other well-known non-web schemes without `//` (`mailto:`, `tel:`, `about:` …) → `.rejected`.
 ///  7. A bare address → `.navigate`:
 ///       - `localhost` / `*.localhost`, IPv4, or bracketed IPv6 (optional port, path) → `http://`
+///       - `*.onion` (an onion service, reached in Tor windows) → `http://`
 ///       - a dotted domain whose last label is a known TLD (optional port, path) → `https://`
 ///       - a single-label host *with an explicit port* (e.g. `devbox:8080`) → `http://`
 ///  8. Everything else → `.prompt`.
@@ -148,6 +149,8 @@ enum InputClassifier {
                 scheme = "http"
             } else if isIPv4(host) {
                 scheme = "http"
+            } else if host.hasSuffix(".onion") && isDomain(host, requireKnownTLD: false) {
+                scheme = "http" // onion services: Tor encrypts end to end; few offer HTTPS
             } else if isDomain(host, requireKnownTLD: true) {
                 scheme = "https"
             } else if portText != nil, isValidLabel(Substring(host)), host.contains(where: \.isLetter) {

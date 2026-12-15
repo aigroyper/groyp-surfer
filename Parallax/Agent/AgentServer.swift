@@ -102,6 +102,9 @@ final class AgentServer {
             result = ["ok": false, "error": "Unauthorized"]
         } else if request.path != "/v1/call" {
             result = ["ok": false, "error": "Not found"]
+        } else if (app?.keyStore ?? store)?.isTor == true {
+            // Terminal clients send what they read to models outside Tor.
+            result = ["ok": false, "error": "The window in front is a Tor window. Its pages aren’t shared with tools outside Tor."]
         } else if let store = app?.keyStore ?? store {
             // Everything on this listener is a terminal client. No header can claim to be the column.
             let caller = AgentCaller.local

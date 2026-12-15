@@ -204,10 +204,12 @@ struct TabBarView: View {
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            // Top right: the private marker (only private windows are marked), hidden tabs,
+            // Top right: the private or Tor marker (only those windows are marked), hidden tabs,
             // and the profile avatar. The assistant toggle lives at the end of the toolbar.
             // Tab search moved to ⇧⌘A, ⋮ ▸ Tabs, and the hidden-tabs list.
-            if store.profile.isPrivate {
+            if store.profile.isTor {
+                TorBadge()
+            } else if store.profile.isPrivate {
                 Text("PRIVATE")
                     .spaceLabel(10, tracking: 2.4)
                     .foregroundStyle(theme.warning)

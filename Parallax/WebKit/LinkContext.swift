@@ -154,7 +154,7 @@ final class LinkMenuActions: NSObject {
         guard let url = hit.image else { return }
         // Strong capture: the menu releases this object when it closes, before the load finishes.
         let host = self.host
-        PageImage.load(url) { data in
+        PageImage.load(url, tor: host?.profile.isTor == true) { data in
             guard let data, let image = PageImage.decode(data) else {
                 host?.post(Notice(text: "Couldn’t copy that image", symbol: .image, kind: .error))
                 return
@@ -174,11 +174,12 @@ final class LinkMenuActions: NSObject {
         let source = url.host() ?? "image"
         // Strong captures: the menu releases this object when it closes, before the save finishes.
         let host = self.host
+        let tor = host?.profile.isTor == true
         let prompter = host?.prompter
         let write: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let destination = panel.url else { return }
             let save = {
-                PageImage.load(url) { data in
+                PageImage.load(url, tor: tor) { data in
                     guard let data else {
                         host?.post(Notice(text: "Couldn’t download that image", symbol: .image, kind: .error))
                         return
@@ -251,7 +252,8 @@ enum PageImage {
         return URLSession(configuration: config)
     }()
 
-    static func load(_ url: URL, completion: @escaping (Data?) -> Void) {
+    /// `tor`: the image is on a page in a Tor window, so it is fetched through tor too.
+    @MainActor static func load(_ url: URL, tor: Bool = false, completion: @escaping (Data?) -> Void) {
         let scheme = url.scheme?.lowercased()
         if scheme == "data" {
             let data = try? Data(contentsOf: url)
@@ -262,6 +264,7 @@ enum PageImage {
             DispatchQueue.main.async { completion(nil) }
             return
         }
+        let session = tor ? TorLauncher.shared.makeURLSession() : session
         session.dataTask(with: url) { data, response, _ in
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             let sized = (data?.count ?? 0) <= maxBytes

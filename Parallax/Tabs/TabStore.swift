@@ -150,6 +150,8 @@ final class TabStore: ObservableObject, TabHost {
     /// it was opened from; every other window's is its own profile.
     let ownerProfile: BrowserProfile
     let dataStore: WKWebsiteDataStore
+    /// Tor windows only: holds pages until Tor is connected. See TabStore+Tor.swift.
+    private(set) lazy var torWindow: TorWindow? = profile.isTor ? TorWindow(store: self) : nil
     /// The column task on screen. Swapped when the person opens a background task.
     @Published var assistant: AssistantSession
     let pageScripts: PageScriptHost
