@@ -233,6 +233,13 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Newer WebKit gives the main frame with the current page's origin for those, which is why
         // they are told apart above.
         guard let frame = navigation.value(forKey: "sourceFrame") as? WKFrameInfo else { return nil }
+        // The main frame's info can still describe the page before the last one the browser loaded
+        // (after an address-bar load, a link on the new page reported the old page's origin). The
+        // committed page is the one the person is on, so it says who links.
+        if frame.isMainFrame, let page = webView.backForwardList.currentItem?.url ?? committedURL,
+           let pageHost = page.host(), !pageHost.isEmpty {
+            return pageHost
+        }
         let origin = frame.securityOrigin.host
         return origin.isEmpty ? nil : origin
     }
