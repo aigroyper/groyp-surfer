@@ -58,6 +58,8 @@ import WebKit
 ///                      – meeting recording (scripted runs pass -RecordingFolder <dir>)
 ///   fsenter:<selector> | fsprobe | fsclick:<x>,<y> | appdeactivate | appactivate
 ///                      – element fullscreen: enter it, log windows and key state, click in its window
+///   sitemap | settingspage:<general|privacy|security|…> | torstate | filterstate
+///                      – open the Site Map column / a Settings page, log Tor's / the filter lists' state
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -120,6 +122,15 @@ enum DebugAutomation {
                 case "panel": store.setAssistantPanelOpen(arg != "off")
                 case "mode": store.assistant.mode = AssistantMode(rawValue: arg) ?? .search
                 case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : arg == "tor" ? .tor : store.profile)
+                case "sitemap": store.showSiteMap()
+                case "settingspage": store.showSettings(SettingsTab(rawValue: arg) ?? .general)
+                case "torstate": log("  tor \(TorLauncher.shared.state)")
+                case "filterstate":
+                    let lists = FilterListStore.shared
+                    log("  status=\(lists.status) downloading=\(lists.downloading.sorted()) now=\(Date())")
+                    for (id, s) in lists.states.sorted(by: { $0.key < $1.key }) {
+                        log("  \(id) updated=\(s.updated.map { "\($0)" } ?? "nil") error=\(s.error ?? "-")")
+                    }
                 case "windows":
                     for (i, s) in (store.app?.stores ?? [store]).enumerated() {
                         log("window \(i) \(s.profile.rawValue) panel=\(s.assistantPanelOpen ? "open" : "closed") draft=\(s.assistant.draft.debugDescription)")
@@ -147,7 +158,8 @@ enum DebugAutomation {
                     try? await Task.sleep(for: .milliseconds(300))
                     store.findInPage(backwards: false)
                 case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
-                case "snap": await snapshot(name: arg, window: store.window)
+                case "snap": await snapshot(name: arg, window: store.window,
+                                              covered: Set(store.tabs.filter { $0.loadError != nil }.map { ObjectIdentifier($0.webView) }))
                 case "use":
                     if let stores = store.app?.stores, let n = Int(arg), stores.indices.contains(n) { store = stores[n] }
                 case "profilewindow":
@@ -707,7 +719,7 @@ enum DebugAutomation {
         log("  probe=\((result as? String) ?? "nil")")
     }
 
-    private static func snapshot(name: String, window preferred: NSWindow? = nil) async {
+    private static func snapshot(name: String, window preferred: NSWindow? = nil, covered: Set<ObjectIdentifier> = []) async {
         guard let window = preferred ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.parent == nil }),
               let content = window.contentView else { log("no window"); return }
         let bounds = content.bounds
@@ -717,12 +729,17 @@ enum DebugAutomation {
         image.addRepresentation(rep)
 
         // WKWebView content is rendered out-of-process; composite its own snapshot on top.
-        if let web = findVisibleWebView(in: content), let snap = try? await web.takeSnapshot(configuration: nil),
-           !isCovered(web), !hasMarkupView(content) {
-            let frame = web.convert(web.bounds, to: content)
-            image.lockFocus()
-            snap.draw(in: content.isFlipped ? NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
-            image.unlockFocus()
+        // Every visible one: the page, and side columns such as the Site Map. A page under an
+        // error overlay is skipped so the overlay shows.
+        if !hasMarkupView(content) {
+            for web in visibleWebViews(in: content)
+            where !isCovered(web) && !covered.contains(ObjectIdentifier(web)) {
+                guard let snap = try? await web.takeSnapshot(configuration: nil) else { continue }
+                let frame = web.convert(web.bounds, to: content)
+                image.lockFocus()
+                snap.draw(in: content.isFlipped ? NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
+                image.unlockFocus()
+            }
         }
         // Popups are child windows: draw each where it sits over the window.
         for child in window.childWindows ?? [] where child.isVisible {
@@ -746,6 +763,11 @@ enum DebugAutomation {
         let url = outputDir.appendingPathComponent("\(name).png")
         try? png.write(to: url)
         log("  saved \(url.path)")
+    }
+
+    private static func visibleWebViews(in view: NSView) -> [WKWebView] {
+        if let w = view as? WKWebView { return w.window != nil && !w.isHiddenOrHasHiddenAncestor ? [w] : [] }
+        return view.subviews.flatMap { visibleWebViews(in: $0) }
     }
 
     private static func findVisibleWebView(in view: NSView) -> WKWebView? {
