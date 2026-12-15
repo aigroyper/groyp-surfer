@@ -205,6 +205,7 @@ struct BrowserMenuPanel: View {
                 store.confirmClearSiteData()
             }
             item("Send Page to Assistant", .sparkles, nil, enabled: onPage) { store.sendPageToAssistant() }
+            item("Site Map", .network, "⌥⌘S") { store.toggleSiteMap() }
         }
         section(divider: false) {
             item("Developer Tools", .code, "⌥⌘I", enabled: onPage) { store.showDeveloperTools() }

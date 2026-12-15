@@ -159,6 +159,10 @@ struct BrowserCommands: Commands {
             // Its shortcut (⌥Space by default) is set in Settings ▸ General, so it isn't a menu key.
             Button("Grok Overlay") { GrokOverlay.shared.toggle(in: store) }
                 .disabled(store == nil)
+            // Opens and closes this window's Site Map column. ⌥⌘S: ⌘S is Save Page As, and no other menu uses it.
+            Button("Site Map") { store?.toggleSiteMap() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(store == nil)
             Divider()
             // Split View, with Arc's shortcuts.
             Button("New Split View") { store?.addSplitPane() }
