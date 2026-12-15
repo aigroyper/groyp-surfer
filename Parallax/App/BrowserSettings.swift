@@ -23,6 +23,21 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// How strictly the downloaded filter lists block (Settings ▸ General ▸ Ads and trackers).
+enum AdBlockLevel: String, CaseIterable, Identifiable {
+    /// Third-party ad and tracker loads, like Brave's Standard.
+    case standard
+    /// First-party ones too, and the annoyance lists. Can break some sites.
+    case aggressive
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: "Standard"
+        case .aggressive: "Aggressive"
+        }
+    }
+}
+
 /// A link tile on the new-tab page.
 struct StartShortcut: Codable, Identifiable, Equatable {
     var id: String
@@ -124,6 +139,32 @@ final class BrowserSettings: ObservableObject {
     func blockAds(on site: String) {
         adBlockExceptions.removeAll { $0 == site }
     }
+
+    // MARK: Shields (filter lists, social, link cleaning, dangerous sites). Per profile.
+
+    /// How hard the downloaded filter lists block. Standard: third-party loads only.
+    /// Aggressive: first-party loads too. Only applies while `blockTrackers` is on.
+    @Published var adBlockLevel: AdBlockLevel { didSet { defaults.set(adBlockLevel.rawValue, forKey: Keys.adBlockLevel) } }
+    /// The filter list ids turned on (`FilterListCatalog`). Nil until the person changes one:
+    /// then the catalog's defaults apply.
+    @Published var enabledFilterLists: [String]? {
+        didSet { defaults.set(enabledFilterLists, forKey: Keys.enabledFilterLists) }
+    }
+    /// Hide page elements the filter lists name (`##` rules), as well as blocking requests.
+    @Published var cosmeticFiltering: Bool { didSet { defaults.set(cosmeticFiltering, forKey: Keys.cosmeticFiltering) } }
+    /// Block that service's embedded sign-in buttons, like boxes and widgets on other sites.
+    @Published var blockSocialGoogle: Bool { didSet { defaults.set(blockSocialGoogle, forKey: Keys.blockSocialGoogle) } }
+    @Published var blockSocialFacebook: Bool { didSet { defaults.set(blockSocialFacebook, forKey: Keys.blockSocialFacebook) } }
+    @Published var blockSocialTwitter: Bool { didSet { defaults.set(blockSocialTwitter, forKey: Keys.blockSocialTwitter) } }
+    @Published var blockSocialLinkedIn: Bool { didSet { defaults.set(blockSocialLinkedIn, forKey: Keys.blockSocialLinkedIn) } }
+    /// Remove known tracking parameters from addresses opened from another site or typed.
+    @Published var stripTrackingParams: Bool { didSet { defaults.set(stripTrackingParams, forKey: Keys.stripTrackingParams) } }
+    /// Skip known tracking redirectors (google.com/url, l.facebook.com, …) and go straight to the destination.
+    @Published var debounceRedirects: Bool { didSet { defaults.set(debounceRedirects, forKey: Keys.debounceRedirects) } }
+    /// Open the publisher's page instead of its Google AMP copy.
+    @Published var deAmp: Bool { didSet { defaults.set(deAmp, forKey: Keys.deAmp) } }
+    /// Stop before opening a page on a public phishing or malware list.
+    @Published var blockDangerousSites: Bool { didSet { defaults.set(blockDangerousSites, forKey: Keys.blockDangerousSites) } }
     /// The bookmarks bar under the toolbar (⇧⌘B).
     @Published var showBookmarksBar: Bool { didSet { defaults.set(showBookmarksBar, forKey: Keys.showBookmarksBar) } }
     /// Sites an assistant may read, or read and change, without asking again. One set per
@@ -357,6 +398,17 @@ final class BrowserSettings: ObservableObject {
         static let blockRumbleAds = "settings.rumble.blockAds"
         static let blockTrackers = "settings.trackers.block"
         static let adBlockExceptions = "settings.trackers.exceptions"
+        static let adBlockLevel = "settings.shields.level"
+        static let enabledFilterLists = "settings.shields.filterLists"
+        static let cosmeticFiltering = "settings.shields.cosmetic"
+        static let blockSocialGoogle = "settings.shields.social.google"
+        static let blockSocialFacebook = "settings.shields.social.facebook"
+        static let blockSocialTwitter = "settings.shields.social.twitter"
+        static let blockSocialLinkedIn = "settings.shields.social.linkedin"
+        static let stripTrackingParams = "settings.privacy.stripTrackingParams"
+        static let debounceRedirects = "settings.privacy.debounceRedirects"
+        static let deAmp = "settings.privacy.deAmp"
+        static let blockDangerousSites = "settings.security.blockDangerousSites"
         static let showBookmarksBar = "settings.bookmarks.showBar"
         static let siteSearches = "settings.search.siteSearches"
         static let autofillAddresses = "settings.autofill.addresses"
@@ -455,6 +507,18 @@ final class BrowserSettings: ObservableObject {
         blockRumbleAds = bool(Keys.blockRumbleAds, true)
         blockTrackers = bool(Keys.blockTrackers, true)
         adBlockExceptions = defaults.stringArray(forKey: Keys.adBlockExceptions) ?? []
+        adBlockLevel = defaults.string(forKey: Keys.adBlockLevel).flatMap(AdBlockLevel.init(rawValue:)) ?? .standard
+        enabledFilterLists = defaults.stringArray(forKey: Keys.enabledFilterLists)
+        cosmeticFiltering = bool(Keys.cosmeticFiltering, true)
+        // Groyp Surfer's defaults: Google sign-in and Facebook widgets blocked, X and LinkedIn embeds kept.
+        blockSocialGoogle = bool(Keys.blockSocialGoogle, true)
+        blockSocialFacebook = bool(Keys.blockSocialFacebook, true)
+        blockSocialTwitter = bool(Keys.blockSocialTwitter, false)
+        blockSocialLinkedIn = bool(Keys.blockSocialLinkedIn, false)
+        stripTrackingParams = bool(Keys.stripTrackingParams, true)
+        debounceRedirects = bool(Keys.debounceRedirects, true)
+        deAmp = bool(Keys.deAmp, true)
+        blockDangerousSites = bool(Keys.blockDangerousSites, true)
         defaults.removeObject(forKey: "settings.agent.paused")
         if let data = shared.data(forKey: Keys.agentGrants),
            let saved = try? JSONDecoder().decode([String: AgentGrants].self, from: data) {
@@ -640,6 +704,9 @@ final class BrowserSettings: ObservableObject {
         Keys.blockYouTubeAds, Keys.blockPrimeVideoAds, Keys.blockRumbleAds, Keys.blockTrackers, Keys.adBlockExceptions, Keys.showBookmarksBar,
         Keys.assistantChats, Keys.siteSearches, Keys.gpc, Keys.crossSiteTracking, Keys.fingerprinting, Keys.blockAutoplaySound,
         Keys.autoPictureInPicture, Keys.popOutLiveChat,
+        Keys.adBlockLevel, Keys.enabledFilterLists, Keys.cosmeticFiltering,
+        Keys.blockSocialGoogle, Keys.blockSocialFacebook, Keys.blockSocialTwitter, Keys.blockSocialLinkedIn,
+        Keys.stripTrackingParams, Keys.debounceRedirects, Keys.deAmp, Keys.blockDangerousSites,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 
