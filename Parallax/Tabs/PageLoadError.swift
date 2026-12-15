@@ -11,6 +11,9 @@ struct PageLoadError: Equatable {
     var isSecurityError: Bool
     /// Whether a plain retry might help (false for certificate problems).
     var canRetry: Bool
+    /// Set when Parallax stopped the page itself because its site is on a phishing or malware
+    /// list. The error page then offers Go Back and Visit Anyway instead of Try Again.
+    var danger: SiteDanger?
 
     /// Errors that aren't really failures and shouldn't replace the page.
     static func isIgnorable(_ error: Error) -> Bool {
@@ -97,6 +100,25 @@ struct PageLoadError: Equatable {
             message = ns.localizedDescription
             symbol = .triangleAlert
         }
+    }
+
+    /// Settings ▸ Security ▸ Block dangerous sites stopped `url` before it loaded.
+    static func dangerousSite(_ danger: SiteDanger, url: URL) -> PageLoadError {
+        let host = url.host() ?? "This site"
+        let title: String
+        let message: String
+        switch danger {
+        case .phishing:
+            title = "This site may try to steal your information"
+            message = "\(host) is on a public list of phishing sites: pages that pretend to be another site to get your passwords, card numbers or other details. The list comes from OpenPhish, IPThreat and PhishTank. Parallax checked the address on this Mac; it wasn’t sent anywhere."
+        case .malware:
+            title = "This site may harm your Mac"
+            message = "\(host) is on a public list of sites that spread malware: software that can steal your information or damage your Mac. The list comes from abuse.ch’s URLhaus. Parallax checked the address on this Mac; it wasn’t sent anywhere."
+        }
+        var error = PageLoadError(title: title, message: message, symbol: .shieldAlert, failingURL: url,
+                                  code: NSURLErrorCancelled, isSecurityError: true, canRetry: false)
+        error.danger = danger
+        return error
     }
 
     static func webContentCrashed(url: URL?) -> PageLoadError {

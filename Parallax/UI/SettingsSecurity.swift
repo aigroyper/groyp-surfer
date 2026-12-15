@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings ▸ Advanced security measures: opt-in switches that make some sites stop working
-/// in exchange for less exposure. Everything here is off until turned on. Per profile.
+/// Settings ▸ Advanced security measures: the dangerous-site check (on by default), then opt-in
+/// switches that make some sites stop working in exchange for less exposure. Per profile.
 struct SecuritySettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
@@ -15,7 +15,13 @@ struct SecuritySettings: View {
     }
 
     var body: some View {
-        Text("Stricter protections for this profile. Each one can stop parts of some sites from working, so they are all off until you turn them on. When one blocks something, a short message says so.")
+        SettingsCard(title: "Dangerous sites",
+                     footer: "Parallax checks each page you open against two public lists from malware-filter: Phishing Domains (from OpenPhish, IPThreat and PhishTank) and Online Malicious Domains (from abuse.ch’s URLhaus). The lists are downloaded without cookies about every 12 hours and kept on this Mac, so the check works offline and the pages you open aren’t sent anywhere. WebKit’s own fraudulent website warning stays on as well.") {
+            ToggleRow(title: "Block dangerous sites", isOn: $settings.blockDangerousSites,
+                      detail: "A page on a phishing or malware list shows a warning instead of loading. Visit Anyway lets that site through until you quit Parallax.")
+        }
+
+        Text("The protections below are stricter. Each one can stop parts of some sites from working, so they are all off until you turn them on. When one blocks something, a short message says so.")
             .font(theme.ui(TypeScale.footnote))
             .foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
