@@ -4,8 +4,8 @@ import AppKit
 struct BrowserWindowView: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
-    @ObservedObject private var grok = GrokOverlay.shared
-    @ObservedObject private var grokPrefs = GrokOverlayPrefs.shared
+    @ObservedObject private var sidePanel = SidePanel.shared
+    @ObservedObject private var sidePanelPrefs = SidePanelPrefs.shared
     @ObservedObject private var siteMapPrefs = SiteMapPrefs.shared
     /// Below this the assistant column floats over the page instead of pushing it aside.
     static let minimumPageWidth: CGFloat = 480
@@ -29,18 +29,18 @@ struct BrowserWindowView: View {
                         let panelShown = store.assistantPanelOpen && !store.isSettingsVisible && !store.isAssistantPageVisible
                         let panelWidth = AssistantPanel.outerWidth(store.settings)
                         let docked = panelShown && geo.size.width - panelWidth >= Self.minimumPageWidth
-                        // The Grok column sits left of the assistant column, and docks only if the page still fits.
-                        let grokShown = grok.isShown(in: store) && !store.isSettingsVisible && !store.isAssistantPageVisible
-                        let grokWidth = GrokColumn.outerWidth(grokPrefs)
+                        // The side panel sits left of the assistant column, and docks only if the page still fits.
+                        let sidePanelShown = sidePanel.isShown(in: store) && !store.isSettingsVisible && !store.isAssistantPageVisible
+                        let sidePanelWidth = SidePanelColumn.outerWidth(sidePanelPrefs)
                         let assistantRoom = panelShown ? panelWidth : 0
-                        let grokDocked = grokShown && geo.size.width - (docked ? panelWidth : 0) - grokWidth >= Self.minimumPageWidth
+                        let sidePanelDocked = sidePanelShown && geo.size.width - (docked ? panelWidth : 0) - sidePanelWidth >= Self.minimumPageWidth
                         // The Site Map column sits left of both, and docks only if they are docked too and the page still fits.
                         let siteMapShown = store.isSiteMapShown
                         let siteMapWidth = SiteMapColumn.outerWidth(siteMapPrefs)
-                        let grokRoom = grokShown ? grokWidth : 0
-                        let siteMapDocked = siteMapShown && (!panelShown || docked) && (!grokShown || grokDocked)
-                            && geo.size.width - assistantRoom - grokRoom - siteMapWidth >= Self.minimumPageWidth
-                        let pageInset = (docked ? panelWidth : 0) + (grokDocked ? grokWidth : 0) + (siteMapDocked ? siteMapWidth : 0)
+                        let sidePanelRoom = sidePanelShown ? sidePanelWidth : 0
+                        let siteMapDocked = siteMapShown && (!panelShown || docked) && (!sidePanelShown || sidePanelDocked)
+                            && geo.size.width - assistantRoom - sidePanelRoom - siteMapWidth >= Self.minimumPageWidth
+                        let pageInset = (docked ? panelWidth : 0) + (sidePanelDocked ? sidePanelWidth : 0) + (siteMapDocked ? siteMapWidth : 0)
                         ZStack(alignment: .trailing) {
                             SplitPageArea(store: store, focused: tab)
                                 .overlay {
@@ -58,12 +58,12 @@ struct BrowserWindowView: View {
                                 theme.window.frame(width: pageInset)
                             }
                             SiteMapColumn(store: store, prefs: siteMapPrefs, open: siteMapShown,
-                                          available: geo.size.width - assistantRoom - grokRoom)
+                                          available: geo.size.width - assistantRoom - sidePanelRoom)
                                 .shadow(color: .black.opacity(siteMapShown && !siteMapDocked ? 0.35 : 0), radius: 18, x: -4)
-                                .padding(.trailing, assistantRoom + grokRoom)
-                            GrokColumn(overlay: grok, prefs: grokPrefs, open: grokShown,
+                                .padding(.trailing, assistantRoom + sidePanelRoom)
+                            SidePanelColumn(overlay: sidePanel, prefs: sidePanelPrefs, open: sidePanelShown,
                                        available: geo.size.width - assistantRoom)
-                                .shadow(color: .black.opacity(grokShown && !grokDocked ? 0.35 : 0), radius: 18, x: -4)
+                                .shadow(color: .black.opacity(sidePanelShown && !sidePanelDocked ? 0.35 : 0), radius: 18, x: -4)
                                 .padding(.trailing, assistantRoom)
                             AssistantPanel(store: store, tab: tab,
                                            hidden: store.isSettingsVisible || store.isAssistantPageVisible,
@@ -75,7 +75,7 @@ struct BrowserWindowView: View {
                     }
                     .animation(.easeOut(duration: 0.18), value: store.assistantPanelOpen)
                     .animation(.easeOut(duration: 0.18), value: store.isSettingsVisible)
-                    .animation(.easeOut(duration: 0.18), value: grok.isShown(in: store))
+                    .animation(.easeOut(duration: 0.18), value: sidePanel.isShown(in: store))
                     .animation(.easeOut(duration: 0.18), value: store.isSiteMapOpen)
                 }
                 .background(theme.chrome)

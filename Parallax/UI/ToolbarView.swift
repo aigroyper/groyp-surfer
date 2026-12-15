@@ -5,6 +5,7 @@ struct ToolbarView: View {
     @ObservedObject var store: TabStore
     @ObservedObject var tab: BrowserTab
     @ObservedObject var downloads: DownloadManager
+    @ObservedObject private var sidePanel = SidePanelPrefs.shared
 
     private var onPage: Bool { !tab.isStartPage && tab.internalPage == nil }
 
@@ -50,7 +51,9 @@ struct ToolbarView: View {
                 }
             }
             BrowserMenuButton(store: store, tab: tab)
-            GrokButton(store: store)
+            if sidePanel.showButton {
+                SidePanelButton(store: store)
+            }
             AskButton(store: store)
                 .padding(.leading, 2)
         }

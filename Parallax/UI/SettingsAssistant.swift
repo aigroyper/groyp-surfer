@@ -280,7 +280,8 @@ struct AssistantSettings: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                SettingsField(placeholder: "http://127.0.0.1:11434/v1", text: $settings.assistantLocalURL, mono: true)
+                LocalPresetPicker(endpoint: $settings.assistantLocalURL) { panel.checkLocal() }
+                SettingsField(placeholder: BrowserSettings.defaultLocalEndpoint, text: $settings.assistantLocalURL, mono: true)
                 SettingsField(placeholder: "Model name", text: $settings.assistantLocalModel, mono: true)
                 SettingsField(placeholder: "API key, if the server asks", text: $settings.assistantLocalKey, secure: true)
                 if panel.localFound && !panel.status.localModels.isEmpty {

@@ -45,7 +45,7 @@ struct GeneralSettings: View {
             ToggleRow(title: "Block Rumble ads", isOn: $settings.blockRumbleAds)
         }
         AssistantSettings(store: store, panel: store.assistant)
-        GrokOverlaySettings()
+        SidePanelSettings()
         SettingsCard(title: "About") {
             SettingsRow(title: "Version", detail: "Rebuilds Parallax from its source folder, installs it and relaunches.") {
                 HStack(spacing: 12) {

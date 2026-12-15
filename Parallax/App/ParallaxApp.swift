@@ -62,8 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         MainActor.assumeIsolated {
             WebViewFactory.warm()
-            // The Grok overlay's shortcut (⌥Space by default), inside Parallax's windows only.
-            GrokOverlay.shared.start()
+            // The side panel's shortcut (⌥Space by default), inside the app's windows only.
+            SidePanel.shared.start()
             // A page in element fullscreen stays clickable after switching apps and back.
             FullscreenFocus.start()
         }

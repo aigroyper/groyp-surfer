@@ -32,27 +32,24 @@ struct AskButton: View {
     }
 }
 
-/// The Grok column's toggle, just left of Assistant: Grok's mark and "Grok", which turns into
-/// × Grok while the column is open in this window. Right-click for saved bots and chats.
-struct GrokButton: View {
+/// The side panel's toggle, just left of Assistant: a panel icon and the panel's site ("grok.com"),
+/// with × while the panel is open in this window. Right-click for saved pages. Settings can hide it.
+struct SidePanelButton: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
-    @ObservedObject private var grok = GrokOverlay.shared
-    @ObservedObject private var prefs = GrokOverlayPrefs.shared
+    @ObservedObject private var panel = SidePanel.shared
+    @ObservedObject private var prefs = SidePanelPrefs.shared
     @State private var hovering = false
 
-    private var open: Bool { grok.isShown(in: store) }
+    private var open: Bool { panel.isShown(in: store) }
 
     var body: some View {
-        Button { grok.toggle(in: store) } label: {
+        Button { panel.toggle(in: store) } label: {
             HStack(spacing: 6) {
-                if open {
-                    Icon(.x, size: 15)
-                } else {
-                    Image("GrokMark").resizable().renderingMode(.template).scaledToFit().frame(width: 14, height: 14)
-                }
-                Text("Grok")
+                Icon(open ? .x : .panelRight, size: 15)
+                Text(prefs.siteLabel)
                     .font(theme.ui(TypeScale.body, .semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(open || hovering ? theme.text : theme.textSecondary)
             .padding(.horizontal, 10)
@@ -62,36 +59,42 @@ struct GrokButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(open ? "Close Grok (\(prefs.hotKey.label))" : "Open Grok (\(prefs.hotKey.label)). Right-click for saved bots.")
+        .help(Self.help(open: open, site: prefs.siteLabel, shortcut: prefs.enabled ? prefs.hotKey.label : nil))
         .fixedSize()
-        .accessibilityLabel(open ? "Close Grok" : "Grok")
+        .accessibilityLabel(open ? "Close side panel, \(prefs.siteLabel)" : "Side panel, \(prefs.siteLabel)")
         .animation(.easeOut(duration: 0.12), value: hovering)
         .contextMenu { menu }
     }
 
-    /// Saved bots and chats, and what the removed header used to hold.
+    static func help(open: Bool, site: String, shortcut: String?) -> String {
+        let key = shortcut.map { " (\($0))" } ?? ""
+        return open ? "Close the side panel\(key)" : "Open \(site) in the side panel\(key). Right-click for saved pages."
+    }
+
+    /// Saved pages, and what the removed header used to hold.
     @ViewBuilder private var menu: some View {
-        ForEach(prefs.bots) { bot in
+        let saved = prefs.siteBots
+        ForEach(saved) { bot in
             Button(bot.name) {
-                if !open { grok.show(in: store) }
-                grok.open(bot.url)
+                if !open { panel.show(in: store) }
+                panel.open(bot.url)
             }
         }
-        if !prefs.bots.isEmpty { Divider() }
-        Button("Save This Chat") { grok.saveCurrent() }
-            .disabled(grok.pageURL == nil || prefs.isSaved(grok.pageURL))
-        Button("New Chat") {
-            if !open { grok.show(in: store) }
-            grok.newChat()
+        if !saved.isEmpty { Divider() }
+        Button("Save This Page") { panel.saveCurrent() }
+            .disabled(panel.pageURL == nil || prefs.isSaved(panel.pageURL) || !prefs.isOnSite(panel.pageURL))
+        Button("Go to \(prefs.siteLabel)") {
+            if !open { panel.show(in: store) }
+            panel.goHome()
         }
-        Button("Add Page Link to Chat") {
-            if !open { grok.show(in: store) }
-            grok.add(.link, from: store)
+        Button("Add Page Link to Side Panel") {
+            if !open { panel.show(in: store) }
+            panel.add(.link, from: store)
         }
         .disabled(store.selectedTab?.url == nil)
         Divider()
-        Button("Open Grok in a Tab") { grok.openInTab() }
-            .disabled(grok.pageURL == nil)
-        Button("Grok Settings…") { store.showSettings(.general) }
+        Button("Open Side Panel Page in a Tab") { panel.openInTab() }
+            .disabled(panel.pageURL == nil)
+        Button("Side Panel Settings…") { store.showSettings(.general) }
     }
 }

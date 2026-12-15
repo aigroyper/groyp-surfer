@@ -17,6 +17,9 @@ import WebKit
 ///   appearance:<system|light|dark> | grokbar:<on|off> | addshortcut:<address> | rmshortcut:<id>
 ///   shortcuteditor     – open the New Tab page's "Add shortcut" dialog
 ///   panel:<on|off>     – open or close the assistant column
+///   sidepanel:<show|hide|toggle> | sidepanelsite:<address> | sidepanelbutton:<on|off> | sidepanelstate
+///                      – the side panel website column: show it, set its site / toolbar button (saved), log it
+///   localpresets       – log which local model presets (Ollama, LM Studio, llama.cpp) answer
 ///   browsermenu:<page> – open the ⋮ menu at main|profiles|tabs|history|more|find|share|help|bookmarks
 ///   menu:<plus|models|sessions|off> – open one of the assistant column's menus
 ///   attach:<path>      – attach a file to the assistant composer
@@ -121,6 +124,22 @@ enum DebugAutomation {
                     }
                 case "grokbar": store.settings.showAssistantPrompt = arg != "off"
                 case "panel": store.setAssistantPanelOpen(arg != "off")
+                case "sidepanel":
+                    switch arg {
+                    case "hide": SidePanel.shared.hide()
+                    case "toggle": SidePanel.shared.toggle(in: store)
+                    default: SidePanel.shared.show(in: store)
+                    }
+                case "sidepanelsite":
+                    log("  set: \(SidePanelPrefs.shared.setSite(arg))")
+                case "sidepanelbutton": SidePanelPrefs.shared.showButton = arg != "off"
+                case "sidepanelstate":
+                    let prefs = SidePanelPrefs.shared, panel = SidePanel.shared
+                    log("  site=\(prefs.siteURL.absoluteString) label=\(prefs.siteLabel) button=\(prefs.showButton) shown=\(panel.isShown(in: store)) page=\(panel.pageURL?.absoluteString ?? "-")")
+                case "localpresets":
+                    for preset in LocalModelPreset.allCases {
+                        log("  \(preset.name) \(preset.endpoint): \(await LocalPresetProbe.answers(preset.endpoint) ? "answering" : "no answer")")
+                    }
                 case "mode": store.assistant.mode = AssistantMode(rawValue: arg) ?? .search
                 case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : arg == "tor" ? .tor : store.profile)
                 case "sitemap": store.showSiteMap()

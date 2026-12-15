@@ -302,7 +302,8 @@ final class BrowserSettings: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(autofillAddresses), forKey: Keys.autofillAddresses) }
     }
 
-    /// Engine for address-bar searches and “Search the Web for…”.
+    /// Engine for address-bar searches and “Search the Web for…”. Stored only when the person picks
+    /// one (didSet does not run in init), so a profile that never picked follows `SearchEngine.default`.
     @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
     /// Light, dark, or follow macOS. Per profile: each window follows its own profile's choice.
     @Published var appearance: AppAppearance { didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) } }

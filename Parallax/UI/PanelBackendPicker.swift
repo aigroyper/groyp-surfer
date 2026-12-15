@@ -132,7 +132,8 @@ struct PanelBackendPicker: View {
                     .buttonStyle(PanelPillStyle(filled: panel.localReady))
                     .disabled(!panel.localReady)
             }
-            localField("http://127.0.0.1:11434/v1", text: $settings.assistantLocalURL, mono: true)
+            LocalPresetPicker(endpoint: $settings.assistantLocalURL) { panel.checkLocal() }
+            localField(BrowserSettings.defaultLocalEndpoint, text: $settings.assistantLocalURL, mono: true)
             localField("Model name", text: $settings.assistantLocalModel, mono: true)
             localField("API key, if the server asks", text: $settings.assistantLocalKey, secure: true)
             if panel.localFound && !panel.status.localModels.isEmpty {

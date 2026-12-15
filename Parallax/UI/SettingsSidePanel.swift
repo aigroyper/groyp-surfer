@@ -1,17 +1,36 @@
 import SwiftUI
 import AppKit
 
-/// Settings ▸ General: the Grok overlay's shortcut and its saved bots and chats.
-struct GrokOverlaySettings: View {
-    @ObservedObject var prefs: GrokOverlayPrefs = .shared
+/// Settings ▸ General: the side panel's website, its toolbar button, its shortcut and its saved pages.
+struct SidePanelSettings: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var prefs: SidePanelPrefs = .shared
     @State private var recording = false
+    @State private var siteDraft = ""
+    @State private var siteProblem = false
 
     var body: some View {
-        SettingsCard(title: "Grok",
-                     footer: "The Grok button and its shortcut open a Grok column beside the page in the Parallax window you're in, left of the assistant column when that's open. It shows grok.com in your default profile, signed in as in a tab, so your companions, bots, chats and voice mode are all there. grok.com may use the microphone there without asking (unless Advanced security measures blocks it); a voice chat keeps going while the column is hidden, until you end it. Esc hides it. Right-click the button for saved bots, a new chat, or to add the page's link. It opens on the last chat you had. Drag its left edge to resize it.") {
-            ToggleRow(title: "Open Grok with a shortcut", isOn: $prefs.enabled)
+        SettingsCard(title: "Side panel",
+                     footer: "The side panel button and its shortcut open a website in a column beside the page in the window you're in, left of the assistant column when that's open. It uses your default profile, signed in as in a tab, so the site's chats and voice mode are there. That site may use the microphone without asking (unless Advanced security measures blocks it); a voice chat keeps going while the panel is hidden, until you end it. Pages of the same site and sign-in pages stay in the panel; links to other sites open in a tab. Esc hides it. Right-click the button for saved pages or to add the page's link. It opens on the last page you had. Drag its left edge to resize it.") {
+            SettingsRow(title: "Website", detail: siteProblem ? "Type a web address, such as chatgpt.com or https://grok.com." : "Shows as \(prefs.siteLabel) on the button.") {
+                HStack(spacing: 8) {
+                    SettingsField(placeholder: SidePanelSite.defaultURL.absoluteString, text: $siteDraft, mono: true, onSubmit: applySite)
+                        .frame(width: 230)
+                    Button("Set", action: applySite)
+                        .buttonStyle(SettingsButtonStyle())
+                        .disabled(SidePanelSite.url(from: siteDraft) == nil || SidePanelSite.url(from: siteDraft) == prefs.siteURL)
+                    if prefs.siteURL != SidePanelSite.defaultURL {
+                        Button("Reset") { prefs.setSite(SidePanelSite.defaultURL.absoluteString) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+            }
             RowDivider()
-            SettingsRow(title: "Shortcut", detail: recording ? "Press the keys, with ⌘, ⌥ or ⌃. Esc cancels." : "Works while a Parallax window is in front.") {
+            ToggleRow(title: "Show the side panel button in the toolbar", isOn: $prefs.showButton)
+            RowDivider()
+            ToggleRow(title: "Open the side panel with a shortcut", isOn: $prefs.enabled)
+            RowDivider()
+            SettingsRow(title: "Shortcut", detail: recording ? "Press the keys, with ⌘, ⌥ or ⌃. Esc cancels." : "Works while one of the app's windows is in front.") {
                 HStack(spacing: 8) {
                     HotKeyRecorder(hotKey: $prefs.hotKey, recording: $recording)
                     if prefs.hotKey != .standard {
@@ -21,12 +40,12 @@ struct GrokOverlaySettings: View {
             }
             .disabled(!prefs.enabled)
             RowDivider()
-            SettingsRow(title: "Open the Grok column now") {
-                Button("Open") { GrokOverlay.shared.toggle(in: nil) }
+            SettingsRow(title: "Open the side panel now") {
+                Button("Open") { SidePanel.shared.toggle(in: nil) }
             }
             RowDivider()
             if prefs.bots.isEmpty {
-                EmptyRow(text: "No saved bots yet. Right-click the Grok button in the toolbar and choose Save This Chat.")
+                EmptyRow(text: "No saved pages yet. Right-click the side panel button in the toolbar and choose Save This Page.")
             } else {
                 ForEach(prefs.bots) { bot in
                     BotRow(bot: bot, prefs: prefs)
@@ -34,15 +53,23 @@ struct GrokOverlaySettings: View {
                 }
             }
         }
+        .onAppear { siteDraft = prefs.siteURL.absoluteString }
+        .onChange(of: prefs.siteURL) { _, url in siteDraft = url.absoluteString }
+        .onChange(of: siteDraft) { _, _ in siteProblem = false }
+    }
+
+    private func applySite() {
+        siteProblem = !prefs.setSite(siteDraft)
+        if !siteProblem { siteDraft = prefs.siteURL.absoluteString }
     }
 
     private struct BotRow: View {
         @Environment(\.theme) private var theme
-        let bot: GrokBot
-        @ObservedObject var prefs: GrokOverlayPrefs
+        let bot: SidePanelPage
+        @ObservedObject var prefs: SidePanelPrefs
         @State private var name: String
 
-        init(bot: GrokBot, prefs: GrokOverlayPrefs) {
+        init(bot: SidePanelPage, prefs: SidePanelPrefs) {
             self.bot = bot
             self.prefs = prefs
             _name = State(initialValue: bot.name)
@@ -76,8 +103,8 @@ struct GrokOverlaySettings: View {
     }
 }
 
-/// Click, then press a shortcut. The overlay's own shortcut is off while recording, so pressing it
-/// again records it instead of opening the overlay.
+/// Click, then press a shortcut. The panel's own shortcut is off while recording, so pressing it
+/// again records it instead of opening the panel.
 private struct HotKeyRecorder: View {
     @Environment(\.theme) private var theme
     @Binding var hotKey: OverlayHotKey
@@ -96,7 +123,7 @@ private struct HotKeyRecorder: View {
 
     private func start() {
         recording = true
-        GrokOverlay.shared.pauseHotKey(true)
+        SidePanel.shared.pauseHotKey(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 {
                 stop()
@@ -114,7 +141,7 @@ private struct HotKeyRecorder: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if recording { GrokOverlay.shared.pauseHotKey(false) }
+        if recording { SidePanel.shared.pauseHotKey(false) }
         recording = false
     }
 }

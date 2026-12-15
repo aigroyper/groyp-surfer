@@ -46,8 +46,10 @@ final class SecurityHardeningTests: XCTestCase {
 
     func testWebSearchBuildsAResultsURL() {
         let url = WebSearch.url(for: "  cats & dogs  ")
-        XCTAssertEqual(url?.host(), "duckduckgo.com")
+        XCTAssertEqual(url?.host(), "www.perplexity.ai", "Perplexity is the default engine")
         XCTAssertTrue(url?.query?.contains("cats") == true)
+        let duck = WebSearch.url(for: "  cats & dogs  ", engine: .duckDuckGo)
+        XCTAssertEqual(duck?.host(), "duckduckgo.com")
         let google = WebSearch.url(for: "  cats & dogs  ", engine: .google)
         XCTAssertEqual(google?.host(), "www.google.com")
         XCTAssertTrue(google?.query?.contains("cats") == true)
