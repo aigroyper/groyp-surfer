@@ -120,6 +120,18 @@ final class TorLauncher: ObservableObject {
         return URLSession(configuration: config)
     }
 
+    /// `base` sent through tor on the same circuits as `store` (its SOCKS user name), so a fetch
+    /// Parallax makes for a Tor window looks like that window. Used by Site Map. A store that
+    /// isn't a Tor store gets a circuit of its own.
+    func routeThroughTor(_ base: URLSessionConfiguration, like store: WKWebsiteDataStore?) -> URLSessionConfiguration {
+        let isolation = store.flatMap { objc_getAssociatedObject($0, &Self.isolationKey) as? String } ?? UUID().uuidString
+        base.proxyConfigurations = [Self.proxy(port: ensurePort(), isolation: isolation)]
+        return base
+    }
+
+    /// The SOCKS port tor is (or will be) told to listen on. Changes only if another program took it.
+    var currentPort: Int { ensurePort() }
+
     private func ensurePort() -> Int {
         if socksPort == 0 { socksPort = Self.freeLoopbackPort() ?? 9 }
         return socksPort

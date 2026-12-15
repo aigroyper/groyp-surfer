@@ -22,8 +22,28 @@ enum SiteMapNetwork {
     /// around Tor. Whatever it returns must stay cookie-less and credential-less, like `cookieless`.
     @MainActor
     static func urlSession(for store: TabStore?) -> URLSession {
-        // Every window uses the plain cookie-less session for now; Tor windows hook in here.
-        cookieless
+        guard let store, store.isTor else { return cookieless }
+        // A Tor window: through tor on that window's circuits. Like its web views, it fails
+        // instead of going direct while tor isn't listening. Kept per window, and made again
+        // if tor had to move to another port.
+        let port = TorLauncher.shared.currentPort
+        if let cached = torSessions.object(forKey: store), cached.port == port { return cached.session }
+        torSessions.object(forKey: store)?.session.finishTasksAndInvalidate()
+        let config = TorLauncher.shared.routeThroughTor(cookielessConfiguration(), like: store.dataStore)
+        let entry = TorSession(port: port, session: URLSession(configuration: config))
+        torSessions.setObject(entry, forKey: store)
+        return entry.session
+    }
+
+    /// Tor windows' Site Map sessions. Held weakly by window, so a new window never inherits a
+    /// closed one's circuits.
+    @MainActor private static let torSessions = NSMapTable<TabStore, TorSession>.weakToStrongObjects()
+
+    private final class TorSession {
+        let port: Int
+        let session: URLSession
+        init(port: Int, session: URLSession) { self.port = port; self.session = session }
+        deinit { session.finishTasksAndInvalidate() }
     }
 
     /// Ephemeral, and told explicitly to keep and send nothing: no cookies, no credentials, no cache.
