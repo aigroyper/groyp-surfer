@@ -94,7 +94,7 @@ final class AppModel: ObservableObject {
         ProfileStore.current = profiles
         for context in contexts { self.contexts[context.profile] = context }
         if restore, let document {
-            pending = document.windows.filter { $0.profile != BrowserProfile.private.rawValue && !$0.tabs.isEmpty }
+            pending = document.windows.filter { !(BrowserProfile(rawValue: $0.profile)?.isPrivate ?? false) && !$0.tabs.isEmpty }
         }
     }
 
@@ -225,11 +225,11 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    /// Tabs move only between windows of one profile. Each private window is its own session,
-    /// so a private tab joins only the window that shares its data store.
+    /// Tabs move only between windows of one profile. Each private or Tor window is its own
+    /// session, so its tab joins only the window that shares its data store.
     static func canMerge(_ source: TabStore, into target: TabStore) -> Bool {
         guard source.profile == target.profile else { return false }
-        return source.profile != .private || source.dataStore === target.dataStore
+        return !source.profile.isPrivate || source.dataStore === target.dataStore
     }
 
     @discardableResult
@@ -427,6 +427,8 @@ final class AppModel: ObservableObject {
                        adopting: BrowserTab? = nil, dataStore: WKWebsiteDataStore? = nil,
                        owner: BrowserProfile? = nil) -> TabStore {
         let profile = profiles.resolve(profile)
+        // A Tor window connects as it opens; its pages wait until Tor is ready.
+        if profile.isTor { TorLauncher.shared.start() }
         let ownerProfile = profile.isPrivate
             ? profiles.resolve(owner ?? keyStore?.ownerProfile ?? profiles.defaultProfile)
             : profile
@@ -553,6 +555,7 @@ final class AppModel: ObservableObject {
     /// The title macOS shows for a window: in the Window menu and Mission Control.
     static func windowTitle(for store: TabStore) -> String {
         if let name = store.windowName, !name.isEmpty { return name }
+        if store.profile.isTor { return "Parallax — Tor" }
         if store.profile.isPrivate { return "Parallax — Private" }
         let multiple = (ProfileStore.current?.profiles.count ?? 1) > 1
         return multiple ? "Parallax — \(store.profile.label)" : "Parallax"

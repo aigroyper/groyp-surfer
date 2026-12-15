@@ -119,7 +119,7 @@ enum DebugAutomation {
                 case "grokbar": store.settings.showAssistantPrompt = arg != "off"
                 case "panel": store.setAssistantPanelOpen(arg != "off")
                 case "mode": store.assistant.mode = AssistantMode(rawValue: arg) ?? .search
-                case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : store.profile)
+                case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : arg == "tor" ? .tor : store.profile)
                 case "windows":
                     for (i, s) in (store.app?.stores ?? [store]).enumerated() {
                         log("window \(i) \(s.profile.rawValue) panel=\(s.assistantPanelOpen ? "open" : "closed") draft=\(s.assistant.draft.debugDescription)")

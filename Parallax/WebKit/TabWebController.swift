@@ -95,6 +95,13 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let url = navigationAction.request.url else { return .cancel }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
+        // A Tor window loads nothing from the network until Tor is connected. The page waits and
+        // opens by itself once it is (see TorWindow). The proxy would refuse it anyway.
+        if host?.profile.isTor == true, !TorLauncher.shared.isReady, TorWindow.needsTor(url) {
+            if isMainFrame, let tab, let store = host as? TabStore { store.torWindow?.hold(url, in: tab) }
+            return .cancel
+        }
+
         // A swipe or menu Back that would reveal the page hidden under the new tab shows the new tab.
         if navigationAction.navigationType == .backForward, isMainFrame,
            tab?.coversInsteadOfGoingBack(to: url) == true {
@@ -389,6 +396,9 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         guard let host else { decisionHandler(.deny); return }
+        // Tor windows never share the camera or microphone: video and voice calls are WebRTC,
+        // which is off there, and a device's picture or sound can identify the person.
+        if host.profile.isTor { decisionHandler(.deny); return }
         if host.security.blockDeviceAccess {
             let what = type == .camera ? "the camera" : (type == .microphone ? "the microphone" : "the camera and microphone")
             host.noteSecurityBlock(.deviceAccess(what, site: Self.describe(origin)))
@@ -444,7 +454,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, requestDisplayCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, withSystemAudio: Bool,
                  decisionHandler: @escaping (Int) -> Void) {
-        guard let host else { decisionHandler(ScreenSharing.Decision.deny.rawValue); return }
+        guard let host, !host.profile.isTor else { decisionHandler(ScreenSharing.Decision.deny.rawValue); return }
         let site = Self.describe(origin)
         if host.security.blockDeviceAccess {
             host.noteSecurityBlock(.deviceAccess("your screen", site: site))
@@ -467,7 +477,8 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @available(macOS 27.0, *)
     func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        guard let host else { decisionHandler(.deny); return }
+        // Tor windows never give out the Mac's location: it would undo hiding the IP address.
+        guard let host, !host.profile.isTor else { decisionHandler(.deny); return }
         let key = SiteHost.stripWWW(origin.host)
         let site = Self.describe(origin)
         if host.security.blockDeviceAccess {
@@ -598,7 +609,8 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func askToOpenExternally(_ url: URL, from page: URL?) {
         guard let host, !externalPromptShowing else { return }
-        if host.security.blockExternalApps {
+        // Another app would open the link with its own connection, outside Tor.
+        if host.security.blockExternalApps || host.profile.isTor {
             host.noteSecurityBlock(.externalApp(url.scheme ?? "app"))
             return
         }

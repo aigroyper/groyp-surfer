@@ -84,6 +84,7 @@
 				NG0000000000000000000060 /* Sources */,
 				NG0000000000000000000050 /* Frameworks */,
 				NG0000000000000000000070 /* Resources */,
+				NG0000000000000000000072 /* Bundle Tor */,
 			);
 			buildRules = (
 			);
@@ -174,6 +175,32 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		NG0000000000000000000072 /* Bundle Tor */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 0;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/scripts/bundle-tor.sh",
+				"$(PROJECT_DIR)/Config/ParallaxTor.entitlements",
+			);
+			name = "Bundle Tor";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ParallaxTor/tor",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "# Tor for Private windows with Tor. See the script for why each step is there.\n\"$PROJECT_DIR/scripts/bundle-tor.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		NG0000000000000000000060 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -260,6 +287,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
@@ -297,6 +325,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;

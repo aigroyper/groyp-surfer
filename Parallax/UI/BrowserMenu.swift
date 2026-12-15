@@ -159,6 +159,7 @@ struct BrowserMenuPanel: View {
             if let app {
                 item("New Window", .appWindow, "⌘N") { app.openWindow(profile: store.profile) }
                 item("New Private Window", .eyeOff, "⇧⌘N") { app.openWindow(profile: .private) }
+                item("New Private Window with Tor", .globe, "⌥⇧⌘N") { app.openWindow(profile: .tor) }
             }
         }
         section(divider: false) {

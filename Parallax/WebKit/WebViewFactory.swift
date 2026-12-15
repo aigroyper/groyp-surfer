@@ -74,6 +74,8 @@ enum WebViewFactory {
             config.upgradeKnownHostsToHTTPS = true
         }
         config.allowsAirPlayForMediaPlayback = true
+        // Tor windows: no WebRTC, Safe Browsing or AirPlay, which would go around the proxy.
+        if TorLauncher.shared.isTorStore(config.websiteDataStore) { TorWindow.harden(config) }
         return config
     }
 
@@ -86,6 +88,8 @@ enum WebViewFactory {
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         MediaAutoplay.allowAudiblePlayback(configuration)
         WebCapability.enable(configuration)
+        let tor = TorLauncher.shared.isTorStore(configuration.websiteDataStore)
+        if tor { TorWindow.harden(configuration) }
         // The subclass rewrites WebKit's right-click menu into Chrome's (see PageContextMenu).
         let wv = ParallaxWebView(frame: .zero, configuration: configuration)
         wv.allowsBackForwardNavigationGestures = true
@@ -93,6 +97,7 @@ enum WebViewFactory {
         wv.allowsLinkPreview = true
         // Developer tools are always available, as in Chrome (View ▸ Developer, Inspect).
         if #available(macOS 13.3, *) { wv.isInspectable = true }
+        if tor { TorWindow.harden(wv) }
         return wv
     }
 }
@@ -112,12 +117,13 @@ enum WebCapability {
         setFlag("_setScreenCaptureEnabled:", on: configuration.preferences)
     }
 
-    private static func setFlag(_ selector: String, on object: NSObject) {
+    /// Sets a private WebKit switch, if this WebKit has it.
+    static func setFlag(_ selector: String, _ value: Bool = true, on object: NSObject) {
         let sel = NSSelectorFromString(selector)
         guard let method = class_getInstanceMethod(object_getClass(object), sel) else { return }
         let function = unsafeBitCast(
             method_getImplementation(method),
             to: (@convention(c) (AnyObject, Selector, Bool) -> Void).self)
-        function(object, sel, true)
+        function(object, sel, value)
     }
 }

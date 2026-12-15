@@ -105,6 +105,8 @@ final class GrokOverlay: NSObject, ObservableObject, WKUIDelegate, WKNavigationD
     }
 
     func show(in store: TabStore) {
+        // Grok's card connects without Tor and would be handed the page's address.
+        guard !store.isTor else { TorWindow.noteUnavailable("Grok", in: store); return }
         captureContext(from: store)
         ensureWebView()
         shownIn = store
@@ -203,6 +205,7 @@ final class GrokOverlay: NSObject, ObservableObject, WKUIDelegate, WKNavigationD
 
     /// Types `store`'s current page link (or its highlighted text) into Grok's message box, without sending it.
     func add(_ addition: Addition, from store: TabStore) {
+        guard !store.isTor else { TorWindow.noteUnavailable("Grok", in: store); return }
         captureContext(from: store)
         guard let context else { return }
         let text: String

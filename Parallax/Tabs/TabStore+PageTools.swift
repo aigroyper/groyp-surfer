@@ -58,7 +58,9 @@ extension TabStore {
                 }
             }
         }
-        guard let pageURL, ["http", "https"].contains(pageURL.scheme?.lowercased() ?? "") else { fallback(); return }
+        // A Tor window shows the copy WebKit holds: requesting the page again would go out
+        // directly, with the Tor session's cookies.
+        guard !isTor, let pageURL, ["http", "https"].contains(pageURL.scheme?.lowercased() ?? "") else { fallback(); return }
         let webView = tab.webView
         webView.evaluateJavaScript("navigator.userAgent") { agent, _ in
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in

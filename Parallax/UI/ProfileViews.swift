@@ -48,7 +48,7 @@ struct ProfileMenuHeader: View {
                         .font(theme.ui(TypeScale.body, .medium))
                         .foregroundStyle(theme.text)
                         .lineLimit(1)
-                    Text(store.profile.isPrivate ? "Private window" : "Local profile")
+                    Text(store.profile.isTor ? "Private window with Tor" : store.profile.isPrivate ? "Private window" : "Local profile")
                         .font(theme.ui(TypeScale.caption))
                         .foregroundStyle(theme.textTertiary)
                 }

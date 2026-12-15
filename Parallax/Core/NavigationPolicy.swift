@@ -46,10 +46,12 @@ enum NavigationPolicy {
         return parts.url
     }
 
-    /// localhost, `*.localhost`, `*.local`, and IP literals may stay on HTTP.
+    /// localhost, `*.localhost`, `*.local`, and IP literals may stay on HTTP. So may onion
+    /// services: Tor encrypts the whole way to them, and most don't offer HTTPS.
     static func allowsPlainHTTP(_ host: String) -> Bool {
         let host = host.lowercased()
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
+        if host.hasSuffix(".onion") { return true }
         if host.contains(":") { return true }
         let parts = host.split(separator: ".")
         guard parts.count == 4 else { return false }

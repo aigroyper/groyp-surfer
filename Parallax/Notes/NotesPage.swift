@@ -18,7 +18,7 @@ enum NoteEditors {
             entry.controller.store = store
             return entry.controller
         }
-        let controller = NoteEditorController()
+        let controller = NoteEditorController(dataStore: store.isTor ? store.dataStore : nil)
         controller.store = store
         entries[key] = Entry(tab: tab, controller: controller)
         return controller

@@ -29,6 +29,8 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("n", modifiers: .command)
             Button("New Private Window") { app.openWindow(profile: .private) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Private Window with Tor") { app.openWindow(profile: .tor) }
+                .keyboardShortcut("n", modifiers: [.command, .shift, .option])
             Menu("New Window in Profile") {
                 ForEach(app.profiles.profiles) { info in
                     Button(info.name) { app.openWindow(profile: info.id) }
