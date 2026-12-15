@@ -269,6 +269,8 @@ final class BrowserSettings: ObservableObject {
     @Published var keepAwakeSites: [String] { didSet { shared.set(keepAwakeSites, forKey: Keys.keepAwakeSites); sync(\.keepAwakeSites) } }
     /// Warn when one tab is using a lot of memory.
     @Published var memoryWarnings: Bool { didSet { shared.set(memoryWarnings, forKey: Keys.memoryWarnings); sync(\.memoryWarnings) } }
+    /// Chrome's discard ring: a sleeping tab's icon gets a dashed ring.
+    @Published var sleepingTabRing: Bool { didSet { shared.set(sleepingTabRing, forKey: Keys.sleepingTabRing); sync(\.sleepingTabRing) } }
     static let sleepChoices = [0, 15, 30, 60, 120, 240]
     /// Reader text size in points.
     @Published var readerFontSize: Int { didSet { defaults.set(readerFontSize, forKey: Keys.readerFontSize) } }
@@ -424,6 +426,7 @@ final class BrowserSettings: ObservableObject {
         static let sleepTabsAfter = "settings.performance.sleepTabsAfterMinutes"
         static let keepAwakeSites = "settings.performance.keepAwakeSites"
         static let memoryWarnings = "settings.performance.memoryWarnings"
+        static let sleepingTabRing = "settings.performance.sleepingTabRing"
         static let readerFontSize = "settings.reader.fontSize"
         /// Old single list shared by every profile. Migrated into `agentGrants`.
         static let allowedHosts = "settings.agent.allowedHosts"
@@ -465,6 +468,7 @@ final class BrowserSettings: ObservableObject {
         sleepTabsAfterMinutes = shared.object(forKey: Keys.sleepTabsAfter) as? Int ?? 60
         keepAwakeSites = shared.stringArray(forKey: Keys.keepAwakeSites) ?? []
         memoryWarnings = sharedBool(Keys.memoryWarnings, true)
+        sleepingTabRing = sharedBool(Keys.sleepingTabRing, true)
         readerFontSize = min(30, max(14, defaults.object(forKey: Keys.readerFontSize) as? Int ?? 19))
         showBookmarksBar = bool(Keys.showBookmarksBar, true)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .dark

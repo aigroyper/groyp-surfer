@@ -46,6 +46,83 @@ final class AppModel: ObservableObject {
     private var memoryTimer: Timer?
     /// Pages already warned about, so one heavy page gets one notice.
     private var memoryWarned = Set<String>()
+    /// The memory pressure macOS reported last.
+    private(set) var memoryPressureLevel: MemorySaver.Pressure = .normal
+    /// While memory is critically short, sleeps one more tab every few seconds.
+    private var criticalMemoryTimer: Timer?
+    /// When the last low-memory offer was shown (`offerToSleepHeavyTabs`).
+    private var lastMemoryOffer: Date?
+
+    /// Chrome's urgent discarding. A memory warning offers to sleep the heaviest background tabs
+    /// (when memory warnings are on) and sleeps nothing by itself. Critical pressure sleeps one
+    /// background tab, the one unused longest, then one more every few seconds until it eases.
+    func memoryPressureChanged(_ level: MemorySaver.Pressure, now: Date = Date()) {
+        memoryPressureLevel = level
+        criticalMemoryTimer?.invalidate()
+        criticalMemoryTimer = nil
+        switch level {
+        case .normal:
+            break
+        case .warning:
+            offerToSleepHeavyTabs(now: now)
+        case .critical:
+            sleepOneTabForLowMemory(now: now)
+            criticalMemoryTimer = Timer.scheduledTimer(withTimeInterval: MemorySaver.criticalInterval, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self, self.memoryPressureLevel == .critical else { return timer.invalidate() }
+                    self.sleepOneTabForLowMemory()
+                }
+            }
+        }
+    }
+
+    /// Sleeps the background tab, in any window, that was used longest ago, when that was at least
+    /// 10 minutes ago. "Never" in Settings ▸ Performance keeps every tab loaded, even now.
+    @discardableResult
+    func sleepOneTabForLowMemory(now: Date = Date()) -> Bool {
+        guard settings.sleepTabsAfterMinutes > 0 else { return false }
+        var owners: [UUID: (tab: BrowserTab, store: TabStore)] = [:]
+        for store in stores {
+            for tab in store.memorySaverCandidates() { owners[tab.id] = (tab, store) }
+        }
+        let candidates = owners.values.map { MemorySaver.Candidate(id: $0.tab.id, lastActiveAt: $0.tab.lastActiveAt) }
+        guard let id = MemorySaver.pressureVictim(candidates, now: now), let owner = owners[id],
+              owner.tab.sleep() else { return false }
+        owner.store.scheduleSave()
+        return true
+    }
+
+    /// Chrome's performance alert for memory: the window in use offers to sleep the background tabs
+    /// that hold the most memory. At most once every 15 minutes, and only when it would free a lot.
+    func offerToSleepHeavyTabs(now: Date = Date()) {
+        guard settings.memoryWarnings else { return }
+        if let last = lastMemoryOffer, now.timeIntervalSince(last) < MemorySaver.offerInterval { return }
+        var sizes: [(id: UUID, bytes: UInt64)] = []
+        for store in stores {
+            for tab in store.memorySaverCandidates() {
+                if let bytes = TabMemory.footprint(of: tab) { sizes.append((tab.id, bytes)) }
+            }
+        }
+        guard let offer = MemorySaver.offer(sizes), let window = keyStore ?? stores.first else { return }
+        lastMemoryOffer = now
+        let count = offer.ids.count
+        let ids = offer.ids
+        window.post(Notice(text: "Memory is running low. \(count == 1 ? "A background tab is" : "\(count) background tabs are") using \(TabMemory.format(offer.bytes)).",
+                           symbol: .memoryStick, kind: .info,
+                           actionTitle: count == 1 ? "Sleep Tab" : "Sleep Tabs",
+                           action: { [weak self] in self?.sleepTabs(ids) }))
+    }
+
+    /// Sleeps these tabs wherever they are, unless they've since come on screen or started playing.
+    func sleepTabs(_ ids: [UUID]) {
+        for store in stores {
+            var slept = false
+            for tab in store.tabs where ids.contains(tab.id) && !store.isShowing(tab) && store.mayAutoSleep(tab) {
+                if tab.sleep() { slept = true }
+            }
+            if slept { store.scheduleSave() }
+        }
+    }
 
     /// Chrome's high memory notice: one tab above `TabMemory.warningBytes` gets a notice in its
     /// window, with a button to sleep it when it is in the background or reload it when it is not.
@@ -572,12 +649,12 @@ final class AppModel: ObservableObject {
                 for store in self?.stores ?? [] { store.sampleVisibleAudio() }
             }
         }
-        // When macOS runs short of memory, background tabs sleep at once, as Chrome's Memory Saver does.
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressure.setEventHandler { [weak self] in
+        // Low memory, as Chrome handles it: see `MemorySaver` and `memoryPressureChanged`.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self, weak pressure] in
             MainActor.assumeIsolated {
-                guard let self, self.settings.sleepTabsAfterMinutes > 0 else { return }
-                for store in self.stores { store.sleepIdleTabs(force: true) }
+                guard let self, let pressure else { return }
+                self.memoryPressureChanged(MemorySaver.pressure(pressure.data))
             }
         }
         pressure.activate()

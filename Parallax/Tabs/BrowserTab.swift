@@ -73,6 +73,11 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var isAsleep = false
     /// When this tab was last the selected one. Idle tabs go to sleep after a while.
     var lastActiveAt = Date()
+    /// The person typed into a field on this page and hasn't sent it (`FormEdits`). Memory Saver
+    /// leaves such a tab loaded. Cleared when the page changes.
+    var hasFormEdits = false
+    /// About how much memory the page held when it went to sleep, for the notice when it wakes.
+    var freedBytes: UInt64?
     /// A picture of the page taken when the tab was last on screen, for the tab hover card.
     @Published var previewImage: NSImage?
 
@@ -449,6 +454,7 @@ final class BrowserTab: ObservableObject, Identifiable {
     @discardableResult
     func sleep() -> Bool {
         guard canSleep, let record = sessionRecord() else { return false }
+        freedBytes = TabMemory.footprint(of: self)
         let state = InteractionArchive.capture(webView)
         if !withholdInteraction, let state { cachedInteraction = state }
         let old = webView
@@ -481,6 +487,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         mainFramePainted = false
         handedLoadToWebKit = false
         hasLoginForm = false
+        hasFormEdits = false
         isAudible = false
         isPictureInPicture = false
         isPlayingVideo = false

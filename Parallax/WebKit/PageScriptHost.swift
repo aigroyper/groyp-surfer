@@ -6,7 +6,7 @@ import WebKit
 /// handlers, and the content-rule lists.
 ///
 /// Page scripts installed here are the viewport metrics, link menu, selection quote,
-/// paint signal, and the YouTube and Prime Video ad blockers. Parallax does not install
+/// paint signal, form edits (for Memory Saver), and the YouTube and Prime Video ad blockers. Parallax does not install
 /// a password script and does not read or store logins. Filling from the clipboard is
 /// `PasswordHelper`, on demand.
 @MainActor
@@ -57,6 +57,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: SelectionQuote.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PictureInPicture.handlerName)
+        contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: FormEdits.handlerName)
         // The notification bridge's page shim is not installed, so its handler is not registered
         // either. A page-world handler with no shim would let any frame raise a permission sheet.
         applySettings()
@@ -90,6 +91,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(PagePaint.pageScript)
         contentController.addUserScript(FocusedVideo.pageScript)
         contentController.addUserScript(PictureInPicture.pageScript)
+        contentController.addUserScript(FormEdits.pageScript)
         if settings.sendGlobalPrivacyControl {
             contentController.addUserScript(PrivacyControls.gpcScript)
         }
@@ -214,6 +216,13 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             let body = message.body as? [String: Any]
             if let active = body?["active"] as? Bool { tab.isPictureInPicture = active }
             if message.frameInfo.isMainFrame, let playing = body?["playing"] as? Bool { tab.isPlayingVideo = playing }
+            return
+        }
+        if message.name == FormEdits.handlerName {
+            guard message.frameInfo.isMainFrame, let webView = message.webView,
+                  let tab = tabForWebView?(webView),
+                  let edited = (message.body as? [String: Any])?["edited"] as? Bool else { return }
+            tab.hasFormEdits = edited
             return
         }
         if message.name == PagePaint.handlerName {

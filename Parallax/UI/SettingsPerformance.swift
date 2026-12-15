@@ -24,7 +24,7 @@ struct PerformanceSettings: View {
 
     var body: some View {
         SettingsCard(title: "Memory Saver",
-                     footer: "A tab you haven’t looked at for this long is unloaded to free memory. Its address, back and forward pages, and scroll position are kept, and it loads again when you click it. Tabs playing sound never sleep. When macOS runs low on memory, background tabs sleep right away.") {
+                     footer: "A tab you haven’t looked at for this long is unloaded to free memory. Its address, back and forward pages, and scroll position are kept, and it loads again when you click it. Tabs playing sound, using the camera, microphone or screen sharing, or holding a form you’ve started filling in never sleep. When macOS runs critically low on memory, the background tab you used longest ago sleeps, one at a time, but never one you used in the last 10 minutes.") {
             SettingsRow(title: "Sleep inactive tabs after") {
                 SegmentedChoice(options: SleepChoice.all, label: \.label,
                                 selection: Binding(get: { SleepChoice(minutes: settings.sleepTabsAfterMinutes) },
@@ -43,7 +43,11 @@ struct PerformanceSettings: View {
                 }
             }
             RowDivider()
-            ToggleRow(title: "Warn when a tab uses a lot of memory", isOn: $settings.memoryWarnings)
+            ToggleRow(title: "Memory alerts", isOn: $settings.memoryWarnings,
+                      detail: "Warns you when a tab uses a lot of memory, or when memory runs low, and offers to sleep the heaviest background tabs.")
+            RowDivider()
+            ToggleRow(title: "Show sleeping tabs", isOn: $settings.sleepingTabRing,
+                      detail: "Sleeping tabs show a dashed ring around their icon.")
             RowDivider()
             SettingsRow(title: "Task Manager", detail: "Every tab’s memory and state. Sleep a tab from there.") {
                 Button("Open Task Manager") { store.showTaskManager() }

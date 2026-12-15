@@ -69,7 +69,7 @@ final class TabStoreTests: XCTestCase {
         let expected: Set<String> = [YouTubeAdBlock.pageSource, PrimeVideoAdBlock.pageSource, RumbleAdBlock.pageSource,
                                      ViewportMetrics.pageSource, LinkContext.pageSource,
                                      SelectionQuote.pageSource, PagePaint.pageSource, FocusedVideo.pageSource,
-                                     PictureInPicture.pageSource, PrivacyControls.gpcScript.source]
+                                     PictureInPicture.pageSource, FormEdits.pageSource, PrivacyControls.gpcScript.source]
         // On failure, name the scripts by their first line instead of dumping every source.
         XCTAssertEqual(sources, expected, "differs: \(sources.symmetricDifference(expected).map { String($0.prefix(120)) })")
     }

@@ -59,6 +59,7 @@ import WebKit
 ///   fsenter:<selector> | fsprobe | fsclick:<x>,<y> | appdeactivate | appactivate
 ///                      – element fullscreen: enter it, log windows and key state, click in its window
 ///   sitemap | settingspage:<general|privacy|security|…> | torstate | filterstate
+///   pressure:<normal|warning|critical> | idle:<n>,<minutes> – Memory Saver's low-memory handling
 ///                      – open the Site Map column / a Settings page, log Tor's / the filter lists' state
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
@@ -125,6 +126,17 @@ enum DebugAutomation {
                 case "sitemap": store.showSiteMap()
                 case "settingspage": store.showSettings(SettingsTab(rawValue: arg) ?? .general)
                 case "torstate": log("  tor \(TorLauncher.shared.state)")
+                case "pressure":
+                    // `pressure:<normal|warning|critical>` acts as if macOS reported it.
+                    let level: MemorySaver.Pressure = arg == "critical" ? .critical : arg == "warning" ? .warning : .normal
+                    store.app?.memoryPressureChanged(level)
+                    log("  pressure \(level) asleep=\((store.app?.stores ?? [store]).flatMap(\.tabs).filter(\.isAsleep).map(\.displayTitle))")
+                case "idle":
+                    // `idle:<n>,<minutes>` pretends tab n was last used that many minutes ago.
+                    let parts = arg.split(separator: ",").compactMap { Double($0) }
+                    if parts.count == 2, store.tabs.indices.contains(Int(parts[0])) {
+                        store.tabs[Int(parts[0])].lastActiveAt = Date().addingTimeInterval(-parts[1] * 60)
+                    }
                 case "filterstate":
                     let lists = FilterListStore.shared
                     log("  status=\(lists.status) downloading=\(lists.downloading.sorted()) now=\(Date())")

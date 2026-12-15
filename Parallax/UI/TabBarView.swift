@@ -287,6 +287,7 @@ private struct TabPill: View {
                 HStack(spacing: 6) {
                     if showsIcon {
                         TabIcon(tab: tab)
+                            .overlay { if tab.isAsleep { SleepRing(settings: store.settings) } }
                     }
                     if store.isAgentWorking(in: tab) {
                         Icon(.sparkles, size: 12)
@@ -527,6 +528,22 @@ struct TabIcon: View {
         .frame(width: 15, height: 15)
         // A sleeping tab's page is unloaded. Its icon fades, as in Chrome.
         .opacity(tab.isAsleep ? 0.45 : 1)
+    }
+}
+
+/// Chrome's discard ring: a dashed circle around a sleeping tab's icon, when Settings ▸
+/// Performance has it on.
+struct SleepRing: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var settings: BrowserSettings
+
+    var body: some View {
+        if settings.sleepingTabRing {
+            Circle()
+                .strokeBorder(theme.textSecondary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                .frame(width: 21, height: 21)
+                .accessibilityLabel("Sleeping")
+        }
     }
 }
 

@@ -177,6 +177,8 @@ final class TabStore: ObservableObject, TabHost {
     private var backgroundAudioIDs = Set<UUID>()
     private var terminateObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
+    /// When this window last said that waking a tab freed memory (`noteWoke`).
+    var lastWakeNotice: Date?
     /// Called instead of closing when the only tab left is closed: the live app closes the window
     /// (quitting when it is the last one). Nil keeps the old behaviour of leaving a fresh start page.
     var onCloseLastTab: (() -> Void)?
@@ -618,7 +620,9 @@ final class TabStore: ObservableObject, TabHost {
         }
         backgroundAudioIDs.remove(tab.id)
         tab.resumeFromHidden()
+        let woke = tab.isAsleep
         tab.activate()
+        if woke { noteWoke(tab) }
         PictureInPicture.autoReturn(tab)
     }
 
@@ -1103,9 +1107,15 @@ final class TabStore: ObservableObject, TabHost {
         if slept { scheduleSave() }
     }
 
-    /// Playing tabs, hidden tabs and sites on the keep-awake list stay loaded.
+    /// Playing tabs, hidden tabs and sites on the keep-awake list stay loaded. So do the tabs
+    /// Chrome protects: one using the camera, microphone or screen sharing, and one with a form
+    /// the person has typed into and not sent.
     func mayAutoSleep(_ tab: BrowserTab) -> Bool {
         guard tab.canSleep, !tab.isHiddenFromStrip, !backgroundAudioIDs.contains(tab.id) else { return false }
+        if tab.isSharingScreen || tab.webView.cameraCaptureState != .none || tab.webView.microphoneCaptureState != .none {
+            return false
+        }
+        if tab.hasFormEdits { return false }
         // A watched tab is reloaded on a timer; sleeping it would only make the next check slower.
         if TabWatches.shared.isWatching(tab.id) { return false }
         // The assistant's tabs stay loaded while it works in them.
