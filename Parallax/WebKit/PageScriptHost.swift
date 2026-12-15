@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import WebKit
 
 /// Owns the shared content controller used by every tab: page scripts, their message
@@ -23,16 +24,35 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     private var appliedScriptKey = ""
     /// The general ad and tracker list installed now; its name changes with the site exceptions.
     private var appliedTrackerList = WebAdBlock.ruleIdentifier
+    /// The social widget list installed now; its name changes with the services and exceptions.
+    private var appliedSocialList: String?
+    /// The downloaded filter lists, shared by every profile.
+    let filterLists: FilterListStore
+    /// The filter-list settings last asked for, and how many digests of them are still being read.
+    private var appliedFilterConfig: FilterListRules.Config?
+    private var appliedFilterRevision = -1
+    private var pendingFilterKeys = 0
+    private var filterKeyWaiters: [() -> Void] = []
+    private var revisionObserver: AnyCancellable?
 
-    /// Calls `block` once the ad and tracker list for the current settings is in place.
+    /// Calls `block` once the ad and tracker lists for the current settings are in place: the
+    /// built-in list, the social list, and the downloaded filter lists if there are any.
     func whenAdRulesReady(_ block: @escaping () -> Void) {
         applySettings()
-        adBlockRules.whenReady(appliedTrackerList, block)
+        let rules = adBlockRules
+        let ready = { rules.whenIdle(block) }
+        if pendingFilterKeys > 0 { filterKeyWaiters.append(ready) } else { ready() }
     }
 
-    init(settings: BrowserSettings) {
+    init(settings: BrowserSettings, filterLists: FilterListStore = .shared) {
         self.settings = settings
+        self.filterLists = filterLists
         super.init()
+        // New list files: rebuild the rule lists from them.
+        revisionObserver = filterLists.$revision
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.applySettings() }
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: LinkContext.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: SelectionQuote.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
@@ -42,6 +62,12 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         applySettings()
     }
 
+    deinit {
+        let owner = ObjectIdentifier(self)
+        let lists = filterLists
+        Task { @MainActor in lists.release(owner) }
+    }
+
     /// Installs or removes page scripts to match the settings.
     func applySettings() {
         let key = [
@@ -49,7 +75,11 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             settings.sendGlobalPrivacyControl,
             settings.security.blockClipboardRead, settings.security.blockThirdPartyFrames,
             settings.security.rejectCookieBanners,
+            settings.cosmeticFiltering, settings.blockSocialGoogle, settings.blockSocialFacebook,
+            settings.blockSocialTwitter, settings.blockSocialLinkedIn,
         ].map { $0 ? "1" : "0" }.joined() + "|" + settings.adBlockExceptions.joined(separator: ",")
+            + "|" + settings.adBlockLevel.rawValue + "|" + (settings.enabledFilterLists?.joined(separator: ",") ?? "default")
+            + "|\(filterLists.revision)"
         if key == appliedScriptKey { return }
         appliedScriptKey = key
         contentController.removeAllUserScripts()
@@ -93,14 +123,81 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             adBlockRules.update(identifier: appliedTrackerList, json: nil, controller: contentController)
             appliedTrackerList = trackerList
         }
+        // The built-in list is the baseline until the downloaded filter lists are compiled.
         adBlockRules.update(identifier: trackerList,
                             json: settings.blockTrackers
                                 ? (exceptions.isEmpty ? WebAdBlock.rulesJSON : WebAdBlock.rulesJSON(exceptions: exceptions))
                                 : nil,
-                            controller: contentController)
+                            controller: contentController,
+                            fallbackFor: FilterListRules.group)
+        applySocialRules(exceptions: exceptions)
+        applyFilterLists(exceptions: exceptions)
         adBlockRules.update(identifier: SecurityMeasures.thirdPartyFrameRuleIdentifier,
                             json: settings.security.blockThirdPartyFrames ? SecurityMeasures.thirdPartyFrameRulesJSON : nil,
                             controller: contentController)
+    }
+
+    /// Google, Facebook, X and LinkedIn widgets, each behind its own switch.
+    private func applySocialRules(exceptions: [String]) {
+        let services = settings.blockTrackers ? SocialBlocking.services(settings) : []
+        let identifier = services.isEmpty ? nil : SocialBlocking.identifier(services, exceptions: exceptions)
+        if let old = appliedSocialList, old != identifier {
+            adBlockRules.update(identifier: old, json: nil, controller: contentController)
+        }
+        appliedSocialList = identifier
+        if let identifier {
+            adBlockRules.update(identifier: identifier, json: SocialBlocking.rulesJSON(services, exceptions: exceptions),
+                                controller: contentController)
+        }
+    }
+
+    /// The downloaded filter lists: asks for any missing ones, then installs the compiled
+    /// lists for these settings, compiling them first if WebKit doesn't have them yet.
+    private func applyFilterLists(exceptions: [String]) {
+        let lists = FilterListCatalog.enabled(settings.enabledFilterLists)
+        guard settings.blockTrackers, !lists.isEmpty else {
+            filterLists.release(self)
+            appliedFilterConfig = nil
+            adBlockRules.updateGroup(FilterListRules.group, key: nil, controller: contentController, build: { [] })
+            return
+        }
+        filterLists.want(lists.map(\.id), by: self)
+        let config = FilterListRules.Config(
+            lists: lists,
+            options: FilterListConverter.Options(level: settings.adBlockLevel, cosmetic: settings.cosmeticFiltering),
+            exceptions: exceptions)
+        guard config != appliedFilterConfig || filterLists.revision != appliedFilterRevision else { return }
+        appliedFilterConfig = config
+        appliedFilterRevision = filterLists.revision
+        let directory = filterLists.directory
+        pendingFilterKeys += 1
+        Task { @MainActor [weak self] in
+            let key = await Task.detached(priority: .userInitiated) {
+                FilterListRules.key(for: config, directory: directory)
+            }.value
+            guard let self else { return }
+            self.pendingFilterKeys -= 1
+            // A newer request replaces this one; its own answer installs.
+            if config == self.appliedFilterConfig {
+                let store = self.filterLists
+                if key != nil, self.adBlockRules.groupInfo(FilterListRules.group) == nil { store.status = .preparing }
+                self.adBlockRules.updateGroup(FilterListRules.group, key: key, controller: self.contentController, build: {
+                    let built = try FilterListRules.build(config, directory: directory)
+                    Task { @MainActor in store.noteRuleCounts(built.rulesPerList) }
+                    return built.parts
+                }, onReady: { result in
+                    switch result {
+                    case .success(let rules): store.status = .ready(rules: rules, lists: config.lists.count)
+                    case .failure(let error): store.status = .failed(error.localizedDescription)
+                    }
+                })
+            }
+            if self.pendingFilterKeys == 0 {
+                let waiting = self.filterKeyWaiters
+                self.filterKeyWaiters = []
+                waiting.forEach { $0() }
+            }
+        }
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
