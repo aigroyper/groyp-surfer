@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	A general-purpose browser has to be able to load plain-HTTP web content, the
+	same as Safari does. This exemption applies to web views only. It does NOT
+	affect TLS certificate validation: invalid certificates still fail and
+	Groyp Surfer never offers a bypass.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<!-- Meeting recording taps Groyp Surfer's own sound (the other people in a call). -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Groyp Surfer records the sound of its own tabs, such as the other people in a meeting, when you start a recording. Recordings stay on this Mac.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A website you are visiting asked to use your location. Groyp Surfer asks you for each site.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>A website you are visiting asked to use your location. Groyp Surfer asks you for each site.</string>
+	<!--
+	Markdown files open in Notes: rendered, editable, and saved back to the same file.
+	Settings ▸ General can make Groyp Surfer the default app for them.
+	-->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Markdown Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>net.daringfireball.markdown</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>net.daringfireball.markdown</string>
+			<key>UTTypeDescription</key>
+			<string>Markdown Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>md</string>
+					<string>markdown</string>
+					<string>mdown</string>
+					<string>mkd</string>
+					<string>mkdn</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/markdown</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

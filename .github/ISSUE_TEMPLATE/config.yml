@@ -1,8 +1,0 @@
-blank_issues_enabled: false
-contact_links:
-  - name: Report a security vulnerability
-    url: https://github.com/aigroyper/groyp-surfer/security/advisories/new
-    about: Please report security problems privately, not as public issues.
-  - name: Chromium bugs
-    url: https://issues.chromium.org/
-    about: Bugs that also happen in Chrome or Chromium belong upstream.

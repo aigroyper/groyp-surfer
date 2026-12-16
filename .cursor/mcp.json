@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "groyp-surfer": {
+      "command": "/usr/bin/python3",
+      "args": ["${workspaceFolder}/scripts/groyp-mcp.py"]
+    }
+  }
+}

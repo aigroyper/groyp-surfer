@@ -1,54 +1,34 @@
-# Security policy
+# Security
 
-## Reporting a vulnerability
+Groyp Surfer is a local macOS browser. There is no Groyp Surfer account and no Groyp Surfer server. Pages run in WebKit. This note says what WebKit already does, what Groyp Surfer adds, and what is still absent. It is not a claim that Groyp Surfer is safer than Safari or Chrome.
 
-Please report security problems **privately** through GitHub's private
-vulnerability reporting:
+## What WebKit does
 
-https://github.com/aigroyper/groyp-surfer/security/advisories/new
+The app is sandboxed. Web content runs in WebKit's processes. Same-origin checks and TLS certificate validation are WebKit's. Groyp Surfer does not add a way to continue past a certificate error. Cookies and other site data stay in the website data store for that window's profile (Personal, Work, or a throwaway Private store).
 
-Do not open a public issue for a security problem. Include the Groyp Surfer
-version (Settings › About), your macOS version, steps to reproduce, and what
-an attacker could do. You will get an answer in the advisory thread; please
-give us a reasonable time to ship a fix before disclosing.
+## What Groyp Surfer adds
 
-What belongs here:
+- `javascript:` navigations are cancelled, including ones a page starts. The address bar rejects them too.
+- A public `http` load that a page starts is upgraded to `https`. An address you type as `http://` stays. `localhost`, `*.localhost`, `*.local`, and IP addresses stay. Settings can mark one host Allow HTTP.
+- A host that mixes writing systems in one label is shown as punycode in the address bar. Other single-script names stay in Unicode.
+- A short list built into the app blocks common third-party tracker hosts. It is not downloaded. Settings can turn it off. YouTube and Prime Video ad blocking are separate switches. (Builds before November 2026 shipped a tracker list WebKit could not compile, so it was silently off.)
+- A host label made only of Cyrillic, Greek or Armenian letters that look Latin (`аррӏе.com`) is shown as punycode, like a mixed-script label.
+- Favicons and saved or copied images are fetched with a cookie-less session and decoded with size limits. A public page cannot make the app fetch a favicon from this machine or the local network. Saved images get a sanitized name, quarantine, and the same second confirm as other risky files.
+- `utm_*` and a few click ids are removed from address-bar loads and from main-frame navigations.
+- A finished download is marked with the macOS quarantine attribute. The source host is stored on the file, because a sandboxed write does not get to keep a custom host inside the quarantine string. Disk images, installers, apps, scripts, and saved web pages ask a second time. Cancel is the default. Groyp Surfer does not open the file.
+- Saved passwords live in the macOS login keychain, one item per login, per profile, never in files or settings. Showing, copying, editing or exporting one asks for Touch ID or the Mac password. The page script runs in its own content world (main frame and same-origin frames), counts only trusted input, and its messages are dropped unless the claimed origin is the sending frame's. Nothing fills without the person's choice; an HTTPS login never fills an HTTP page; private windows never save; Tor windows never save or fill; the assistant can't read or fill logins. A page that shows a password field is not written into the saved session. A leftover vault file and its keychain key are deleted on launch.
+- The assistant column runs Grok Build or Claude Code on this Mac, or talks to a model server on a loopback address. The two CLIs send what you write, and any tab you share, to xAI or Anthropic; the column's header says which. No page content goes out unless you share the tab. Each CLI is limited to the Groyp Surfer tools by an allow-list, and a turn stops if the CLI reports any other tool. Tools that read or change a page ask first, and the sheet names the backend. *Always allow* is per site, per kind (read or act) and per profile. The column's bridge has its own token, separate from the terminal listener's. `eval` is refused. Pause refuses every tool. There is no Cloudflare tunnel. A grok.com tab is a normal website and does not receive those tools.
+- The helper that runs the CLIs is started through an Application Scripts hook outside the App Sandbox, so the sandbox does not contain the assistant path. Update from Source builds this checkout, including uncommitted changes.
+- A loopback listener remains for a local terminal client. It uses the same permission gate. The `network.server` entitlement stays so that listener can bind to `127.0.0.1`.
+- Settings can clear site data for one host or for the current profile.
 
-- bugs in Groyp Surfer's own code: Shields, the AI assistant column and its
-  bridge, Tor windows, Notes, Site Map, the New Tab page, settings pages and
-  the other changes in `patches/` and `src/`;
-- ways for a web page to control the AI assistant (prompt injection that
-  leads to actions the user did not approve), or to reach `chrome://` pages
-  or local files through it;
-- privacy leaks, such as the browser contacting a host that
-  [PRIVACY.md](PRIVACY.md) does not list, or Tor windows leaking traffic
-  outside Tor.
+## What is absent
 
-Vulnerabilities in Chromium itself should go to the Chromium project
-(https://www.chromium.org/Home/chromium-security/reporting-security-bugs/),
-and problems in ungoogled-chromium's patches to that project. Tell us too if
-you think Groyp Surfer is affected in a different way.
+- No Groyp Surfer account, profile login, or backend.
+- No cloud safe-browsing list and no live blocklist download.
+- No Developer ID notarization. Builds are ad-hoc signed.
+- No independent security audit.
+- No web push and no passkey UI of Groyp Surfer's own. Geolocation is available and asks per site.
+- Audible autoplay stays on.
 
-## Supported versions
-
-Only the **latest release** on the
-[Releases page](https://github.com/aigroyper/groyp-surfer/releases) is
-supported. Fixes are not backported to older releases.
-
-## How security updates work
-
-Please read this before relying on Groyp Surfer:
-
-- Groyp Surfer is a small volunteer project, not a vendor with a security
-  team. Builds track **ungoogled-chromium releases**, which follow Chromium's
-  stable releases. Chromium's security fixes reach Groyp Surfer only when a new
-  Groyp Surfer release is built on a newer ungoogled-chromium, so there is
-  usually a delay after Google ships a fix in Chrome, and it can be longer.
-- There is **no automatic updater** yet. You have to download and install new
-  releases yourself; watch the repository's releases to be told about them.
-- There is **no Google Safe Browsing**. Phishing and malware protection comes
-  from public blocklists (see PRIVACY.md), which cover less than Safe Browsing.
-- Releases are ad-hoc signed and not notarized by Apple.
-
-If you need the fastest possible security updates, use a browser that updates
-itself, such as Chrome, Brave or Firefox.
+Safari and Chrome have larger review programs and OS services that Groyp Surfer does not ship. Use this list to see the actual boundary.
