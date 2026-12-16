@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// Settings ▸ Privacy: clearing data (now, per site on close, at quit), Global Privacy Control,
-/// secure DNS.
+/// Settings ▸ Privacy: what is blocked on every site (trackers, ads, fingerprinting, cookies,
+/// tracking links), then clearing data (now, per site on close, at quit), Global Privacy Control,
+/// secure DNS, and the privacy button.
 struct PrivacySettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
+    @ObservedObject var sites: SiteSettingsStore
 
     var body: some View {
+        BlockingSettings(store: store, settings: settings, sites: sites)
         SettingsCard(title: "Clear browsing data",
                      footer: "Removes history, cookies, cache or the download list for a time range in this profile.") {
             SettingsRow(title: "Clear browsing data", detail: "⇧⌘⌫") {
@@ -15,7 +18,7 @@ struct PrivacySettings: View {
             }
         }
         SettingsCard(title: "Forget sites",
-                     footer: "When the last tab of a site closes, its cookies and website data are cleared from this profile after a few seconds, and when the app quits. A tab reopened in that time keeps them. Data a site shares with another open tab of the same site stays. Choose for one site from the Shields button.") {
+                     footer: "When the last tab of a site closes, its cookies and website data are cleared from this profile after a few seconds, and when the app quits. A tab reopened in that time keeps them. Data a site shares with another open tab of the same site stays. Choose for one site from the privacy button.") {
             ToggleRow(title: "Forget me when I close a site", isOn: $settings.forgetSitesOnClose,
                       detail: "You are signed out of sites the next time you open them.")
         }
@@ -30,7 +33,7 @@ struct PrivacySettings: View {
             }
         }
         SettingsCard(title: "Global Privacy Control",
-                     footer: "Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load. Ads, trackers, cookies and fingerprinting are in Settings ▸ Shields.") {
+                     footer: "Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load.") {
             ToggleRow(title: "Send Global Privacy Control", isOn: $settings.sendGlobalPrivacyControl)
         }
         SettingsCard(title: "Secure DNS",
@@ -44,5 +47,6 @@ struct PrivacySettings: View {
                 .buttonStyle(SettingsButtonStyle())
             }
         }
+        PrivacyButtonSettings(settings: settings)
     }
 }

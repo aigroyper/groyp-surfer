@@ -789,6 +789,36 @@ final class TabStore: ObservableObject, TabHost {
         if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
 
+    /// A path typed into the address bar. A file the app may already read (Downloads, or one opened
+    /// before) loads in the selected tab. Otherwise the Open dialog comes up on that file, since the
+    /// sandbox lets the app read only what the person picks: one click on Open loads it.
+    func openTypedFile(_ file: URL) {
+        if FileManager.default.isReadableFile(atPath: file.path) {
+            loadTypedFile(file)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Open File"
+        panel.message = "Choose Open to show this file in Groyp Surfer."
+        panel.prompt = "Open"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        // A file's own URL opens its folder with the file selected.
+        panel.directoryURL = file
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let self, let chosen = panel.url else { return }
+            self.loadTypedFile(chosen)
+        }
+        if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    private func loadTypedFile(_ file: URL) {
+        guard let tab = selectedTab ?? tabs.first else { return openFiles([file]) }
+        if tab.internalPage != nil { setInternalPage(nil, on: tab) }
+        tab.loadFile(file)
+        tab.webView.window?.makeFirstResponder(tab.webView)
+    }
+
     /// The first file replaces a blank new tab; the rest (or all, on a page) open in new tabs.
     func openFiles(_ urls: [URL], after opener: BrowserTab? = nil) {
         for (index, file) in urls.enumerated() where file.isFileURL {
@@ -1237,6 +1267,8 @@ final class TabStore: ObservableObject, TabHost {
         case .prompt(let text):
             // Not an address: search the web with the chosen engine (Tor windows have their own).
             if let url = webSearchURL(for: text) { navigateSelected(to: url) }
+        case .localFile(let file):
+            openTypedFile(file)
         case .rejected(let reason):
             post(Notice(text: reason, symbol: .hand, kind: .error))
         case .empty:

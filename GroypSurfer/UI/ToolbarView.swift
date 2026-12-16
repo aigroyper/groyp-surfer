@@ -323,6 +323,7 @@ struct AddressBar: View {
         if let siteSearch { return "↩ Search \(siteSearch.name)" }
         switch classification {
         case .navigate: return "↩ Open"
+        case .localFile: return "↩ Open File"
         case .prompt: return "↩ Search \(store.searchEngine.label)"
         case .rejected: return "Blocked"
         case .empty: return nil
@@ -346,6 +347,7 @@ struct AddressBar: View {
             switch classification {
             case .prompt: Icon(.search, size: 15).foregroundStyle(theme.textTertiary)
             case .navigate: Icon(.globe, size: 15).foregroundStyle(theme.textSecondary)
+            case .localFile: Icon(.file, size: 15).foregroundStyle(theme.textSecondary)
             case .rejected: Icon(.hand, size: 15).foregroundStyle(theme.danger)
             case .empty: EmptyView()
             }
@@ -389,7 +391,7 @@ struct CornerTicks: View {
     }
 }
 
-/// Chromium's Shields button: a shield with the number of ads and trackers blocked on this page.
+/// The privacy button: a shield with the number of ads and trackers blocked on this page.
 /// Opens the site's Shields and permissions (the same panel as the site information button).
 struct ShieldsButton: View {
     @Environment(\.theme) private var theme
@@ -427,8 +429,8 @@ struct ShieldsButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(blocking ? "Shields are up" : "Shields are down for this site")
-        .accessibilityLabel(count.map { "Shields, \($0) blocked on this page" } ?? "Shields")
+        .help(blocking ? "Blocking trackers and ads on this site" : "Blocking is off for this site")
+        .accessibilityLabel(count.map { "Privacy, \($0) blocked on this page" } ?? "Privacy")
         .windowPopup(isPresented: $showing, alignment: .trailing) {
             if let host = SiteHost.key(for: url) {
                 SiteInfoPanel(store: store, tab: tab, sites: store.siteSettings, host: host,

@@ -38,6 +38,8 @@ struct SecuritySettings: View {
                       detail: "Pages that load over plain HTTP run without scripts. Local addresses are not affected.")
         }
 
+        ScriptsSettings(store: store, settings: settings, sites: store.siteSettings)
+
         SettingsCard(title: "Downloads",
                      footer: blockedFooter) {
             ToggleRow(title: "Block all downloads", isOn: $settings.security.blockDownloads,

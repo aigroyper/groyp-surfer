@@ -46,8 +46,7 @@ final class SecurityMeasuresTests: XCTestCase {
         XCTAssertEqual(InternalPage.settings(.security).url.absoluteString, "groyp://settings/security")
         XCTAssertEqual(SettingsTab.security.title, "Security")
         let order = SettingsTab.allCases
-        XCTAssertEqual(order.firstIndex(of: .privacy), order.firstIndex(of: .shields).map { $0 + 1 },
-                       "Protection starts with Shields, then Privacy")
+        XCTAssertEqual(SettingsTab.Group.protection.tabs.first, .privacy, "Protection starts with Privacy")
         XCTAssertEqual(order.firstIndex(of: .security), order.firstIndex(of: .privacy).map { $0 + 1 },
                        "then Security")
     }

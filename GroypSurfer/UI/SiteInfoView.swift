@@ -155,11 +155,11 @@ struct SiteInfoPanel: View {
     // MARK: Shields
 
     /// The site's Shields: the ad and tracker blocker (on = blocking) and what it stopped on this
-    /// page, fingerprinting, scripts, and forget me. Each follows Settings ▸ Shields until changed here.
+    /// page, fingerprinting, scripts, and forget me. Each follows Settings ▸ Privacy until changed here.
     private var adsSection: some View {
         let blocking = store.blocksAds(on: tab)
         return VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("Shields")
+            sectionLabel("Privacy")
             if store.settings.blockTrackers {
                 rowLayout(symbol: blocking ? .shieldCheck : .shieldOff,
                           title: blocking ? "Trackers and ads blocked" : "Trackers and ads allowed",
@@ -171,8 +171,8 @@ struct SiteInfoPanel: View {
                 }
             } else {
                 rowLayout(symbol: .shieldOff, title: "Ad blocking is off",
-                          detail: "Turn on Block ads and trackers in Settings ▸ Shields.") {
-                    Button("Settings") { close(); store.showSettings(.shields) }
+                          detail: "Turn on Block ads and trackers in Settings ▸ Privacy.") {
+                    Button("Settings") { close(); store.showSettings(.privacy) }
                         .buttonStyle(SettingsButtonStyle())
                 }
             }

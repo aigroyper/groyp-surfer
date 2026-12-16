@@ -151,7 +151,7 @@ enum DebugAutomation {
                 case "mode": store.assistant.mode = AssistantMode(rawValue: arg) ?? .search
                 case "newwindow": store.app?.openWindow(profile: arg == "private" ? .private : arg == "tor" ? .tor : store.profile)
                 case "sitemap": store.showSiteMap()
-                case "settingspage": store.showSettings(SettingsTab(rawValue: arg) ?? .general)
+                case "settingspage": store.showSettings(SettingsTab(rawValue: arg) ?? SettingsTab(slug: arg) ?? .general)
                 case "torstate": log("  tor \(TorLauncher.shared.state)")
                 case "pressure":
                     // `pressure:<normal|warning|critical>` acts as if macOS reported it.

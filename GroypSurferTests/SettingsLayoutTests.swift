@@ -6,7 +6,7 @@ final class SettingsLayoutTests: XCTestCase {
     func testEveryPageIsInOneGroupInSidebarOrder() {
         let grouped = SettingsTab.Group.allCases.flatMap(\.tabs)
         XCTAssertEqual(grouped, SettingsTab.allCases, "groups list every page once, in order")
-        XCTAssertEqual(SettingsTab.Group.protection.tabs, [.shields, .privacy, .security, .sites, .tor])
+        XCTAssertEqual(SettingsTab.Group.protection.tabs, [.privacy, .security, .sites, .tor])
         XCTAssertEqual(SettingsTab.allCases.last, .about)
     }
 
@@ -21,7 +21,7 @@ final class SettingsLayoutTests: XCTestCase {
 
     func testPageNamesForAutomationStayTheSame() {
         // `settingspage:<name>` and saved state use these.
-        for name in ["general", "appearance", "newTab", "privacy", "shields", "security", "autofill", "performance"] {
+        for name in ["general", "appearance", "newTab", "privacy", "security", "autofill", "performance"] {
             XCTAssertNotNil(SettingsTab(rawValue: name), name)
         }
     }
@@ -51,6 +51,6 @@ final class SettingsLayoutTests: XCTestCase {
         XCTAssertEqual(SecurityMeasures.protectionCount, 9)
         measures.turnOffProtections()
         XCTAssertEqual(measures.protectionsOn, 0)
-        XCTAssertTrue(measures.rejectCookieBanners, "cookie banners are a Shields setting now")
+        XCTAssertTrue(measures.rejectCookieBanners, "cookie banners are a Privacy setting now")
     }
 }

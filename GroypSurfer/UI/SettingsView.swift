@@ -4,7 +4,7 @@ import SwiftUI
 /// by name (`settingspage:<name>`).
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general, appearance, newTab, search
-    case shields, privacy, security, sites, tor
+    case privacy, security, sites, tor
     case autofill, assistant, performance
     case about
     var id: String { rawValue }
@@ -14,7 +14,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         case .newTab: "New Tab"
         case .search: "Search"
-        case .shields: "Shields"
         case .privacy: "Privacy"
         case .security: "Security"
         case .sites: "Site settings"
@@ -31,8 +30,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: .palette
         case .newTab: .layoutGrid
         case .search: .search
-        case .shields: .shield
-        case .privacy: .hand
+        case .privacy: .eyeOff
         case .security: .shieldAlert
         case .sites: .slidersHorizontal
         case .tor: .layers
@@ -59,7 +57,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var group: Group {
         switch self {
         case .general, .appearance, .newTab, .search: .browser
-        case .shields, .privacy, .security, .sites, .tor: .protection
+        case .privacy, .security, .sites, .tor: .protection
         case .autofill, .assistant, .performance: .features
         case .about: .about
         }
@@ -120,8 +118,7 @@ struct SettingsPage: View {
                         case .appearance: AppearanceSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
                         case .search: SearchSettings(settings: store.settings)
-                        case .shields: ShieldsSettings(store: store, settings: store.settings, sites: store.siteSettings)
-                        case .privacy: PrivacySettings(store: store, settings: store.settings)
+                        case .privacy: PrivacySettings(store: store, settings: store.settings, sites: store.siteSettings)
                         case .security: SecuritySettings(store: store, settings: store.settings)
                         case .sites: SiteSettingsPage(store: store, settings: store.settings, modal: $modal)
                         case .tor: TorSettingsPage()

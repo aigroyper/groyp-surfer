@@ -45,7 +45,7 @@ struct SitesSettings: View {
                 }
                 RowDivider()
                 SettingsRow(title: "JavaScript", detail: store.settings.blockScripts
-                            ? "Scripts are blocked on every site (Settings ▸ Shields). Turn this on to allow this site’s scripts. The page reloads."
+                            ? "Scripts are blocked on every site (Settings ▸ Security). Turn this on to allow this site’s scripts. The page reloads."
                             : "Let this site run its scripts. Turn it off and the page reloads without them.") {
                     SquareSwitch(isOn: Binding(
                         get: { store.allowsJavaScript(onSite: host) },

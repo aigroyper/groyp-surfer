@@ -144,9 +144,30 @@ final class InputClassifierTests: XCTestCase {
         assertRejected("vbscript:msgbox")
         assertRejected("data:text/html,<script>alert(1)</script>")
         assertRejected("data:text/html;base64,PHNjcmlwdD4=")
-        assertRejected("file:///etc/passwd")
         assertRejected("file:/Users")
+        assertRejected("file://evil.example.com/share/a.html")
         assertRejected("blob:https://example.com/uuid")
+    }
+
+    /// A typed path or file:// address goes to the Open dialog instead of a web search.
+    func testTypedFilePathsOpenTheFile() {
+        let file = { (text: String) -> String? in
+            guard case .localFile(let url) = InputClassifier.classify(text) else { return nil }
+            return url.path
+        }
+        XCTAssertEqual(file("/Users/me/Projects/site/design concepts/a.html"), "/Users/me/Projects/site/design concepts/a.html")
+        XCTAssertEqual(file("  /Volumes/Disk/page.html "), "/Volumes/Disk/page.html")
+        XCTAssertEqual(file("file:///Users/me/a%20b.html"), "/Users/me/a b.html")
+        XCTAssertEqual(file("file://localhost/tmp/x.pdf"), "/tmp/x.pdf")
+        XCTAssertEqual(file("/tmp/../Users/me/a.html"), "/Users/me/a.html")
+        XCTAssertEqual(InputClassifier.localFileURL("~/Downloads/a.pdf", home: "/Users/me")?.path, "/Users/me/Downloads/a.pdf")
+        XCTAssertTrue(InputClassifier.realHomeDirectory.hasPrefix("/Users/"), "not the sandbox container")
+        XCTAssertFalse(InputClassifier.realHomeDirectory.contains("/Library/Containers/"))
+        // Not files: slash commands, subreddit shortcuts, and file:// on another host.
+        assertPrompt("/imagine a cat")
+        assertPrompt("/r/politics")
+        XCTAssertNil(file("file:///"))
+        XCTAssertNil(InputClassifier.localFileURL("file://evil.example.com/share/a.html"))
     }
 
     func testOtherSchemesAreRejected() {

@@ -7,6 +7,9 @@ enum AddressInput: Equatable {
     case navigate(URL)
     /// Send this text to Grok as a prompt (already trimmed of outer whitespace).
     case prompt(String)
+    /// A file on this Mac, typed as a path (`/Users/…`, `~/…`) or a `file://` address. The sandbox
+    /// only lets the app read a file the person picked, so it is opened through the Open dialog.
+    case localFile(URL)
     /// Refuse the input. The string is a short, user-facing reason.
     case rejected(String)
     /// Nothing meaningful was typed.
@@ -17,6 +20,7 @@ enum AddressInput: Equatable {
 ///
 /// Rules, applied in order (see README "Address bar rules" and `InputClassifierTests`):
 ///  1. Trim outer whitespace/newlines. Empty → `.empty`.
+///  1a. A path on this Mac (`/Users/…`, `/Volumes/…`, `~/…`) or a `file:///…` address → `.localFile`.
 ///  2. Anything beginning with a dangerous scheme (`javascript:`, `vbscript:`, `data:`,
 ///     `file:`, `blob:`, `filesystem:`) → `.rejected`, even if it contains spaces.
 ///  3. `http://` / `https://` with a valid host → `.navigate` (spaces in the path are
@@ -49,6 +53,7 @@ enum InputClassifier {
     static func classify(_ raw: String) -> AddressInput {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .empty }
+        if let file = localFileURL(text) { return .localFile(file) }
 
         if let scheme = leadingScheme(of: text) {
             let lower = scheme.lowercased()
@@ -84,6 +89,41 @@ enum InputClassifier {
             return .navigate(url)
         }
         return .prompt(text)
+    }
+
+    // MARK: - Local files
+
+    /// Top-level folders a typed path may start with. Anything else that starts with "/" stays a
+    /// search, so "/r/politics" or "/imagine a cat" are not taken for files.
+    static let localRoots: Set<String> = [
+        "Users", "Volumes", "Applications", "Library", "System", "private", "tmp", "var", "opt", "etc", "usr", "Network",
+    ]
+
+    /// The file a typed path or `file://` address names, or nil. `~` is the person's home folder,
+    /// not the app's sandbox container.
+    static func localFileURL(_ text: String, home: String = realHomeDirectory) -> URL? {
+        guard !text.contains("\n") else { return nil }
+        if text.lowercased().hasPrefix("file://") {
+            guard let url = URL(string: text, encodingInvalidCharacters: true), url.isFileURL,
+                  url.host(percentEncoded: false).map({ $0.isEmpty || $0 == "localhost" }) ?? true,
+                  url.path(percentEncoded: false).count > 1 else { return nil }
+            return URL(fileURLWithPath: url.path(percentEncoded: false)).standardizedFileURL
+        }
+        var path = text
+        if path == "~" || path.hasPrefix("~/") {
+            path = home + path.dropFirst()
+        } else {
+            guard path.hasPrefix("/"),
+                  let root = path.dropFirst().split(separator: "/", maxSplits: 1).first,
+                  localRoots.contains(String(root)) else { return nil }
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    /// The person's home folder. In the sandbox `NSHomeDirectory()` is the app's container.
+    static var realHomeDirectory: String {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir { return String(cString: dir) }
+        return NSHomeDirectory()
     }
 
     // MARK: - Explicit http(s)

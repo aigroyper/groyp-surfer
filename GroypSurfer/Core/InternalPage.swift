@@ -45,7 +45,7 @@ enum InternalPage: Equatable {
         case ("settings", 0):
             self = .settings(.general)
         case ("settings", 1):
-            guard let tab = SettingsTab.allCases.first(where: { $0.slug == parts[0] }) else { return nil }
+            guard let tab = SettingsTab(slug: parts[0]) else { return nil }
             self = .settings(tab)
         case ("history", 0):
             self = .history
@@ -125,6 +125,14 @@ enum InternalPage: Equatable {
 }
 
 extension SettingsTab {
+    /// The page at `groyp://settings/<slug>`. The old Shields page's address opens Privacy, where its
+    /// settings moved.
+    init?(slug: String) {
+        if slug == "shields" { self = .privacy; return }
+        guard let tab = SettingsTab.allCases.first(where: { $0.slug == slug }) else { return nil }
+        self = tab
+    }
+
     /// Path segment in `groyp://settings/<slug>`.
     var slug: String {
         switch self {
@@ -132,7 +140,6 @@ extension SettingsTab {
         case .appearance: "appearance"
         case .newTab: "new-tab"
         case .privacy: "privacy"
-        case .shields: "shields"
         case .security: "security"
         case .autofill: "autofill"
         case .performance: "performance"

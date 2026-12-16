@@ -363,13 +363,15 @@ final class ShieldsTests: XCTestCase {
         XCTAssertNil(ShieldsButton.countText(0, showsCount: true, blocking: true))
         XCTAssertEqual(ShieldsButton.countText(7, showsCount: true, blocking: true), "7")
         XCTAssertEqual(ShieldsButton.countText(150, showsCount: true, blocking: true), "99+")
-        XCTAssertNil(ShieldsButton.countText(7, showsCount: false, blocking: true), "Settings ▸ Shields hides the count")
+        XCTAssertNil(ShieldsButton.countText(7, showsCount: false, blocking: true), "Settings ▸ Privacy hides the count")
         XCTAssertNil(ShieldsButton.countText(7, showsCount: true, blocking: false), "no count while the site is allowed")
         let settings = BrowserSettings(defaults: freshDefaults())
         XCTAssertTrue(settings.showShieldsButton)
         XCTAssertTrue(settings.shieldsShowCount)
-        XCTAssertEqual(SettingsTab.shields.slug, "shields")
-        XCTAssertEqual(InternalPage(url: URL(string: "groyp://settings/shields")!), .settings(.shields))
+        // The Shields page moved into Privacy. Its old address and automation name open Privacy.
+        XCTAssertEqual(InternalPage(url: URL(string: "groyp://settings/shields")!), .settings(.privacy))
+        XCTAssertEqual(SettingsTab(slug: "shields"), .privacy)
+        XCTAssertFalse(SettingsTab.allCases.contains { $0.title.localizedCaseInsensitiveContains("shield") })
     }
 
     /// The count is the ads and trackers the content blocker stopped on this page; a new page starts at 0.

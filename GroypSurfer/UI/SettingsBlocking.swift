@@ -123,7 +123,7 @@ private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
-/// Which cookies a profile refuses (Settings ▸ Shields ▸ Block cookies), as in Chromium.
+/// Which cookies a profile refuses (Settings ▸ Privacy ▸ Block cookies), as in Chromium.
 enum CookieBlocking: String, CaseIterable, Identifiable {
     /// Every cookie, first-party included.
     case all
@@ -164,26 +164,27 @@ extension FingerprintingLevel {
         switch self {
         case .off: "Pages read this Mac’s real canvas, audio, screen size and fonts."
         case .standard: "Safari’s protection: canvas and audio readings get a little noise, pages see the window’s size instead of the screen’s, and only the fonts that come with macOS. Pages look the same."
-        case .strict: "Standard, plus canvas, WebGL and audio readings come back blank and pages see two processor cores. Drawing, photo editing and audio sites may not work; allow them one by one from the Shields button."
+        case .strict: "Standard, plus canvas, WebGL and audio readings come back blank and pages see two processor cores. Drawing, photo editing and audio sites may not work; allow them one by one from the privacy button."
         }
     }
 }
 
-/// Settings ▸ Shields: the profile's defaults for blocking, with the sites that have their own.
-struct ShieldsSettings: View {
+/// The blocking cards at the top of Settings ▸ Privacy: the profile's defaults for trackers, ads,
+/// fingerprinting, cookies and tracking links, with the sites that have their own.
+struct BlockingSettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @ObservedObject var sites: SiteSettingsStore
 
     var body: some View {
-        Text("What this profile blocks on every site. Change it for one site from the Shields button right of the address. Changes apply when a page next loads.")
+        Text("What this profile blocks on every site. Change it for one site from the privacy button right of the address. Changes apply when a page next loads.")
             .font(theme.ui(TypeScale.footnote))
             .foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
 
         SettingsCard(title: "Trackers and ads",
-                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The filter lists come from their publishers and are checked about once a day, without cookies. Until they have downloaded, a short built-in list is used. Allow a site here or from the Shields button. YouTube, Prime Video and Rumble keep their own blockers. New settings apply to pages as they load.") {
+                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The filter lists come from their publishers and are checked about once a day, without cookies. Until they have downloaded, a short built-in list is used. Allow a site here or from the privacy button. YouTube, Prime Video and Rumble keep their own blockers. New settings apply to pages as they load.") {
             ToggleRow(title: "Block ads and trackers", isOn: $settings.blockTrackers)
             if settings.blockTrackers {
                 RowDivider()
@@ -211,7 +212,7 @@ struct ShieldsSettings: View {
             let own = sites.fingerprintingOverrides.sorted { $0.key < $1.key }
             if !own.isEmpty {
                 RowDivider()
-                exceptionList(title: "Sites with their own level", entries: own.map { ($0.key, $0.value.label) }) { host in
+                SiteExceptionList(title: "Sites with their own level", entries: own.map { ($0.key, $0.value.label) }) { host in
                     store.setFingerprinting(nil, host: host)
                 }
             }
@@ -230,24 +231,6 @@ struct ShieldsSettings: View {
                       detail: "Presses “Reject all” or “Only necessary” for you. A banner with no way to say no is hidden instead, without accepting. To answer a site’s banner yourself, turn this off and reload. Applies on the next load.")
         }
 
-        SettingsCard(title: "Scripts",
-                     footer: settings.blockScripts
-                        ? "Most sites need scripts for menus, video and sign-in. Allow a site from the Shields button; it is listed here."
-                        : "Sites listed here have scripts turned off. Turn them off for one site from the Shields button.") {
-            ToggleRow(title: "Block scripts", isOn: $settings.blockScripts,
-                      detail: "Pages run without JavaScript, except on sites you allow. Open pages reload.")
-            let exceptions = sites.policies
-                .filter { $0.value.javascript == (settings.blockScripts ? .allow : .deny) }
-                .keys.sorted()
-            if !exceptions.isEmpty {
-                RowDivider()
-                exceptionList(title: settings.blockScripts ? "Allowed sites" : "Sites without scripts",
-                              entries: exceptions.map { ($0, nil) }) { host in
-                    store.setJavaScript(!settings.blockScripts, host: host)
-                }
-            }
-        }
-
         SettingsCard(title: "Link cleaning",
                      footer: "Applies to pages you open from another site, the address bar, a bookmark or another app. A site’s links to its own pages are left as they are. Nothing is cleaned on a site you allowed ads and trackers on, so allowing a site that breaks fixes it.") {
             ToggleRow(title: "Remove tracking from addresses", isOn: $settings.stripTrackingParams,
@@ -259,18 +242,60 @@ struct ShieldsSettings: View {
             ToggleRow(title: "Open the original page instead of AMP", isOn: $settings.deAmp,
                       detail: "Google AMP links, and AMP pages that name their original, open on the publisher’s own site.")
         }
+    }
+}
+
+/// Settings ▸ Privacy ▸ Toolbar, the last card on the page.
+struct PrivacyButtonSettings: View {
+    @ObservedObject var settings: BrowserSettings
+
+    var body: some View {
         SettingsCard(title: "Toolbar") {
-            ToggleRow(title: "Show the Shields button", isOn: $settings.showShieldsButton,
-                      detail: "A shield right of the address. Click it for this site’s Shields. The site information button left of the address has the same controls.")
+            ToggleRow(title: "Show the privacy button", isOn: $settings.showShieldsButton,
+                      detail: "A shield right of the address. Click it to change blocking for this site. The site information button left of the address has the same controls.")
             if settings.showShieldsButton {
                 RowDivider()
-                ToggleRow(title: "Show the number of blocked items on the Shields button", isOn: $settings.shieldsShowCount)
+                ToggleRow(title: "Show the number of blocked items on the privacy button", isOn: $settings.shieldsShowCount)
             }
         }
     }
+}
 
-    /// Sites with their own choice, each with a Reset button.
-    private func exceptionList(title: String, entries: [(String, String?)], reset: @escaping (String) -> Void) -> some View {
+/// Settings ▸ Security ▸ Scripts: JavaScript off everywhere, or for the sites listed.
+struct ScriptsSettings: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var sites: SiteSettingsStore
+
+    var body: some View {
+        SettingsCard(title: "Scripts",
+                     footer: settings.blockScripts
+                        ? "Most sites need scripts for menus, video and sign-in. Allow a site from the privacy button; it is listed here."
+                        : "Sites listed here have scripts turned off. Turn them off for one site from the privacy button.") {
+            ToggleRow(title: "Block scripts", isOn: $settings.blockScripts,
+                      detail: "Pages run without JavaScript, except on sites you allow. Open pages reload.")
+            let exceptions = sites.policies
+                .filter { $0.value.javascript == (settings.blockScripts ? .allow : .deny) }
+                .keys.sorted()
+            if !exceptions.isEmpty {
+                RowDivider()
+                SiteExceptionList(title: settings.blockScripts ? "Allowed sites" : "Sites without scripts",
+                                  entries: exceptions.map { ($0, nil) }) { host in
+                    store.setJavaScript(!settings.blockScripts, host: host)
+                }
+            }
+        }
+    }
+}
+
+/// Sites with their own choice, each with a Reset button.
+struct SiteExceptionList: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let entries: [(String, String?)]
+    let reset: (String) -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(theme.ui(TypeScale.footnote, .semibold))

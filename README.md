@@ -13,8 +13,8 @@ customizable shortcuts. An assistant column on the right is driven by a CLI on t
 | Start page | Side panel website |
 |---|---|
 | ![Start page](docs/screenshots/start-page.png) | ![Side panel](docs/screenshots/side-panel.png) |
-| **Shields settings** | **Certificate error (no bypass)** |
-| ![Shields settings](docs/screenshots/shields-settings.png) | ![Certificate error](docs/screenshots/certificate-error.png) |
+| **Privacy settings** | **Certificate error (no bypass)** |
+| ![Privacy settings](docs/screenshots/shields-settings.png) | ![Certificate error](docs/screenshots/certificate-error.png) |
 
 *Screenshots are captured by the app itself (DEBUG automation, see below), so the
 window's traffic-light buttons and system sheets don't appear in them.*

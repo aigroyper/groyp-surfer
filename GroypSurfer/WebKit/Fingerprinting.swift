@@ -84,7 +84,7 @@ enum Fingerprinting {
     }
 }
 
-/// How hard pages are kept from fingerprinting this Mac (Settings ▸ Shields, and per site).
+/// How hard pages are kept from fingerprinting this Mac (Settings ▸ Privacy, and per site).
 enum FingerprintingLevel: String, CaseIterable, Identifiable, Codable {
     /// No protection: pages read the real canvas, audio, screen and fonts.
     case off

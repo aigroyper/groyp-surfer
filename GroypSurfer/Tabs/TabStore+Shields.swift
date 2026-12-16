@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// Shields: the per-profile defaults in Settings ▸ Shields and their per-site exceptions
+/// Shields: the per-profile defaults in Settings ▸ Privacy and their per-site exceptions
 /// (block scripts, fingerprinting level, forget me), and the toolbar button's count.
 extension TabStore {
     // MARK: Scripts

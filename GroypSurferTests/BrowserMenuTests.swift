@@ -89,8 +89,8 @@ final class BrowserMenuTests: XCTestCase {
         let store = makeStore()
         let tab = store.selectedTab!
         store.submitAddress("parallax://settings/shields")
-        XCTAssertEqual(store.internalPage, .settings(.shields))
-        XCTAssertEqual(store.internalPage?.url.absoluteString, "groyp://settings/shields")
+        XCTAssertEqual(store.internalPage, .settings(.privacy))
+        XCTAssertEqual(store.internalPage?.url.absoluteString, "groyp://settings/privacy")
         XCTAssertNil(tab.requestedURL, "parallax:// must never reach WebKit")
 
         // A history entry or bookmark saved with the old address.

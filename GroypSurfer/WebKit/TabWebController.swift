@@ -34,7 +34,7 @@ protocol TabHost: AnyObject {
     /// Settings ▸ Advanced security measures for this window's profile.
     var security: SecurityMeasures { get }
     /// Fingerprinting protection for pages on `site` (a host key; nil for non-web pages): the
-    /// site's own level, else the profile's (Settings ▸ Shields).
+    /// site's own level, else the profile's (Settings ▸ Privacy).
     func fingerprintingLevel(forSite site: String?) -> FingerprintingLevel
     /// Whether pages on `site` may run scripts: the site's own choice, else the profile's Block
     /// scripts switch.

@@ -23,7 +23,7 @@ struct SitePolicy: Codable, Equatable {
     /// Page JavaScript. `.ask` follows the profile's Block scripts switch; `.allow` runs scripts
     /// even while that blocks them (an exception); `.deny` turns them off on this site.
     var javascript: SiteChoice = .ask
-    /// This site's own fingerprinting level. Nil follows the profile's (Settings ▸ Shields).
+    /// This site's own fingerprinting level. Nil follows the profile's (Settings ▸ Privacy).
     var fingerprinting: FingerprintingLevel?
     /// Forget this site when its last tab closes. Nil follows the profile's switch.
     var forget: Bool?
