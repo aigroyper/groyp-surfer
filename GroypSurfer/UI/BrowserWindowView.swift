@@ -297,6 +297,16 @@ private struct WindowConfigurator: NSViewRepresentable {
         private var attached = false
         private var observers: [NSObjectProtocol] = []
 
+        /// Block observers stay registered, with whatever they capture, until removed. They
+        /// capture the store weakly and go when the window closes, so a closed window's tabs
+        /// and web views (and their Web Content processes) are freed.
+        deinit { removeObservers() }
+
+        private func removeObservers() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+        }
+
         func attach(_ view: NSView, store: TabStore) {
             DispatchQueue.main.async {
                 guard let window = view.window else { return }
@@ -323,18 +333,19 @@ private struct WindowConfigurator: NSViewRepresentable {
                 self.attached = true
                 let key = NotificationCenter.default.addObserver(
                     forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-                ) { _ in
-                    MainActor.assumeIsolated { store.app?.windowDidBecomeKey(store) }
+                ) { [weak store] _ in
+                    MainActor.assumeIsolated { if let store { store.app?.windowDidBecomeKey(store) } }
                 }
                 let close = NotificationCenter.default.addObserver(
                     forName: NSWindow.willCloseNotification, object: window, queue: .main
-                ) { _ in
-                    MainActor.assumeIsolated { store.app?.windowWillClose(store) }
+                ) { [weak store, weak self] _ in
+                    MainActor.assumeIsolated { if let store { store.app?.windowWillClose(store) } }
+                    self?.removeObservers()
                 }
                 let resign = NotificationCenter.default.addObserver(
                     forName: NSWindow.didResignKeyNotification, object: window, queue: .main
-                ) { _ in
-                    MainActor.assumeIsolated { store.rememberInteractions() }
+                ) { [weak store] _ in
+                    MainActor.assumeIsolated { store?.rememberInteractions() }
                 }
                 // The window background shows through the transparent title bar: follow theme edits.
                 let theme = NotificationCenter.default.addObserver(
@@ -344,8 +355,8 @@ private struct WindowConfigurator: NSViewRepresentable {
                     window?.backgroundColor = manager.tokens.nsColor(.window)
                 }
                 // Remember the frame the person leaves the window at, per profile.
-                let saveFrame: (Notification) -> Void = { [weak window] _ in
-                    guard let window else { return }
+                let saveFrame: (Notification) -> Void = { [weak window, weak store] _ in
+                    guard let window, let store else { return }
                     MainActor.assumeIsolated { WindowSizing.save(window, profile: store.profile) }
                 }
                 let resized = NotificationCenter.default.addObserver(

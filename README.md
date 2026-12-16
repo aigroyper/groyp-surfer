@@ -374,6 +374,30 @@ container); build a separate copy with `PRODUCT_BUNDLE_IDENTIFIER=local.personal
 whose files go to `~/Library/Containers/local.personal.parallax.<name>/…`.
 It always uses an in-memory session, so your saved tabs aren't touched. It's compiled out of Release builds.
 
+### Memory benchmark
+
+`scripts/memory_bench.py` runs one workload on this browser and on Groyp Surfer Chromium and records
+the physical footprint (Activity Monitor's Memory column) of each app plus all of its helper processes:
+cold start with one blank tab, ten public sites in ten tabs, two minutes idle, then all tabs but the
+first closed. It needs a build with the automation hook and its own bundle id, and starts a separate
+Chromium instance with a throwaway `--user-data-dir`, so neither touches an installed copy's profile.
+
+```sh
+xcodebuild -project GroypSurfer.xcodeproj -scheme GroypSurfer -configuration Release \
+  -derivedDataPath build/memaudit PRODUCT_BUNDLE_IDENTIFIER=local.personal.parallax.memaudit \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG build
+scripts/memory_bench.py --webkit "build/memaudit/Build/Products/Release/Groyp Surfer.app" \
+  --chromium "/Applications/Groyp Surfer Chromium.app" --memory-saver --runs 3 --out /tmp/membench
+scripts/memory_bench.py --table /tmp/membench   # the table again, from the saved JSON
+```
+
+Release with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG` is an optimized build that keeps the
+automation hook. Both apps are started through LaunchServices (`open -n`), so each is the responsible
+process for its helpers, as when you open it from the Dock. `--memory-saver` adds a WebKit run with every
+background tab asleep. `--sites FILE` replaces the built-in list; `--idle`, `--settle` and `--per-site`
+change the timings. Each run is saved as JSON with a per-process breakdown; the table is the median.
+The WebKit runs also log how many tabs, web views and windows are still alive after the tabs close.
+
 ## Unsupported / limitations
 
 - Multiple windows and Personal / Work / Private profiles are supported. Popups become tabs. No tear-off tabs.

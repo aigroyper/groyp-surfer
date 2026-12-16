@@ -141,6 +141,9 @@ final class BrowserTab: ObservableObject, Identifiable {
         }
         self.controller = TabWebController(host: host)
         controller.tab = self
+        #if DEBUG
+        LiveObjects.tabs.add(self)
+        #endif
         webView.navigationDelegate = controller
         webView.uiDelegate = controller
         observe()
@@ -374,6 +377,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             loadWhenFramed = nil
             handedLoadToWebKit = true
             webView.load(request(for: url))
+            WebViewFactory.releaseWarmer()
         } else {
             handedLoadToWebKit = false
             loadWhenFramed = url
@@ -386,6 +390,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         loadWhenFramed = nil
         handedLoadToWebKit = true
         webView.load(request(for: url))
+        WebViewFactory.releaseWarmer()
     }
 
     /// True when a Back step would land on the page that was hidden under the new tab.
@@ -432,6 +437,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             pendingURL = nil
             if InteractionArchive.restore(data, into: webView), webView.url != nil {
                 loadRequestCount += 1
+                WebViewFactory.releaseWarmer()
                 fallbackTrail = nil
                 webView.allowsBackForwardNavigationGestures = true
                 refreshHistoryButtons()
@@ -748,16 +754,34 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.setAllMediaPlaybackSuspended(false) { }
     }
 
+    /// Updates `isAudible`. `completion` gets whether the page is making sound now, the test for
+    /// keeping a tab playing (and loaded) in the background.
     func refreshAudible(completion: (@MainActor (Bool) -> Void)? = nil) {
         webView.requestMediaPlaybackState { [weak self] state in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let playing = state == .playing
-                if playing { self.isAudible = true }
-                else if !self.isAudioMuted, state == .none || state == .paused { self.isAudible = false }
-                completion?(playing && !self.isAudioMuted)
+                let sound = Self.makesSound(state, playingAudio: self.isPlayingAudio)
+                if sound { self.isAudible = true }
+                else if !self.isAudioMuted, state != .suspended { self.isAudible = false }
+                completion?(sound && !self.isAudioMuted)
             }
         }
+    }
+
+    /// Whether a page is making sound. `requestMediaPlaybackState` says `.playing` for any playing
+    /// video, including the muted autoplay videos of news, shopping and social pages. Counting
+    /// those as sound kept such tabs playing in the background and out of Memory Saver for as long
+    /// as they were open, and put a speaker on a silent tab.
+    static func makesSound(_ state: WKMediaPlaybackState, playingAudio: Bool?) -> Bool {
+        state == .playing && playingAudio != false
+    }
+
+    /// WebKit's own "this page is making sound" (Safari's speaker on a tab): false for a video
+    /// that is muted or has no sound track. Nil when this WebKit doesn't answer.
+    var isPlayingAudio: Bool? {
+        let key = "_isPlayingAudio"
+        guard webView.responds(to: NSSelectorFromString(key)) else { return nil }
+        return (webView.value(forKey: key) as? NSNumber)?.boolValue
     }
 
     /// Reads WebKit's session blob once. Fast saves reuse `cachedInteraction`.
@@ -830,6 +854,12 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     /// Releases page resources when the tab closes.
+    ///
+    /// The page's web view is let go here, not when the tab object goes: SwiftUI can keep a
+    /// closed tab alive for a long while in closures of views and menus it has already removed
+    /// (seen: hover and context-menu responders, the Back button's history menu).
+    /// A web view held that way keeps its Web Content process and the whole page in memory.
+    /// The empty web view left in its place never loads anything, so it has no process.
     func tearDown() {
         observations.removeAll()
         webView.stopLoading()
@@ -839,6 +869,10 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.uiDelegate = nil
         webView.removeFromSuperview()
         onSessionRelevantChange = nil
+        onZoomChanged = nil
+        (webView as? GroypWebView)?.onFileDrop = nil
+        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        previewImage = nil
     }
 
     // MARK: KVO
