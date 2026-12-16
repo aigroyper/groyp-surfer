@@ -8,7 +8,10 @@ import WebKit
 /// `willOpenMenu` can read it. When no fresh hit is waiting, WebKit's own menu is left alone.
 @MainActor
 final class GroypWebView: WKWebView {
-    private var pendingHit: (hit: LinkContext.Hit, tab: BrowserTab, at: Date)?
+    /// The tab is held weakly: the tab owns this web view, and a page with its own context menu
+    /// cancels WebKit's, so `willOpenMenu` may never come to clear the hit.
+    private var pendingHit: (hit: LinkContext.Hit, tab: WeakTab, at: Date)?
+    struct WeakTab { weak var tab: BrowserTab? }
     /// Files being dropped on the page. A page drop zone may take them; if it doesn't, WebKit
     /// navigates to the file and the tab opens it.
     var onFileDrop: (([URL]) -> Void)?
@@ -22,7 +25,7 @@ final class GroypWebView: WKWebView {
 
     /// Records the hit for the menu that is about to open.
     func noteContextHit(_ hit: LinkContext.Hit, tab: BrowserTab) {
-        pendingHit = (hit, tab, Date())
+        pendingHit = (hit, WeakTab(tab: tab), Date())
     }
 
     /// The assistant's right click: the page's own menu may open, the browser's must not (it would
@@ -45,8 +48,8 @@ final class GroypWebView: WKWebView {
         }
         super.willOpenMenu(menu, with: event)
         defer { pendingHit = nil }
-        if let pending = pendingHit, Date().timeIntervalSince(pending.at) < 2 {
-            PageContextMenu.rebuild(menu, hit: pending.hit, tab: pending.tab)
+        if let pending = pendingHit, let tab = pending.tab.tab, Date().timeIntervalSince(pending.at) < 2 {
+            PageContextMenu.rebuild(menu, hit: pending.hit, tab: tab)
         }
         #if DEBUG
         Self.debugMenuObserver?(menu, pendingHit != nil)

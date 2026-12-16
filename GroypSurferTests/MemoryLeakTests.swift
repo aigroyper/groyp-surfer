@@ -60,6 +60,27 @@ final class MemoryLeakTests: XCTestCase {
         XCTAssertNil(opened.previewImage)
     }
 
+    /// The page reports every right-click, but a page with its own context menu cancels
+    /// WebKit's, so the web view never gets `willOpenMenu` to clear that hit. The hit must not
+    /// keep the tab (and through it the web view) alive.
+    func testRightClickWithoutAMenuDoesNotKeepTheClosedTabAlive() async {
+        let store = makeStore()
+        weak var tab: BrowserTab?
+        weak var webView: WKWebView?
+        do {
+            let opened = store.newTab(focusAddressBar: false)
+            await loadPage(opened, path: "context")
+            let hit = LinkContext.Hit(link: URL(string: "https://example.test/x"), image: nil, selection: "", video: false)
+            (opened.webView as? GroypWebView)?.noteContextHit(hit, tab: opened)
+            tab = opened
+            webView = opened.webView
+            store.closeTab(opened)
+        }
+        await settle { tab == nil && webView == nil }
+        XCTAssertNil(tab, "a right-click hit does not keep a closed tab alive")
+        XCTAssertNil(webView, "nor its web view")
+    }
+
     func testSleepingTabReleasesItsOldWebView() async {
         let store = makeStore()
         let first = store.tabs[0]
