@@ -126,6 +126,8 @@ final class FilterListCompileTests: XCTestCase {
         let lists = FilterListStore(directory: directory)
         let store = makeStore(lists: lists)
         store.settings.enabledFilterLists = ["easylist"]
+        store.settings.blockSocialGoogle = true
+        store.settings.blockSocialFacebook = true
 
         // Nothing downloaded: the built-in list is in force.
         var tab = try await load(store, as: "news.example")
@@ -283,7 +285,14 @@ final class FilterListCompileTests: XCTestCase {
         lists.install("||unrelated.filtertest.example^", for: "easylist")
         let store = makeStore(lists: lists)
         store.settings.enabledFilterLists = ["easylist"]
+        XCTAssertFalse(store.settings.blockSocialGoogle, "off by default: it breaks Continue with Google")
+        XCTAssertFalse(store.settings.blockSocialFacebook, "off by default: it breaks Facebook Login")
         var tab = try await load(store, as: "news.example")
+        XCTAssertNil(tab.blockedHosts["connect.facebook.net"], "\(tab.blockedHosts)")
+        XCTAssertNil(tab.blockedHosts["accounts.google.com"], "\(tab.blockedHosts)")
+        store.settings.blockSocialGoogle = true
+        store.settings.blockSocialFacebook = true
+        tab = try await load(store, as: "news.example")
         XCTAssertNotNil(tab.blockedHosts["connect.facebook.net"], "\(tab.blockedHosts)")
         XCTAssertNotNil(tab.blockedHosts["accounts.google.com"])
         tab = try await load(store, as: "www.facebook.com")

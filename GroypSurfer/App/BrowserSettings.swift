@@ -607,9 +607,10 @@ final class BrowserSettings: ObservableObject {
         adBlockLevel = defaults.string(forKey: Keys.adBlockLevel).flatMap(AdBlockLevel.init(rawValue:)) ?? .standard
         enabledFilterLists = defaults.stringArray(forKey: Keys.enabledFilterLists)
         cosmeticFiltering = bool(Keys.cosmeticFiltering, true)
-        // The Chromium build's defaults: Google sign-in and Facebook widgets blocked, X and LinkedIn embeds kept.
-        blockSocialGoogle = bool(Keys.blockSocialGoogle, true)
-        blockSocialFacebook = bool(Keys.blockSocialFacebook, true)
+        // Off by default: blocking these also breaks "Continue with Google" and Facebook Login
+        // buttons the person clicks (claude.ai's Google sign-in, for one).
+        blockSocialGoogle = bool(Keys.blockSocialGoogle, false)
+        blockSocialFacebook = bool(Keys.blockSocialFacebook, false)
         blockSocialTwitter = bool(Keys.blockSocialTwitter, false)
         blockSocialLinkedIn = bool(Keys.blockSocialLinkedIn, false)
         stripTrackingParams = bool(Keys.stripTrackingParams, true)
