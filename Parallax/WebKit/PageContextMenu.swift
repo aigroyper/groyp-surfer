@@ -168,7 +168,7 @@ enum PageContextMenu {
                             replacesCopy: entries.joined().contains(.copy)) {
             menu.addItem(item)
         }
-        // Chrome puts Autofill first in a form field's menu.
+        // Chrome puts Autofill first in a form field's menu: saved passwords, then addresses.
         if hit.editable, let store = host as? TabStore, !store.settings.autofillAddresses.isEmpty {
             let addresses = store.settings.autofillAddresses
             let fill = NSMenuItem(title: "Fill Address", action: nil, keyEquivalent: "")
@@ -179,6 +179,10 @@ enum PageContextMenu {
             fill.submenu = sub
             menu.insertItem(.separator(), at: 0)
             menu.insertItem(fill, at: 0)
+        }
+        if hit.editable, let store = host as? TabStore, let passwords = store.passwordMenuItem(for: tab) {
+            menu.insertItem(.separator(), at: 0)
+            menu.insertItem(passwords, at: 0)
         }
     }
 

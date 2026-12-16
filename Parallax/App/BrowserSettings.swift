@@ -301,6 +301,21 @@ final class BrowserSettings: ObservableObject {
     @Published var autofillAddresses: [AutofillAddress] {
         didSet { defaults.set(try? JSONEncoder().encode(autofillAddresses), forKey: Keys.autofillAddresses) }
     }
+    /// Offer to save a password after a sign-in. Per profile. The logins themselves are in the keychain.
+    @Published var offerToSavePasswords: Bool { didSet { defaults.set(offerToSavePasswords, forKey: Keys.offerToSavePasswords) } }
+    /// Origins where the person chose "Never for this site" (`https://example.com`). Per profile.
+    @Published private(set) var passwordNeverSave: [String] {
+        didSet { defaults.set(passwordNeverSave, forKey: Keys.passwordNeverSave) }
+    }
+
+    func neverSavePasswords(on origin: LoginOrigin) {
+        let key = origin.description
+        if !passwordNeverSave.contains(key) { passwordNeverSave = (passwordNeverSave + [key]).sorted() }
+    }
+
+    func allowSavingPasswords(on origin: String) {
+        passwordNeverSave.removeAll { $0 == origin }
+    }
 
     /// Engine for address-bar searches and “Search the Web for…”.
     @Published var searchEngine: SearchEngine { didSet { defaults.set(searchEngine.rawValue, forKey: Keys.searchEngine) } }
@@ -416,6 +431,8 @@ final class BrowserSettings: ObservableObject {
         static let showBookmarksBar = "settings.bookmarks.showBar"
         static let siteSearches = "settings.search.siteSearches"
         static let autofillAddresses = "settings.autofill.addresses"
+        static let offerToSavePasswords = "settings.passwords.offerToSave"
+        static let passwordNeverSave = "settings.passwords.neverSave"
         static let gpc = "settings.privacy.globalPrivacyControl"
         static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
         static let fingerprinting = "settings.privacy.fingerprintingProtection"
@@ -463,6 +480,8 @@ final class BrowserSettings: ObservableObject {
             .flatMap { try? JSONDecoder().decode(SecurityMeasures.self, from: $0) } ?? SecurityMeasures()
         autofillAddresses = defaults.data(forKey: Keys.autofillAddresses)
             .flatMap { try? JSONDecoder().decode([AutofillAddress].self, from: $0) } ?? []
+        offerToSavePasswords = bool(Keys.offerToSavePasswords, true)
+        passwordNeverSave = defaults.stringArray(forKey: Keys.passwordNeverSave) ?? []
         siteSearches = defaults.data(forKey: Keys.siteSearches)
             .flatMap { try? JSONDecoder().decode([SiteSearch].self, from: $0) } ?? SiteSearch.defaults
         sleepTabsAfterMinutes = shared.object(forKey: Keys.sleepTabsAfter) as? Int ?? 60
@@ -713,7 +732,7 @@ final class BrowserSettings: ObservableObject {
         Keys.adBlockLevel, Keys.enabledFilterLists, Keys.cosmeticFiltering,
         Keys.blockSocialGoogle, Keys.blockSocialFacebook, Keys.blockSocialTwitter, Keys.blockSocialLinkedIn,
         Keys.stripTrackingParams, Keys.debounceRedirects, Keys.deAmp, Keys.blockDangerousSites,
-        Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
+        Keys.autofillAddresses, Keys.offerToSavePasswords, Keys.passwordNeverSave, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 
     /// Settings that used to be app-wide and became per profile (theme, light or dark, reader

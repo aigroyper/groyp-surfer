@@ -52,6 +52,9 @@ struct BrowserWindowView: View {
                                     .animation(.easeInOut(duration: 0.3), value: store.agentGlowVisible)
                                     .allowsHitTesting(false)
                                 }
+                                .overlay(alignment: .topTrailing) {
+                                    PasswordSavePromptView(store: store, tab: tab)
+                                }
                                 .padding(.trailing, pageInset)
                             // The docked cards' gaps take the window's color, like the bezel around the frame.
                             if pageInset > 0 {

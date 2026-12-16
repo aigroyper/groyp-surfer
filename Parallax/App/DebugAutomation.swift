@@ -32,7 +32,8 @@ import WebKit
 ///                      (or <id>) / log each window's theme
 ///   dump:<label>       – append tab state + a small DOM probe to automation.log
 ///   copy:<text> | clip – set / log the clipboard
-///   fill | passwords   – Fill from Clipboard / Open Passwords (same as the menu items)
+///   fill | passwords   – Edit ▸ Fill Password / Passwords… (same as the menu items)
+///   pw…                – the password manager: see DebugAutomation+Passwords.swift
 ///   login              – log whether the page shows a password field
 ///   pagejs:<code>      – run JS in the page's own world (like the site's scripts would)
 ///   draft:<text>       – focus the address bar and type text (logs suggestions)
@@ -250,8 +251,8 @@ enum DebugAutomation {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(arg, forType: .string)
                 case "clip": log("  clipboard=\(NSPasteboard.general.string(forType: .string)?.debugDescription ?? "nil")")
-                case "fill": store.fillFromClipboard()
-                case "passwords": store.openPasswords()
+                case "fill": store.fillPasswordCommand()
+                case "passwords": store.showPasswordSettings()
                 case "login":
                     store.selectedTab?.refreshLoginFormState()
                     try? await Task.sleep(for: .milliseconds(300))
@@ -356,6 +357,8 @@ enum DebugAutomation {
                     await runGaps(cmd, arg, store: store)
                 case "fsenter", "fsprobe", "appactivate", "appdeactivate", "fsclick":
                     await runFullscreen(cmd, arg, store: store)
+                case _ where cmd.hasPrefix("pw"):
+                    await runPasswords(cmd, arg, store: store)
                 case "readerstate": log("  available=\(store.selectedTab?.readerAvailable ?? false) article=\(store.selectedTab?.readerArticle.map { "\($0.title) words=\($0.wordCount)" } ?? "nil")")
                 case "snapwebs":
                     func webs(_ v: NSView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(webs) }

@@ -593,6 +593,7 @@ final class TabStore: ObservableObject, TabHost {
             groups[i].collapsed = false
         }
         if selectedID != tab.id {
+            PasswordSuggestions.shared.hide()
             // Moving between the panes of one split view leaves every pane on screen.
             let before = visiblePanes
             let after = panes(showing: tab)
@@ -1367,19 +1368,6 @@ final class TabStore: ObservableObject, TabHost {
 
     /// Bumped when the find text is set from outside the bar (⌘E), so the bar shows it.
     @Published private(set) var findQueryToken = 0
-
-    // MARK: Passwords
-
-    func openPasswords() {
-        PasswordHelper.openPasswordsApp(for: selectedTab?.displayURL) { [weak self] in self?.post($0) }
-    }
-
-    func fillFromClipboard() {
-        guard let tab = selectedTab, !tab.isStartPage else {
-            post(Notice(text: PasswordAssist.FillRefusal.notAWebPage.message, symbol: .key, kind: .error)); return
-        }
-        PasswordHelper.fillFromClipboard(into: tab) { [weak self] in self?.post($0) }
-    }
 
     func hideFindBar() {
         isFindBarVisible = false
