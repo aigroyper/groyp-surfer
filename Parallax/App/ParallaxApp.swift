@@ -28,6 +28,15 @@ struct ParallaxApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// Waits for Clear when quitting and Forget me, which ask WebKit to remove data.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let app = AppModel.current, QuitCleanup.hasWork(app.stores) else { return .terminateNow }
+            QuitCleanup.run(app.stores) { NSApp.reply(toApplicationShouldTerminate: true) }
+            return .terminateLater
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             // Close the meeting recording's file so it plays.

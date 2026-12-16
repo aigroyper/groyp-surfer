@@ -32,6 +32,12 @@ enum PrivacyControls {
         return true
     }
 
+    /// Refuses every cookie in a profile's data store, first-party included (Chrome's "Block all
+    /// cookies"). Cookies already stored stay until cleared. WebKit's own switch, macOS 14+.
+    static func setBlocksAllCookies(_ block: Bool, for store: WKWebsiteDataStore) {
+        store.httpCookieStore.setCookiePolicy(block ? .disallow : .allow, completionHandler: nil)
+    }
+
     static func trackingPreventionIsOn(_ store: WKWebsiteDataStore) -> Bool? {
         let selector = NSSelectorFromString("_resourceLoadStatisticsEnabled")
         guard store.responds(to: selector),

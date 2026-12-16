@@ -20,6 +20,11 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
     var post: ((Notice) -> Void)?
     let adBlockRules = AdBlockRules()
     let notifications = WebNotificationBridge()
+    /// The profile's per-site choices. Sites with their own fingerprinting level go into the
+    /// strict script. Set by the window that made this host.
+    weak var siteSettings: SiteSettingsStore? {
+        didSet { applySettings() }
+    }
     /// Skips a rebuild when the panel or another unrelated setting changes.
     private var appliedScriptKey = ""
     /// The general ad and tracker list installed now; its name changes with the site exceptions.
@@ -81,6 +86,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         ].map { $0 ? "1" : "0" }.joined() + "|" + settings.adBlockExceptions.joined(separator: ",")
             + "|" + settings.adBlockLevel.rawValue + "|" + (settings.enabledFilterLists?.joined(separator: ",") ?? "default")
             + "|\(filterLists.revision)"
+            + "|" + strictKey
         if key == appliedScriptKey { return }
         appliedScriptKey = key
         contentController.removeAllUserScripts()
@@ -94,6 +100,12 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(FormEdits.pageScript)
         if settings.sendGlobalPrivacyControl {
             contentController.addUserScript(PrivacyControls.gpcScript)
+        }
+        // Strict fingerprinting, wherever it applies: the profile's level or a site's own.
+        let overrides = siteSettings?.fingerprintingOverrides ?? [:]
+        if settings.fingerprintingLevel == .strict || overrides.values.contains(.strict) {
+            contentController.addUserScript(Fingerprinting.strictScript(defaultLevel: settings.fingerprintingLevel,
+                                                                        sites: overrides))
         }
         if settings.security.blockClipboardRead {
             contentController.addUserScript(SecurityMeasures.clipboardScript)
@@ -200,6 +212,13 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
                 waiting.forEach { $0() }
             }
         }
+    }
+
+    /// The profile's level and the sites with their own, so a change rebuilds the scripts.
+    private var strictKey: String {
+        let overrides = siteSettings?.fingerprintingOverrides ?? [:]
+        return settings.fingerprintingLevel.rawValue + ":"
+            + overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ",")
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {

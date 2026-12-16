@@ -46,8 +46,10 @@ final class SecurityMeasuresTests: XCTestCase {
         XCTAssertEqual(InternalPage.settings(.security).url.absoluteString, "parallax://settings/security")
         XCTAssertEqual(SettingsTab.security.title, "Advanced security measures")
         let order = SettingsTab.allCases
-        XCTAssertEqual(order.firstIndex(of: .security), order.firstIndex(of: .privacy).map { $0 + 1 },
-                       "sits right after Privacy")
+        XCTAssertEqual(order.firstIndex(of: .shields), order.firstIndex(of: .privacy).map { $0 + 1 },
+                       "Shields sits right after Privacy, as in Chromium")
+        XCTAssertEqual(order.firstIndex(of: .security), order.firstIndex(of: .shields).map { $0 + 1 },
+                       "then Advanced security measures")
     }
 
     // MARK: Decisions

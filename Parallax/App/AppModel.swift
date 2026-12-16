@@ -366,6 +366,10 @@ final class AppModel: ObservableObject {
         activation[ObjectIdentifier(store)] = nil
         if keyStore === store { keyStore = stores.first }
         for tab in store.tabs { tab.tearDown() }
+        // Closing a window closes its tabs: their sites may be ready to forget.
+        for site in Set(store.tabs.compactMap { $0.committedSite ?? SiteHost.key(for: $0.displayURL) }) {
+            store.tabLeftSite(site)
+        }
     }
 
     /// Opens one SwiftUI window per saved window after the first. Safe to call from every window.

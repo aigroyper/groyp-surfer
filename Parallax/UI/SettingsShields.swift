@@ -122,3 +122,154 @@ struct SocialBlockingRows: View {
 private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
+
+/// Which cookies a profile refuses (Settings ▸ Shields ▸ Block cookies), as in Chromium.
+enum CookieBlocking: String, CaseIterable, Identifiable {
+    /// Every cookie, first-party included.
+    case all
+    /// Third-party cookies, through WebKit's tracking prevention (Safari's default).
+    case crossSite
+    case off
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .all: "All"
+        case .crossSite: "Cross-site"
+        case .off: "Off"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .all: "No site can store cookies, so you can’t stay signed in anywhere. Cookies already saved stay until you clear them."
+        case .crossSite: "Sites keep their own cookies; embedded content from other sites can’t track you with theirs. Trackers’ storage is also cut short."
+        case .off: "Every site, embedded or not, may store cookies. Some older sign-in and embed flows need this."
+        }
+    }
+
+    @MainActor static func of(_ settings: BrowserSettings) -> CookieBlocking {
+        if settings.blockAllCookies { return .all }
+        return settings.preventCrossSiteTracking ? .crossSite : .off
+    }
+
+    @MainActor func apply(to settings: BrowserSettings) {
+        settings.blockAllCookies = self == .all
+        settings.preventCrossSiteTracking = self != .off
+    }
+}
+
+extension FingerprintingLevel {
+    var detail: String {
+        switch self {
+        case .off: "Pages read this Mac’s real canvas, audio, screen size and fonts."
+        case .standard: "Safari’s protection: canvas and audio readings get a little noise, pages see the window’s size instead of the screen’s, and only the fonts that come with macOS. Pages look the same."
+        case .strict: "Standard, plus canvas, WebGL and audio readings come back blank and pages see two processor cores. Drawing, photo editing and audio sites may not work; allow them one by one from the Shields button."
+        }
+    }
+}
+
+/// Settings ▸ Shields: the profile's defaults for blocking, with the sites that have their own.
+struct ShieldsSettings: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+    @ObservedObject var sites: SiteSettingsStore
+
+    var body: some View {
+        Text("What this profile blocks on every site. Change it for one site from the Shields button right of the address. Changes apply when a page next loads.")
+            .font(theme.ui(TypeScale.footnote))
+            .foregroundStyle(theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        SettingsCard(title: "Trackers and ads",
+                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The filter lists come from their publishers and are checked about once a day, without cookies. Until they have downloaded, a short built-in list is used. Allow a site here or from the Shields button. YouTube, Prime Video and Rumble keep their own blockers. New settings apply to pages as they load.") {
+            ToggleRow(title: "Block ads and trackers", isOn: $settings.blockTrackers)
+            if settings.blockTrackers {
+                RowDivider()
+                AdBlockLevelRows(settings: settings)
+                RowDivider()
+                FilterListRows(settings: settings)
+                RowDivider()
+                SocialBlockingRows(settings: settings)
+                RowDivider()
+                AdExceptionsRows(store: store, settings: settings)
+            }
+            RowDivider()
+            ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
+            RowDivider()
+            ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
+            RowDivider()
+            ToggleRow(title: "Block Rumble ads", isOn: $settings.blockRumbleAds)
+        }
+
+        SettingsCard(title: "Fingerprinting",
+                     footer: "Fingerprinting recognizes this Mac across sites from small differences in how it draws, plays sound and reports its hardware. Everything happens on this Mac; no lists are downloaded.") {
+            SettingsRow(title: "Block fingerprinting", detail: settings.fingerprintingLevel.detail) {
+                SegmentedChoice(options: FingerprintingLevel.allCases, label: \.label, selection: $settings.fingerprintingLevel)
+            }
+            let own = sites.fingerprintingOverrides.sorted { $0.key < $1.key }
+            if !own.isEmpty {
+                RowDivider()
+                exceptionList(title: "Sites with their own level", entries: own.map { ($0.key, $0.value.label) }) { host in
+                    store.setFingerprinting(nil, host: host)
+                }
+            }
+        }
+
+        SettingsCard(title: "Cookies") {
+            let blocking = Binding(get: { CookieBlocking.of(settings) }, set: { $0.apply(to: settings) })
+            SettingsRow(title: "Block cookies", detail: blocking.wrappedValue.detail) {
+                SegmentedChoice(options: CookieBlocking.allCases, label: \.label, selection: blocking)
+            }
+        }
+
+        SettingsCard(title: "Scripts",
+                     footer: settings.blockScripts
+                        ? "Most sites need scripts for menus, video and sign-in. Allow a site from the Shields button; it is listed here."
+                        : "Sites listed here have scripts turned off. Turn them off for one site from the Shields button.") {
+            ToggleRow(title: "Block scripts", isOn: $settings.blockScripts,
+                      detail: "Pages run without JavaScript, except on sites you allow. Open pages reload.")
+            let exceptions = sites.policies
+                .filter { $0.value.javascript == (settings.blockScripts ? .allow : .deny) }
+                .keys.sorted()
+            if !exceptions.isEmpty {
+                RowDivider()
+                exceptionList(title: settings.blockScripts ? "Allowed sites" : "Sites without scripts",
+                              entries: exceptions.map { ($0, nil) }) { host in
+                    store.setJavaScript(!settings.blockScripts, host: host)
+                }
+            }
+        }
+
+        SettingsCard(title: "Toolbar") {
+            ToggleRow(title: "Show the Shields button", isOn: $settings.showShieldsButton,
+                      detail: "A shield right of the address. Click it for this site’s Shields. The site information button left of the address has the same controls.")
+            if settings.showShieldsButton {
+                RowDivider()
+                ToggleRow(title: "Show the number of blocked items on the Shields button", isOn: $settings.shieldsShowCount)
+            }
+        }
+    }
+
+    /// Sites with their own choice, each with a Reset button.
+    private func exceptionList(title: String, entries: [(String, String?)], reset: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(theme.ui(TypeScale.footnote, .semibold))
+                .foregroundStyle(theme.textSecondary)
+            ForEach(entries, id: \.0) { entry in
+                HStack {
+                    Text(entry.0).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
+                    if let note = entry.1 {
+                        Text(note).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
+                    }
+                    Spacer()
+                    Button("Reset") { reset(entry.0) }
+                        .buttonStyle(SettingsButtonStyle())
+                }
+            }
+        }
+        .padding(16)
+    }
+}

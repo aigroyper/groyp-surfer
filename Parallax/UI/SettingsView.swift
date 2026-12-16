@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, appearance, newTab, privacy, security, autofill, performance
+    case general, appearance, newTab, privacy, shields, security, autofill, performance
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         case .newTab: "New Tab"
         case .privacy: "Privacy"
+        case .shields: "Shields"
         case .security: "Advanced security measures"
         case .autofill: "Autofill"
         case .performance: "Performance"
@@ -20,6 +21,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: .palette
         case .newTab: .layoutGrid
         case .privacy: .hand
+        case .shields: .shield
         case .security: .shieldAlert
         case .autofill: .listChecks
         case .performance: .gauge
@@ -81,6 +83,7 @@ struct SettingsPage: View {
                         case .appearance: AppearanceSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
                         case .privacy: PrivacySettings(store: store, settings: store.settings, modal: $modal)
+                        case .shields: ShieldsSettings(store: store, settings: store.settings, sites: store.siteSettings)
                         case .security: SecuritySettings(store: store, settings: store.settings)
                         case .autofill: AutofillSettings(store: store, settings: store.settings)
                         case .performance: PerformanceSettings(store: store, settings: store.settings)

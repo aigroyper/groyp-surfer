@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings ▸ Privacy: tracking prevention, Global Privacy Control, autoplay, clearing data.
+/// Settings ▸ Privacy: clearing data (now, per site on close, at quit), Global Privacy Control, media.
 struct PrivacySettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
@@ -15,17 +15,32 @@ struct PrivacySettings: View {
                     .buttonStyle(SettingsButtonStyle())
             }
         }
+        SettingsCard(title: "Forget sites",
+                     footer: "When the last tab of a site closes, its cookies and website data are cleared from this profile after a few seconds, and when the app quits. A tab reopened in that time keeps them. Data a site shares with another open tab of the same site stays. Choose for one site from the Shields button.") {
+            ToggleRow(title: "Forget me when I close a site", isOn: $settings.forgetSitesOnClose,
+                      detail: "You are signed out of sites the next time you open them.")
+        }
+        SettingsCard(title: "Clear when quitting",
+                     footer: "Erased from this profile each time the app quits. Private windows keep nothing anyway.") {
+            ForEach(ClearOnQuit.allCases) { kind in
+                ToggleRow(title: kind.label, isOn: Binding(
+                    get: { settings.clearOnQuit.contains(kind) },
+                    set: { on in if on { settings.clearOnQuit.insert(kind) } else { settings.clearOnQuit.remove(kind) } }
+                ), detail: kind.detail)
+                if kind != ClearOnQuit.allCases.last { RowDivider() }
+            }
+        }
         SettingsCard(title: "Tracking",
-                     footer: "Prevent cross-site tracking is WebKit’s tracking prevention, the same switch as in Safari. It blocks third-party cookies and limits how long trackers can keep data. Turning it off allows third-party cookies, which some older sign-in and embed flows need. Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load.") {
-            ToggleRow(title: "Prevent cross-site tracking (blocks third-party cookies)", isOn: $settings.preventCrossSiteTracking)
-            RowDivider()
+                     footer: "Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load. Cookies, fingerprinting, scripts and trackers are in Settings ▸ Shields.") {
             ToggleRow(title: "Send Global Privacy Control", isOn: $settings.sendGlobalPrivacyControl)
-            RowDivider()
-            ToggleRow(title: "Protect against fingerprinting", isOn: $settings.protectFingerprinting,
-                      detail: "Safari’s fingerprinting protection. Sites get slightly altered canvas and audio readings, the window’s size instead of the screen’s, and only the fonts that come with macOS, so they can’t recognize this Mac across sites. Pages look the same. Applies on the next load.")
             RowDivider()
             SettingsRow(title: "Always use secure connections", detail: "Addresses are upgraded to HTTPS. A site you allow on HTTP is listed under Sites.") {
                 Text("On").font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.textSecondary)
+            }
+            RowDivider()
+            SettingsRow(title: "Shields", detail: "Trackers and ads, fingerprinting, cookies and scripts.") {
+                Button("Open") { store.showSettings(.shields) }
+                    .buttonStyle(SettingsButtonStyle())
             }
         }
         SettingsCard(title: "Link cleaning",
@@ -44,7 +59,7 @@ struct PrivacySettings: View {
             ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)
             RowDivider()
             ToggleRow(title: "Automatic picture in picture", isOn: $settings.autoPictureInPicture,
-                      detail: "A video playing with sound floats in its own window when you switch to another tab, and goes back into the page when you return to it. ⌃⌘P floats or closes it any time.")
+                      detail: "A video playing with sound floats in its own window when you switch to another tab, minimize the window, hide the app (⌘H) or cover the window completely, and goes back into the page when you return. ⌃⌘P floats or closes it any time.")
             RowDivider()
             ToggleRow(title: "Pop out live chat with the video", isOn: $settings.popOutLiveChat,
                       detail: "When a live stream on X, YouTube, Rumble, Kick or Twitch floats, its chat opens in a small window you can move and resize. ⌃⌘C opens or closes it any time.")

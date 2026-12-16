@@ -815,6 +815,16 @@ final class BrowserTab: ObservableObject, Identifiable {
         }
     }
 
+    /// The site (host key) this tab last committed. Forget-me hears when a tab leaves a site.
+    private(set) var committedSite: String?
+
+    private func noteSite(_ site: String?) {
+        guard site != committedSite else { return }
+        let old = committedSite
+        committedSite = site
+        if let old { controller.host?.tabLeftSite(old) }
+    }
+
     /// Releases page resources when the tab closes.
     func tearDown() {
         observations.removeAll()
@@ -853,6 +863,7 @@ final class BrowserTab: ObservableObject, Identifiable {
                         }
                         self.url = u
                         self.requestedURL = nil
+                        self.noteSite(SiteHost.key(for: u))
                     }
                     self.onSessionRelevantChange?()
                 }

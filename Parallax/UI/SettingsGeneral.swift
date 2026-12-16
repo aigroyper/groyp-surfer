@@ -21,29 +21,14 @@ struct GeneralSettings: View {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
         DefaultBrowserSettings()
+        SettingsCard(title: "Downloads",
+                     footer: "Files go to the Downloads folder in your home folder. Installers and scripts still ask before they are saved.") {
+            ToggleRow(title: "Ask where to save each file", isOn: $settings.askWhereToSaveDownloads,
+                      detail: "Off saves each file straight to Downloads. A file with the same name is kept, and the new one gets a number.")
+        }
         NotesSettings(store: store)
         RecordingSettings(store: store)
         SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
-        SettingsCard(title: "Ads and trackers",
-                     footer: "Blocks ads, ad pixels, analytics and session-recording servers on every site, and hides the empty boxes they leave. The filter lists come from their publishers and are checked about once a day, without cookies. Until they have downloaded, a short list built into Parallax is used. Allow a site here or from the site info button left of the address. YouTube, Prime Video and Rumble keep their own blockers. New settings apply to pages as they load.") {
-            ToggleRow(title: "Block ads and trackers", isOn: $settings.blockTrackers)
-            if settings.blockTrackers {
-                RowDivider()
-                AdBlockLevelRows(settings: settings)
-                RowDivider()
-                FilterListRows(settings: settings)
-                RowDivider()
-                SocialBlockingRows(settings: settings)
-                RowDivider()
-                AdExceptionsRows(store: store, settings: settings)
-            }
-            RowDivider()
-            ToggleRow(title: "Block YouTube ads", isOn: $settings.blockYouTubeAds)
-            RowDivider()
-            ToggleRow(title: "Block Prime Video ads", isOn: $settings.blockPrimeVideoAds)
-            RowDivider()
-            ToggleRow(title: "Block Rumble ads", isOn: $settings.blockRumbleAds)
-        }
         AssistantSettings(store: store, panel: store.assistant)
         GrokOverlaySettings()
         SettingsCard(title: "About") {
@@ -86,7 +71,7 @@ struct SitesSettings: View {
         let hosts = sites.customizedHosts
         let current = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL)
         SettingsCard(title: "Sites",
-                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, JavaScript, and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
+                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, JavaScript, fingerprinting, forget me and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
             if let host = current {
                 let popups = sites.policy(for: host).popups
                 SettingsRow(title: host, detail: "Popups on this site") {
@@ -98,10 +83,12 @@ struct SitesSettings: View {
                     .font(theme.ui(TypeScale.footnote))
                 }
                 RowDivider()
-                SettingsRow(title: "JavaScript", detail: "Let this site run its scripts. Turn it off and the page reloads without them.") {
+                SettingsRow(title: "JavaScript", detail: store.settings.blockScripts
+                            ? "Scripts are blocked on every site (Settings ▸ Shields). Turn this on to allow this site’s scripts. The page reloads."
+                            : "Let this site run its scripts. Turn it off and the page reloads without them.") {
                     SquareSwitch(isOn: Binding(
-                        get: { sites.policy(for: host).allowsJavaScript },
-                        set: { sites.setJavaScript($0, host: host); store.reloadSite(host) }
+                        get: { store.allowsJavaScript(onSite: host) },
+                        set: { store.setJavaScript($0, host: host) }
                     ), label: "JavaScript on \(host)")
                 }
                 RowDivider()
@@ -178,13 +165,16 @@ struct SitesSettings: View {
         if abs(policy.zoom - 1) > 0.01 { parts.append("Zoom \(Int((policy.zoom * 100).rounded()))%") }
         if policy.audioMuted { parts.append("Muted") }
         if policy.allowHTTP { parts.append("HTTP allowed") }
-        if !policy.allowsJavaScript { parts.append("JavaScript off") }
+        if policy.javascript == .deny { parts.append("JavaScript off") }
+        if policy.javascript == .allow { parts.append("JavaScript allowed") }
+        if let level = policy.fingerprinting { parts.append("Fingerprinting \(level.label.lowercased())") }
+        if let forget = policy.forget { parts.append(forget ? "Forgotten on close" : "Remembered") }
         return parts.joined(separator: " · ")
     }
 }
 
 /// Sites where ads and trackers are allowed, with Remove, and a field to add one.
-private struct AdExceptionsRows: View {
+struct AdExceptionsRows: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings

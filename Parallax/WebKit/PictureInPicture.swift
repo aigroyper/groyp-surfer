@@ -1,3 +1,4 @@
+import AppKit
 import WebKit
 
 /// Floats the video that was right-clicked, or the largest one playing, in a system
@@ -97,11 +98,14 @@ enum PictureInPicture {
     /// `done` runs once, when the page answers or after 2 s.
     @MainActor
     static func autoFloat(_ tab: BrowserTab, entered: ((BrowserTab) -> Void)? = nil, done: (() -> Void)? = nil) {
-        guard shouldAutoFloat(tab) else { done?(); return }
+        // Minimizing reports both "will minimize" and "covered": ask the page once.
+        guard shouldAutoFloat(tab), asking.insert(tab.id).inserted else { done?(); return }
         var finished = false
+        let id = tab.id
         let finish = {
             if finished { return }
             finished = true
+            asking.remove(id)
             done?()
         }
         tab.webView.callAsyncJavaScript(autoEnterScript, arguments: [:], in: nil, in: .page) { [weak tab] result in
@@ -114,6 +118,9 @@ enum PictureInPicture {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish() }
     }
+
+    /// Tabs whose page is being asked to float right now.
+    @MainActor private static var asking = Set<UUID>()
 
     /// Back on the tab: a float that started on its own goes back into the page.
     @MainActor
@@ -174,5 +181,57 @@ enum PictureInPicture {
 
     static var pageScript: WKUserScript {
         WKUserScript(source: pageSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
+    }
+}
+
+
+/// Automatic picture in picture when the window leaves the screen, as in Chromium: minimizing it,
+/// hiding the app (⌘H), or another window covering it completely. Coming back puts the video
+/// back into the page. Switching to another app with the window still in view does nothing.
+@MainActor
+enum WindowVisibilityFloat {
+    /// Whether a window in this occlusion state counts as out of view.
+    static func isOutOfView(_ state: NSWindow.OcclusionState, isMiniaturized: Bool) -> Bool {
+        isMiniaturized || !state.contains(.visible)
+    }
+
+    /// Watches one browser window. Returns the observers to keep.
+    static func observe(_ window: NSWindow, store: TabStore) -> [NSObjectProtocol] {
+        let center = NotificationCenter.default
+        var observers: [NSObjectProtocol] = []
+        let left: @Sendable (Notification) -> Void = { [weak store] _ in MainActor.assumeIsolated { store?.windowLeftView() } }
+        let back: @Sendable (Notification) -> Void = { [weak store] _ in MainActor.assumeIsolated { store?.windowCameBack() } }
+        observers.append(center.addObserver(forName: NSWindow.willMiniaturizeNotification, object: window, queue: .main, using: left))
+        observers.append(center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main, using: back))
+        observers.append(center.addObserver(forName: NSApplication.willHideNotification, object: nil, queue: .main, using: left))
+        observers.append(center.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main, using: back))
+        observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window,
+                                            queue: .main) { [weak store, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let store, let window, window.isVisible || window.isMiniaturized else { return }
+                if isOutOfView(window.occlusionState, isMiniaturized: window.isMiniaturized) {
+                    store.windowLeftView()
+                } else if !NSApp.isHidden {
+                    store.windowCameBack()
+                }
+            }
+        })
+        return observers
+    }
+}
+
+extension TabStore {
+    /// This window went out of view: float the selected tab's playing video (Automatic picture in picture).
+    func windowLeftView() {
+        // A video in its own fullscreen window covers this one: that isn't leaving it.
+        guard settings.autoPictureInPicture, let tab = selectedTab,
+              tab.webView.fullscreenState == .notInFullscreen else { return }
+        PictureInPicture.autoFloat(tab, entered: { [weak self] in self?.popOutLiveChatWithFloat($0) })
+    }
+
+    /// This window is in view again: a video that floated on its own goes back into the page.
+    func windowCameBack() {
+        guard let tab = selectedTab else { return }
+        PictureInPicture.autoReturn(tab)
     }
 }

@@ -156,16 +156,17 @@ struct SiteInfoPanel: View {
         }
     }
 
-    // MARK: Ads and trackers
+    // MARK: Shields
 
-    /// The built-in blocker on this site: a switch (on = blocking) and what it stopped on this page.
+    /// The site's Shields: the ad and tracker blocker (on = blocking) and what it stopped on this
+    /// page, fingerprinting, scripts, and forget me. Each follows Settings ▸ Shields until changed here.
     private var adsSection: some View {
         let blocking = store.blocksAds(on: tab)
         return VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("Ads and trackers")
+            sectionLabel("Shields")
             if store.settings.blockTrackers {
                 rowLayout(symbol: blocking ? .shieldCheck : .shieldOff,
-                          title: blocking ? "Blocked on this site" : "Allowed on this site",
+                          title: blocking ? "Trackers and ads blocked" : "Trackers and ads allowed",
                           detail: adsDetail(blocking)) {
                     SquareSwitch(isOn: Binding(
                         get: { store.blocksAds(on: tab) },
@@ -174,13 +175,49 @@ struct SiteInfoPanel: View {
                 }
             } else {
                 rowLayout(symbol: .shieldOff, title: "Ad blocking is off",
-                          detail: "Turn on Block ads and trackers in Settings ▸ General.") {
-                    Button("Settings") { close(); store.showSettings(.general) }
+                          detail: "Turn on Block ads and trackers in Settings ▸ Shields.") {
+                    Button("Settings") { close(); store.showSettings(.shields) }
                         .buttonStyle(SettingsButtonStyle())
+                }
+            }
+            rowLayout(symbol: .eyeOff, title: "Fingerprinting") {
+                Menu(fingerprintingLabel(policy.fingerprinting)) {
+                    ForEach([nil] + FingerprintingLevel.allCases.map(Optional.some), id: \.self) { level in
+                        Button(fingerprintingLabel(level)) {
+                            guard sites.policy(for: host).fingerprinting != level else { return }
+                            store.setFingerprinting(level, host: host, reload: false)
+                            needsReload = true
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(theme.ui(TypeScale.footnote))
+                .accessibilityLabel("Fingerprinting: \(fingerprintingLabel(policy.fingerprinting))")
+            }
+            rowLayout(symbol: .code, title: "Block scripts",
+                      detail: store.allowsJavaScript(onSite: host) ? nil : "This site’s scripts don’t run.") {
+                SquareSwitch(isOn: Binding(
+                    get: { !store.allowsJavaScript(onSite: host) },
+                    set: { store.setJavaScript(!$0, host: host, reload: false); needsReload = true }
+                ), label: "Block scripts on \(host)")
+            }
+            if store.profile.persistsSession {
+                rowLayout(symbol: .eraser, title: "Forget me when I close this site",
+                          detail: store.forgets(site: host) ? "Cookies and site data go when its last tab closes." : nil) {
+                    SquareSwitch(isOn: Binding(
+                        get: { store.forgets(site: host) },
+                        set: { on in sites.setForget(on == store.settings.forgetSitesOnClose ? nil : on, host: host) }
+                    ), label: "Forget \(host) when closed")
                 }
             }
         }
         .padding(.bottom, 8)
+    }
+
+    private func fingerprintingLabel(_ level: FingerprintingLevel?) -> String {
+        guard let level else { return "Default (\(store.settings.fingerprintingLevel.label))" }
+        return level.label
     }
 
     private func adsDetail(_ blocking: Bool) -> String {
@@ -230,13 +267,6 @@ struct SiteInfoPanel: View {
                 .font(theme.ui(TypeScale.footnote))
                 .accessibilityLabel("Autoplay with sound: \(autoplayLabel(policy.autoplay))")
             }
-            rowLayout(symbol: .code, title: "JavaScript",
-                      detail: policy.allowsJavaScript ? nil : "Off: this site’s scripts don’t run.") {
-                SquareSwitch(isOn: Binding(
-                    get: { sites.policy(for: host).allowsJavaScript },
-                    set: { sites.setJavaScript($0, host: host); needsReload = true }
-                ), label: "JavaScript on \(host)")
-            }
             if tab.url?.scheme?.lowercased() == "http" || policy.allowHTTP {
                 rowLayout(symbol: .network, title: "Allow HTTP",
                           detail: "Don’t upgrade this site to HTTPS.") {
@@ -283,7 +313,7 @@ struct SiteInfoPanel: View {
     }
 
     private var hasCustomPermissions: Bool {
-        SitePermissionRow.allCases.contains { $0.choice(in: policy) != .ask } || !policy.allowsJavaScript
+        SitePermissionRow.allCases.contains { $0.choice(in: policy) != .ask }
     }
 
     private func set(_ choice: SiteChoice, for row: SitePermissionRow) {
@@ -298,7 +328,6 @@ struct SiteInfoPanel: View {
 
     private func resetPermissions() {
         for row in SitePermissionRow.allCases { set(.ask, for: row) }
-        if !sites.policy(for: host).allowsJavaScript { sites.setJavaScript(true, host: host); needsReload = true }
     }
 
     // MARK: Cookies and site data

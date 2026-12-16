@@ -1,7 +1,8 @@
 import AppKit
 import ObjectiveC
 
-/// Adds Chrome's "Paste and Go" / "Paste and Search" to the address field's right-click menu.
+/// Adds Chrome's "Paste and Go" / "Paste and Search" and "Always Show Full URLs" to the address
+/// field's right-click menu.
 ///
 /// SwiftUI's TextField edits through the window's shared field editor (an NSTextView), whose menu
 /// SwiftUI does not expose. `menu(for:)` is exchanged once on NSTextView; the extra item is added
@@ -45,6 +46,15 @@ enum AddressFieldMenu {
     }
 }
 
+private final class FullURLsAction: NSObject {
+    weak var store: TabStore?
+    init(store: TabStore) { self.store = store }
+    @MainActor @objc func fire(_ sender: Any?) {
+        guard let settings = store?.settings else { return }
+        settings.showFullURLs.toggle()
+    }
+}
+
 private final class PasteAndGoAction: NSObject {
     weak var store: TabStore?
     init(store: TabStore) { self.store = store }
@@ -59,8 +69,15 @@ extension NSTextView {
         let menu = parallax_addressMenu(for: event)
         guard isFieldEditor, let menu else { return menu }
         return MainActor.assumeIsolated {
-            guard let store = AddressFieldMenu.focusedStore, store.addressFocused, store.window === window,
-                  let clip = NSPasteboard.general.string(forType: .string)?
+            guard let store = AddressFieldMenu.focusedStore, store.addressFocused, store.window === window else { return menu }
+            let full = FullURLsAction(store: store)
+            let fullItem = NSMenuItem(title: "Always Show Full URLs", action: #selector(FullURLsAction.fire(_:)), keyEquivalent: "")
+            fullItem.target = full
+            fullItem.representedObject = full
+            fullItem.state = store.settings.showFullURLs ? .on : .off
+            menu.addItem(.separator())
+            menu.addItem(fullItem)
+            guard let clip = NSPasteboard.general.string(forType: .string)?
                     .trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty, clip.count < 4096 else { return menu }
             let action = PasteAndGoAction(store: store)
             let item = NSMenuItem(title: AddressFieldMenu.title(for: clip, store: store),

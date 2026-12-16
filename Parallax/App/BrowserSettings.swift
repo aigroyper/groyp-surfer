@@ -282,8 +282,47 @@ final class BrowserSettings: ObservableObject {
 
     /// Send Global Privacy Control (`navigator.globalPrivacyControl` and `Sec-GPC: 1`). Per profile.
     @Published var sendGlobalPrivacyControl: Bool { didSet { defaults.set(sendGlobalPrivacyControl, forKey: Keys.gpc) } }
-    /// WebKit's Advanced Fingerprinting Protection and system fonts only (`Fingerprinting`). Per profile.
-    @Published var protectFingerprinting: Bool { didSet { defaults.set(protectFingerprinting, forKey: Keys.fingerprinting) } }
+    /// Off, Standard (WebKit's Advanced Fingerprinting Protection and system fonts only) or Strict
+    /// (Standard plus blank canvas, WebGL and audio readback; see `Fingerprinting`). Per profile.
+    /// A site can have its own level (`SitePolicy.fingerprinting`).
+    @Published var fingerprintingLevel: FingerprintingLevel {
+        didSet {
+            defaults.set(fingerprintingLevel.rawValue, forKey: Keys.fingerprintingLevel)
+            // Older builds read the on/off switch: keep it in step.
+            defaults.set(fingerprintingLevel != .off, forKey: Keys.fingerprinting)
+        }
+    }
+    /// The old on/off switch: on is Standard (or Strict when that is chosen), off is Off.
+    var protectFingerprinting: Bool {
+        get { fingerprintingLevel != .off }
+        set { if newValue != protectFingerprinting { fingerprintingLevel = newValue ? .standard : .off } }
+    }
+    /// Block page scripts on every site, except sites allowed one by one (`SitePolicy.javascript`). Per profile.
+    @Published var blockScripts: Bool { didSet { defaults.set(blockScripts, forKey: Keys.blockScripts) } }
+    /// Forget a site when you close it: once no tab shows it, its cookies and website data are
+    /// cleared from this profile, and again when the app quits. A site can choose for itself
+    /// (`SitePolicy.forget`). Per profile, off by default.
+    @Published var forgetSitesOnClose: Bool { didSet { defaults.set(forgetSitesOnClose, forKey: Keys.forgetSitesOnClose) } }
+    /// Sites waiting to be forgotten (their last tab closed, or the app quit before they were).
+    /// Cleared on the next launch if the app quit first. Per profile.
+    @Published var forgetPending: [String] { didSet { defaults.set(forgetPending, forKey: Keys.forgetPending) } }
+    /// Chrome's "Always Show Full URLs": the idle address field shows the whole address, not just
+    /// the host. Per profile, off by default (the address field's right-click menu).
+    @Published var showFullURLs: Bool { didSet { defaults.set(showFullURLs, forKey: Keys.showFullURLs) } }
+    /// The Shields button right of the address field. Per profile.
+    @Published var showShieldsButton: Bool { didSet { defaults.set(showShieldsButton, forKey: Keys.showShieldsButton) } }
+    /// The number of ads and trackers blocked on the page, on the Shields button. Per profile.
+    @Published var shieldsShowCount: Bool { didSet { defaults.set(shieldsShowCount, forKey: Keys.shieldsShowCount) } }
+    /// Refuse every cookie in this profile, first-party included (Chrome's "Block all cookies"). Per profile.
+    @Published var blockAllCookies: Bool { didSet { defaults.set(blockAllCookies, forKey: Keys.blockAllCookies) } }
+    /// What is erased from this profile when the app quits (Chrome's "Clear when quitting"). Per profile.
+    @Published var clearOnQuit: Set<ClearOnQuit> {
+        didSet { defaults.set(clearOnQuit.map(\.rawValue).sorted(), forKey: Keys.clearOnQuit) }
+    }
+    /// Ask where to save each download. Off saves straight to the Downloads folder. Per profile.
+    @Published var askWhereToSaveDownloads: Bool {
+        didSet { defaults.set(askWhereToSaveDownloads, forKey: Keys.askWhereToSaveDownloads) }
+    }
     /// WebKit's Intelligent Tracking Prevention, which also blocks third-party cookies. Per profile.
     @Published var preventCrossSiteTracking: Bool { didSet { defaults.set(preventCrossSiteTracking, forKey: Keys.crossSiteTracking) } }
     /// Sites may start video or audio with sound only after a click, unless allowed per site. Per profile.
@@ -418,7 +457,18 @@ final class BrowserSettings: ObservableObject {
         static let autofillAddresses = "settings.autofill.addresses"
         static let gpc = "settings.privacy.globalPrivacyControl"
         static let crossSiteTracking = "settings.privacy.preventCrossSiteTracking"
+        /// The on/off switch of older builds. Read once to seed `fingerprintingLevel`, then kept in step.
         static let fingerprinting = "settings.privacy.fingerprintingProtection"
+        static let fingerprintingLevel = "settings.privacy.fingerprintingLevel"
+        static let blockScripts = "settings.shields.blockScripts"
+        static let forgetSitesOnClose = "settings.privacy.forgetSitesOnClose"
+        static let forgetPending = "settings.privacy.forgetPending"
+        static let showShieldsButton = "settings.shields.showButton"
+        static let showFullURLs = "settings.toolbar.showFullURLs"
+        static let shieldsShowCount = "settings.shields.showCount"
+        static let blockAllCookies = "settings.privacy.blockAllCookies"
+        static let clearOnQuit = "settings.privacy.clearOnQuit"
+        static let askWhereToSaveDownloads = "settings.downloads.askWhereToSave"
         static let blockAutoplaySound = "settings.privacy.blockAutoplaySound"
         static let autoPictureInPicture = "settings.media.autoPictureInPicture"
         static let popOutLiveChat = "settings.media.popOutLiveChat"
@@ -455,7 +505,21 @@ final class BrowserSettings: ObservableObject {
         restoreTabsOnLaunch = sharedBool(Keys.restore, true)
         sendGlobalPrivacyControl = bool(Keys.gpc, true)
         preventCrossSiteTracking = bool(Keys.crossSiteTracking, true)
-        protectFingerprinting = bool(Keys.fingerprinting, true)
+        if let raw = defaults.string(forKey: Keys.fingerprintingLevel), let level = FingerprintingLevel(rawValue: raw) {
+            fingerprintingLevel = level
+        } else {
+            // Older builds had one switch: on is Standard, off is Off.
+            fingerprintingLevel = bool(Keys.fingerprinting, true) ? .standard : .off
+        }
+        blockScripts = bool(Keys.blockScripts, false)
+        forgetSitesOnClose = bool(Keys.forgetSitesOnClose, false)
+        forgetPending = defaults.stringArray(forKey: Keys.forgetPending) ?? []
+        showShieldsButton = bool(Keys.showShieldsButton, true)
+        showFullURLs = bool(Keys.showFullURLs, false)
+        shieldsShowCount = bool(Keys.shieldsShowCount, true)
+        blockAllCookies = bool(Keys.blockAllCookies, false)
+        clearOnQuit = Set((defaults.stringArray(forKey: Keys.clearOnQuit) ?? []).compactMap(ClearOnQuit.init(rawValue:)))
+        askWhereToSaveDownloads = bool(Keys.askWhereToSaveDownloads, true)
         blockAutoplaySound = bool(Keys.blockAutoplaySound, false)
         autoPictureInPicture = bool(Keys.autoPictureInPicture, true)
         popOutLiveChat = bool(Keys.popOutLiveChat, true)
@@ -713,6 +777,8 @@ final class BrowserSettings: ObservableObject {
         Keys.adBlockLevel, Keys.enabledFilterLists, Keys.cosmeticFiltering,
         Keys.blockSocialGoogle, Keys.blockSocialFacebook, Keys.blockSocialTwitter, Keys.blockSocialLinkedIn,
         Keys.stripTrackingParams, Keys.debounceRedirects, Keys.deAmp, Keys.blockDangerousSites,
+        Keys.fingerprintingLevel, Keys.blockScripts, Keys.forgetSitesOnClose, Keys.showShieldsButton, Keys.shieldsShowCount, Keys.showFullURLs,
+        Keys.blockAllCookies, Keys.clearOnQuit, Keys.askWhereToSaveDownloads,
         Keys.autofillAddresses, Keys.security, Keys.appearance, Keys.readerFontSize, ThemeManager.Keys.active,
     ]
 
@@ -765,6 +831,7 @@ final class BrowserSettings: ObservableObject {
     /// Clears one profile's settings from a store that also holds app-wide ones.
     static func removeProfileValues(from defaults: UserDefaults) {
         for key in profileKeys { defaults.removeObject(forKey: key) }
+        defaults.removeObject(forKey: Keys.forgetPending)
     }
 }
 
