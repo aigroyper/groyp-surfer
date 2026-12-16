@@ -1,6 +1,13 @@
 import SwiftUI
 
-/// Settings ▸ Privacy ▸ Tor: how Tor windows reach the Tor network, and whether they are connected.
+/// Settings ▸ Tor.
+struct TorSettingsPage: View {
+    var body: some View {
+        TorSettingsCard()
+    }
+}
+
+/// Settings ▸ Tor: how Tor windows reach the Tor network, and whether they are connected.
 /// These settings are app-wide (`TorSettings`): every Tor window shares one Tor.
 struct TorSettingsCard: View {
     @Environment(\.theme) private var theme

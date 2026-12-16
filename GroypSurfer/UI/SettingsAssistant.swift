@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Settings ▸ Assistant: the assistant column, its access to tabs, the local model and the side panel.
+struct AssistantSettingsPage: View {
+    @ObservedObject var store: TabStore
+    @ObservedObject var settings: BrowserSettings
+
+    var body: some View {
+        AssistantSettings(store: store, panel: store.assistant)
+        SettingsCard(title: "Local model",
+                     footer: "A local model (Ollama) holds several GB of memory while it's loaded. With this on, Groyp Surfer unloads it as soon as each reply finishes, so the next reply takes a few extra seconds to start. With it off, Ollama keeps it loaded for 5 minutes.") {
+            ToggleRow(title: "Unload the local model after each reply", isOn: $settings.assistantLocalUnload)
+        }
+        SidePanelSettings()
+    }
+}
+
 /// Grok Build, Claude Code, Codex, Cursor, or a local model for the assistant column.
 struct AssistantSettings: View {
     @Environment(\.theme) private var theme

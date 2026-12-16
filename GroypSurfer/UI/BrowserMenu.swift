@@ -236,9 +236,7 @@ struct BrowserMenuPanel: View {
     }
 
     @ViewBuilder private var helpPage: some View {
-        item("About Groyp Surfer", .info, nil) {
-            NSApp.orderFrontStandardAboutPanel(nil)
-        }
+        item("About Groyp Surfer", .info, nil) { store.showSettings(.about) }
         item("Report an Issue…", .messageCircleQuestion, nil) { store.newTab(url: Self.issuesURL) }
     }
 

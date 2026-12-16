@@ -93,7 +93,7 @@ struct TorConnectionCard: View {
                                 .buttonStyle(PillButtonStyle(prominent: true))
                                 .keyboardShortcut(.defaultAction)
                         }
-                        Button("Tor Settings") { store.showSettings(.privacy) }
+                        Button("Tor Settings") { store.showSettings(.tor) }
                             .buttonStyle(PillButtonStyle(prominent: false))
                     }
                     .padding(.top, 6)

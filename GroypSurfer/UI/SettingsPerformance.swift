@@ -54,10 +54,6 @@ struct PerformanceSettings: View {
                     .buttonStyle(SettingsButtonStyle())
             }
         }
-        SettingsCard(title: "Local model",
-                     footer: "A local model (Ollama) holds several GB of memory while it's loaded. With this on, Groyp Surfer unloads it as soon as each reply finishes, so the next reply takes a few extra seconds to start. With it off, Ollama keeps it loaded for 5 minutes.") {
-            ToggleRow(title: "Unload the local model after each reply", isOn: $settings.assistantLocalUnload)
-        }
         SettingsCard(title: "Always keep these sites active",
                      footer: "Tabs on these sites, and on their subdomains, never sleep.") {
             ForEach(settings.keepAwakeSites, id: \.self) { site in

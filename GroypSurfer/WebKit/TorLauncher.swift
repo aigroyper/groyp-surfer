@@ -184,7 +184,7 @@ final class TorLauncher: ObservableObject {
         let bridges = TorConfig.bridges(for: settings.bridges, custom: settings.customBridges, ptConfig: ptConfig)
         if settings.bridges != .none && bridges.isEmpty {
             state = .failed(settings.bridges == .custom
-                ? "Add at least one bridge line in Settings ▸ Privacy ▸ Tor, or pick another bridge."
+                ? "Add at least one bridge line in Settings ▸ Tor, or pick another bridge."
                 : "This copy of Groyp Surfer has no \(settings.bridges.label) bridges.")
             return
         }

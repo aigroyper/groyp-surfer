@@ -1,18 +1,28 @@
 import SwiftUI
 
+/// The settings pages, in sidebar order. Raw values are kept stable: debug automation opens a page
+/// by name (`settingspage:<name>`).
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, appearance, newTab, privacy, shields, security, autofill, performance
+    case general, appearance, newTab, search
+    case shields, privacy, security, sites, tor
+    case autofill, assistant, performance
+    case about
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: "General"
         case .appearance: "Appearance"
         case .newTab: "New Tab"
-        case .privacy: "Privacy"
+        case .search: "Search"
         case .shields: "Shields"
-        case .security: "Advanced security measures"
-        case .autofill: "Autofill"
+        case .privacy: "Privacy"
+        case .security: "Security"
+        case .sites: "Site settings"
+        case .tor: "Tor"
+        case .autofill: "Passwords and autofill"
+        case .assistant: "Assistant"
         case .performance: "Performance"
+        case .about: "About Groyp Surfer"
         }
     }
     var symbol: Lucide {
@@ -20,11 +30,38 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: .settings
         case .appearance: .palette
         case .newTab: .layoutGrid
-        case .privacy: .hand
+        case .search: .search
         case .shields: .shield
+        case .privacy: .hand
         case .security: .shieldAlert
-        case .autofill: .listChecks
+        case .sites: .slidersHorizontal
+        case .tor: .layers
+        case .autofill: .keyRound
+        case .assistant: .sparkles
         case .performance: .gauge
+        case .about: .info
+        }
+    }
+
+    /// The sidebar's groups. Every page is in exactly one.
+    enum Group: String, CaseIterable, Identifiable {
+        case browser = "Browser"
+        case protection = "Protection"
+        case features = "Features"
+        case about = "About"
+        var id: String { rawValue }
+        var tabs: [SettingsTab] { SettingsTab.allCases.filter { $0.group == self } }
+    }
+
+    /// Pages whose settings belong to one profile. Tor and About are the same in every profile.
+    var isPerProfile: Bool { self != .tor && self != .about }
+
+    var group: Group {
+        switch self {
+        case .general, .appearance, .newTab, .search: .browser
+        case .shields, .privacy, .security, .sites, .tor: .protection
+        case .autofill, .assistant, .performance: .features
+        case .about: .about
         }
     }
 }
@@ -71,7 +108,7 @@ struct SettingsPage: View {
                                 .font(theme.display(28))
                                 .labelCase(tracking: 1.2)
                                 .foregroundStyle(theme.text)
-                            if let profiles = store.app?.profiles, profiles.profiles.count > 1 {
+                            if store.settingsTab.isPerProfile, let profiles = store.app?.profiles, profiles.profiles.count > 1 {
                                 Text("Settings for the \(store.ownerProfile.label) profile. Tab restore, tab sleeping and the assistant setup apply to every profile.")
                                     .font(theme.ui(TypeScale.footnote))
                                     .foregroundStyle(theme.textTertiary)
@@ -79,14 +116,19 @@ struct SettingsPage: View {
                             }
                         }
                         switch store.settingsTab {
-                        case .general: GeneralSettings(store: store, settings: store.settings, modal: $modal)
+                        case .general: GeneralSettings(store: store, settings: store.settings)
                         case .appearance: AppearanceSettings(store: store, settings: store.settings, modal: $modal)
                         case .newTab: NewTabSettings(settings: store.settings)
-                        case .privacy: PrivacySettings(store: store, settings: store.settings, modal: $modal)
+                        case .search: SearchSettings(settings: store.settings)
                         case .shields: ShieldsSettings(store: store, settings: store.settings, sites: store.siteSettings)
+                        case .privacy: PrivacySettings(store: store, settings: store.settings)
                         case .security: SecuritySettings(store: store, settings: store.settings)
+                        case .sites: SiteSettingsPage(store: store, settings: store.settings, modal: $modal)
+                        case .tor: TorSettingsPage()
                         case .autofill: AutofillSettings(store: store, settings: store.settings)
+                        case .assistant: AssistantSettingsPage(store: store, settings: store.settings)
                         case .performance: PerformanceSettings(store: store, settings: store.settings)
+                        case .about: AboutSettings(store: store)
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
@@ -121,10 +163,27 @@ struct SettingsPage: View {
                 .foregroundStyle(theme.textTertiary)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
-            ForEach(SettingsTab.allCases) { tab in
-                SidebarItem(tab: tab, isSelected: store.settingsTab == tab) { store.settingsTab = tab }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsTab.Group.allCases) { group in
+                        if group != .browser {
+                            Text(group.rawValue)
+                                .font(theme.ui(TypeScale.caption, .semibold))
+                                .labelCase(tracking: 1.2)
+                                .foregroundStyle(theme.textTertiary)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 16)
+                                .padding(.bottom, 6)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(group.tabs) { tab in
+                            SidebarItem(tab: tab, isSelected: store.settingsTab == tab) { store.settingsTab = tab }
+                        }
+                    }
+                }
             }
-            Spacer()
+            .scrollIndicators(.never)
+            Spacer(minLength: 12)
             Text(verbatim: "GROYP SURFER \(Self.version)")
                 .font(theme.dataMono(TypeScale.caption))
                 .foregroundStyle(theme.textTertiary)

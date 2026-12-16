@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// Settings ▸ Privacy: clearing data (now, per site on close, at quit), Global Privacy Control, media.
+/// Settings ▸ Privacy: clearing data (now, per site on close, at quit), Global Privacy Control,
+/// secure DNS.
 struct PrivacySettings: View {
-    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
-    @Binding var modal: SettingsModal?
 
     var body: some View {
         SettingsCard(title: "Clear browsing data",
@@ -30,39 +29,9 @@ struct PrivacySettings: View {
                 if kind != ClearOnQuit.allCases.last { RowDivider() }
             }
         }
-        SettingsCard(title: "Tracking",
-                     footer: "Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load. Cookies, fingerprinting, scripts and trackers are in Settings ▸ Shields.") {
+        SettingsCard(title: "Global Privacy Control",
+                     footer: "Global Privacy Control tells sites you don’t want your data sold or shared. It is honored as a legal opt-out in some places. Pages see it on their next load. Ads, trackers, cookies and fingerprinting are in Settings ▸ Shields.") {
             ToggleRow(title: "Send Global Privacy Control", isOn: $settings.sendGlobalPrivacyControl)
-            RowDivider()
-            SettingsRow(title: "Always use secure connections", detail: "Addresses are upgraded to HTTPS. A site you allow on HTTP is listed under Sites.") {
-                Text("On").font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.textSecondary)
-            }
-            RowDivider()
-            SettingsRow(title: "Shields", detail: "Trackers and ads, fingerprinting, cookies and scripts.") {
-                Button("Open") { store.showSettings(.shields) }
-                    .buttonStyle(SettingsButtonStyle())
-            }
-        }
-        SettingsCard(title: "Link cleaning",
-                     footer: "Applies to pages you open from another site, the address bar, a bookmark or another app. A site’s links to its own pages are left as they are. Nothing is cleaned on a site you allowed ads and trackers on, so allowing a site that breaks fixes it.") {
-            ToggleRow(title: "Remove tracking from addresses", isOn: $settings.stripTrackingParams,
-                      detail: "Drops click ids such as fbclid, gclid and msclkid, and campaign tags (utm_), which tell a site who followed a link. The rest of the address stays as it is.")
-            RowDivider()
-            ToggleRow(title: "Skip tracking redirects", isOn: $settings.debounceRedirects,
-                      detail: "Goes straight to the page a Google, Facebook, Instagram, Reddit, YouTube, Outlook or affiliate link leads to, so the redirect can’t log the click.")
-            RowDivider()
-            ToggleRow(title: "Open the original page instead of AMP", isOn: $settings.deAmp,
-                      detail: "Google AMP links, and AMP pages that name their original, open on the publisher’s own site.")
-        }
-        SettingsCard(title: "Media",
-                     footer: "When autoplay is blocked, sites can still play muted video on their own, but sound waits until you click. Allow or block a single site from the site info button in the address bar.") {
-            ToggleRow(title: "Block autoplay with sound", isOn: $settings.blockAutoplaySound)
-            RowDivider()
-            ToggleRow(title: "Automatic picture in picture", isOn: $settings.autoPictureInPicture,
-                      detail: "A video playing with sound floats in its own window when you switch to another tab, minimize the window, hide the app (⌘H) or cover the window completely, and goes back into the page when you return. ⌃⌘P floats or closes it any time.")
-            RowDivider()
-            ToggleRow(title: "Pop out live chat with the video", isOn: $settings.popOutLiveChat,
-                      detail: "When a live stream on X, YouTube, Rumble, Kick or Twitch floats, its chat opens in a small window you can move and resize. ⌃⌘C opens or closes it any time.")
         }
         SettingsCard(title: "Secure DNS",
                      footer: "WebKit looks up addresses through macOS, so Groyp Surfer can’t pick its own DNS server the way Chrome does. To encrypt lookups for every app, install an encrypted DNS profile from your DNS provider (Cloudflare, NextDNS, Quad9) or turn on iCloud Private Relay.") {
@@ -75,6 +44,5 @@ struct PrivacySettings: View {
                 .buttonStyle(SettingsButtonStyle())
             }
         }
-        TorSettingsCard()
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Settings ▸ General: the side panel's website, its toolbar button, its shortcut and its saved pages.
+/// Settings ▸ Assistant: the side panel's website, its toolbar button, its shortcut and its saved pages.
 struct SidePanelSettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject var prefs: SidePanelPrefs = .shared

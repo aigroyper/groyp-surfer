@@ -120,7 +120,7 @@ private struct PanelWatchRow: View {
                 Button("Use \(local.model)") { watch.judge = local }
                     .buttonStyle(SettingsButtonStyle())
             } else {
-                Button("Set up") { store.showSettings(.general) }
+                Button("Set up") { store.showSettings(.assistant) }
                     .buttonStyle(SettingsButtonStyle())
                     .help("Settings → Assistant: connect a local model (Ollama)")
             }

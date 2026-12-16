@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// Settings ▸ Advanced security measures. Opt-in switches that trade site compatibility for a
+/// Settings ▸ Security (and cookie banners in Settings ▸ Shields). Opt-in switches that trade site compatibility for a
 /// smaller attack surface. Every switch is off by default. One set per profile.
 struct SecurityMeasures: Codable, Equatable {
     /// Refuse every download: links, `download` attributes, blob/data files, hidden iframes,
@@ -52,6 +52,19 @@ struct SecurityMeasures: Codable, Equatable {
     var enabledCount: Int {
         [blockDownloads, blockPopups, blockThirdPartyFrames, blockExternalApps, blockDeviceAccess,
          httpsOnly, noJavaScriptOnHTTP, blockClipboardRead, lockdownMode, rejectCookieBanners].filter { $0 }.count
+    }
+
+    /// Settings ▸ Security's switches: all but cookie banners, which are in Settings ▸ Shields.
+    static let protectionCount = count - 1
+
+    /// How many of Settings ▸ Security's switches are on.
+    var protectionsOn: Int { enabledCount - (rejectCookieBanners ? 1 : 0) }
+
+    /// Settings ▸ Security ▸ Turn All Off: every switch there, leaving cookie banners as they are.
+    mutating func turnOffProtections() {
+        let banners = rejectCookieBanners
+        self = SecurityMeasures()
+        rejectCookieBanners = banners
     }
 
     // MARK: Decisions

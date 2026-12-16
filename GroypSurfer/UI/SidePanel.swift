@@ -160,7 +160,7 @@ final class SidePanel: NSObject, ObservableObject, WKUIDelegate, WKNavigationDel
     func showSettings() {
         let store = shownIn
         hide()
-        store?.showSettings(.general)
+        store?.showSettings(.assistant)
     }
 
     // MARK: Web view
@@ -298,7 +298,7 @@ final class SidePanel: NSObject, ObservableObject, WKUIDelegate, WKNavigationDel
                                             site: prefs.siteURL)
         if decision == .deny {
             flash(blocked && type != .camera
-                  ? "Microphone blocked: Settings ▸ Advanced security measures blocks camera and microphone."
+                  ? "Microphone blocked: Settings ▸ Security blocks camera and microphone."
                   : "Only \(prefs.siteLabel) may use the microphone here, and nothing may use the camera.", error: true)
         }
         decisionHandler(decision)

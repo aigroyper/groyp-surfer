@@ -13,9 +13,16 @@ struct BrowserCommands: Commands {
     @ObservedObject private var updater = SelfUpdater.shared
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            Button(updater.isUpdating ? "Updating from Source…" : "Update from Source…") { updater.update() }
-                .disabled(updater.isUpdating)
+        CommandGroup(replacing: .appInfo) {
+            Button("About Groyp Surfer") {
+                if let store { store.showSettings(.about) } else { NSApp.orderFrontStandardAboutPanel(nil) }
+            }
+            // Progress and any error show on the About page.
+            Button(updater.isUpdating ? "Updating from Source…" : "Update from Source…") {
+                store?.showSettings(.about)
+                updater.update()
+            }
+            .disabled(updater.isUpdating)
         }
 
         CommandGroup(replacing: .appSettings) {
