@@ -88,7 +88,7 @@ struct BrowserMenuPanel: View {
     @State private var zoom: CGFloat = 1
     @State var page: BrowserMenuPage = .main
 
-    static let issuesURL = URL(string: "https://github.com/local-user-ai/parallax/issues")!
+    static let issuesURL = URL(string: "https://github.com/aigroyper/groyp-surfer/issues")!
 
     private var app: AppModel? { store.app }
     private var onPage: Bool { !tab.isStartPage && tab.internalPage == nil }

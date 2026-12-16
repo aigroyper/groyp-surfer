@@ -10,16 +10,17 @@ customizable shortcuts. An assistant column on the right is driven by a CLI on t
 > has not had an independent security audit. [SECURITY.md](SECURITY.md) lists what is covered
 > and what is absent. See also [Unsupported / limitations](#unsupported--limitations).
 
-| Start page | Grok prompt from the address bar |
+| Start page | Side panel website |
 |---|---|
-| ![Start page](docs/screenshots/start-page.png) | ![Grok](docs/screenshots/grok-prompt.png) |
-| **Certificate error (no bypass)** | **Unsafe scheme blocked** |
-| ![Certificate error](docs/screenshots/certificate-error.png) | ![javascript: blocked](docs/screenshots/unsafe-scheme-blocked.png) |
-
-![YouTube in Groyp Surfer](docs/screenshots/youtube.png)
+| ![Start page](docs/screenshots/start-page.png) | ![Side panel](docs/screenshots/side-panel.png) |
+| **Shields settings** | **Certificate error (no bypass)** |
+| ![Shields settings](docs/screenshots/shields-settings.png) | ![Certificate error](docs/screenshots/certificate-error.png) |
 
 *Screenshots are captured by the app itself (DEBUG automation, see below), so the
 window's traffic-light buttons and system sheets don't appear in them.*
+
+Groyp Surfer used to be built on Chromium. That version is no longer developed; this WebKit
+browser replaces it.
 
 ---
 
@@ -342,3 +343,8 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
   It is not rewritten to look like Chrome.
 - Grok `?q=` submits on its own, so Groyp Surfer does not load it. Drafts stay in the composer until you send them.
 - Not notarized, not localized, no crash reporting. Updates are *Update from Source*, which rebuilds this checkout. Accessibility is only lightly considered.
+
+## License
+
+Groyp Surfer is free and open source under the [MIT license](LICENSE). Bundled and downloaded
+third-party components keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
