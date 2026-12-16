@@ -359,6 +359,10 @@ def table(runs):
     return "\n".join(lines)
 
 
+def say(line):
+    print(line, flush=True)
+
+
 def load_runs(directory):
     return [json.loads(p.read_text()) for p in sorted(Path(directory).glob("*.json"))]
 
@@ -402,9 +406,9 @@ def main(argv=None):
     for browser, i, saver in plan:
         print(f"run {i + 1}/{args.runs} {browser}", flush=True)
         if saver is None:
-            steps = run_chromium(args.chromium, sites, args.settle, args.per_site, args.idle, out, print)
+            steps = run_chromium(args.chromium, sites, args.settle, args.per_site, args.idle, out, say)
         else:
-            steps = run_webkit(args.webkit, sites, args.settle, args.per_site, args.idle, saver, print)
+            steps = run_webkit(args.webkit, sites, args.settle, args.per_site, args.idle, saver, say)
         live = steps.pop("_live", None)
         record = {"browser": browser, "run": i + 1, "sites": sites, "settle": args.settle,
                   "per_site": args.per_site, "idle": args.idle, "steps": steps}
