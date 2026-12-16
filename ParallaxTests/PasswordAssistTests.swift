@@ -30,16 +30,4 @@ final class PasswordAssistTests: XCTestCase {
         XCTAssertEqual(PasswordAssist.pageAllowsFill(url("about:blank")), .notAWebPage)
         XCTAssertEqual(PasswordAssist.pageAllowsFill(url("data:text/html,hi")), .notAWebPage)
     }
-
-    func testClipboardCredentialValidation() {
-        XCTAssertEqual(try PasswordAssist.credential(fromClipboard: "  hunter2!  \n").get(), "hunter2!")
-        XCTAssertEqual(try PasswordAssist.credential(fromClipboard: "me@example.com").get(), "me@example.com")
-        XCTAssertEqual(try PasswordAssist.credential(fromClipboard: "pass with spaces").get(), "pass with spaces")
-        XCTAssertEqual(try PasswordAssist.credential(fromClipboard: "Pässwörd🔑").get(), "Pässwörd🔑")
-        XCTAssertThrowsError(try PasswordAssist.credential(fromClipboard: nil).get())
-        XCTAssertThrowsError(try PasswordAssist.credential(fromClipboard: "   \n").get())
-        XCTAssertThrowsError(try PasswordAssist.credential(fromClipboard: "line one\nline two").get())
-        XCTAssertThrowsError(try PasswordAssist.credential(fromClipboard: String(repeating: "a", count: 513)).get())
-        XCTAssertNoThrow(try PasswordAssist.credential(fromClipboard: String(repeating: "a", count: 512)).get())
-    }
 }

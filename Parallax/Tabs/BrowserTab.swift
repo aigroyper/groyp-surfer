@@ -25,6 +25,10 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published private(set) var hasLoginForm = false
     /// Highlighted text kept for the assistant after the page resigns first responder.
     @Published private(set) var quotedSelection = ""
+    /// "Save password?" or "Update password?" after a sign-in on this tab. Nil when none.
+    @Published var passwordPrompt: PasswordPrompt?
+    /// The password manager's view of this page: the login field in use, a login just sent.
+    let passwordState = PasswordTabState()
 
     /// A restored URL not yet loaded. Restored tabs load lazily on first activation.
     @Published private(set) var pendingURL: URL?

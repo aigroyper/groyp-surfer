@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings ▸ Autofill: saved addresses, passwords, and site search keywords.
+/// Settings ▸ Autofill: saved addresses, saved passwords, and site search keywords.
 struct AutofillSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
@@ -41,12 +41,7 @@ struct AutofillSettings: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
-        SettingsCard(title: "Passwords",
-                     footer: "Parallax doesn’t store passwords. Copy a username or password in Apple’s Passwords app and press ⌥⌘P to fill it. After a username, the password field is selected for the next fill, and a filled password is cleared from the clipboard.") {
-            SettingsRow(title: "Passwords app", detail: "Opens Passwords searched to the current site.") {
-                Button("Open Passwords") { store.openPasswords() }.buttonStyle(SettingsButtonStyle())
-            }
-        }
+        PasswordSettings(store: store, settings: settings)
         SiteSearchSettings(settings: settings)
     }
 

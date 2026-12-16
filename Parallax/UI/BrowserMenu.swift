@@ -201,7 +201,7 @@ struct BrowserMenuPanel: View {
             item("Extensions", .puzzle, nil) { store.open(.extensions) }
         }
         section {
-            item("Passwords", .key, "⌥⇧⌘P") { store.openPasswords() }
+            item("Passwords", .key, "⌥⇧⌘P") { store.showPasswordSettings() }
             item("Clear Data for This Site…", .fileX, nil, enabled: onPage && siteHost != nil) {
                 store.confirmClearSiteData()
             }

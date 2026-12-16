@@ -383,6 +383,7 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         committedURL = webView.url
         // A new page: the last one's unsent form edits went with it.
         tab?.hasFormEdits = false
+        if let tab, let store = host as? TabStore { store.passwordsPageCommitted(tab) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

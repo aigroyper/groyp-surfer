@@ -69,7 +69,7 @@ struct BrowserCommands: Commands {
             Button("Print…") { store?.printPage() }
                 .keyboardShortcut("p", modifiers: .command)
                 .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
-            // ⌥⌘P stays with Fill Login Field from Clipboard.
+            // ⌥⌘P stays with Edit ▸ Fill Password.
             Button("Print Using System Dialog…") { store?.printWithSystemDialog() }
                 .disabled(tab?.isStartPage ?? true || tab?.internalPage != nil)
             Button("Save as PDF…") { store?.savePageAsPDF() }
@@ -106,11 +106,11 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(tab?.isStartPage ?? true)
             Divider()
-            Button("Open Passwords for This Site") { store?.openPasswords() }
-                .keyboardShortcut("p", modifiers: [.command, .shift, .option])
-                .disabled(store == nil)
-            Button("Fill Login Field from Clipboard") { store?.fillFromClipboard() }
+            Button("Fill Password") { store?.fillPasswordCommand() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(tab?.isStartPage ?? true || store?.passwordWindow == .tor)
+            Button("Passwords…") { store?.showPasswordSettings() }
+                .keyboardShortcut("p", modifiers: [.command, .shift, .option])
                 .disabled(store == nil)
             Button("AutoFill Address") { store?.fillAddress() }
                 .keyboardShortcut("a", modifiers: [.command, .option])

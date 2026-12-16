@@ -621,7 +621,10 @@ final class AppModel: ObservableObject {
                     for tab in store.tabs { tab.tearDown() }
                 }
             }
-            if let self, self.erasesDeletedProfiles { ProfileEraser.erase(profile) }
+            if let self, self.erasesDeletedProfiles {
+                ProfileEraser.erase(profile)
+                PasswordStore.eraseProfile(profile)
+            }
             self?.saveNow()
         }
         if keepsWindows || openHandler == nil {

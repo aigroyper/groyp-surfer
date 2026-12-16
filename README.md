@@ -74,7 +74,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 | Open or collapse the assistant column | ⌥⌘G |
 | Zoom in / out / actual size | ⌘+ / ⌘− / ⌘0 |
 | Open link in background / foreground tab | ⌘-click / ⇧⌘-click (or middle-click) |
-| Open Apple Passwords for this site / fill login field from clipboard | ⌥⇧⌘P / ⌥⌘P |
+| Saved passwords (Settings ▸ Autofill) / fill a saved password | ⌥⇧⌘P / ⌥⌘P |
 
 ⌘W closes a tab, not the window: the default File ▸ Close item is removed. This was verified by dumping the menu bar.
 
@@ -87,8 +87,11 @@ Parallax/
     GrokLink.swift          percent-encoding for a grok.com prompt (the app does not load ?q=)
     NavigationPolicy.swift  page-initiated URL → allow / ask-to-open-externally / block
     SessionStore.swift      what survives relaunch (http(s) tab URLs + selection only)
-    PasswordAssist.swift    Passwords helper rules: search term, which pages may be filled,
-                            clipboard validation
+    PasswordAssist.swift    which pages address autofill may fill
+    PasswordRules.swift     password manager rules: origins, matching, save/update, generator
+    PasswordStore.swift     saved logins: keychain backend (one item per login), in-memory for tests
+    PasswordCSV.swift       password CSV import/export (Chrome, Apple, Firefox, Bitwarden, 1Password)
+    PasswordUnlock.swift    Touch ID / Mac password before showing, copying, editing, exporting
   Tabs/      Tab state
     BrowserTab.swift        one tab = one WKWebView + observable state (KVO)
     TabStore.swift          tab list, selection, closed-tab stack, persistence, address submit
@@ -99,8 +102,8 @@ Parallax/
     WebViewFactory.swift    WKWebViewConfiguration (default persistent data store, stock security)
     DownloadManager.swift   WKDownloadDelegate, NSSavePanel, progress, completion/error notices
     FaviconLoader.swift     best-effort favicons
-    PasswordHelper.swift    login-field detection + fill-from-clipboard (isolated world),
-                            opening the Passwords app
+    PasswordHelper.swift    login-field check for the saved session, concealed clipboard copies
+    PasswordForms.swift     the password manager's page script (own content world) + messages
     UserPrompter.swift      NSAlert sheets behind a protocol (scripted double for tests)
     PageScriptHost.swift    content controller and message router for the page scripts
   UI/        SwiftUI views (tab bar, toolbar/address bar, start page, error page, find bar,
@@ -175,28 +178,33 @@ Limitations:
 
 ## Passwords
 
-Parallax does not save passwords. Logins stay in the Passwords app and iCloud Keychain. On launch, a leftover
-`passwords.vault` file and its login-keychain key are deleted (checked once, then skipped).
+A built-in password manager, like Chrome's.
 
-### Apple Passwords helpers
-
-Parallax **can't** offer Apple Passwords AutoFill the way Safari does. Safari uses private
-WebKit hooks, and iCloud Keychain passwords live in a keychain group only Apple's own apps
-can read. A third-party WKWebView only gets AutoFill for domains the app is formally linked
-to (associated domains, which needs a paid developer account), and passkeys for any site need a
-browser entitlement Apple grants on request. So Parallax offers two helpers instead:
-
-1. **Key button** (right of the address bar, on web pages). It glows when the page shows a
-   password field. Clicking it, or pressing ⌥⇧⌘P, copies the site's domain (`www.` stripped) and
-   opens the Passwords app, where you press ⌘F then ⌘V to search. Right-click the button for both actions.
-2. **Fill from clipboard** (⌥⌘P, also in *Edit*). It fills the focused username, email or password field,
-   or else the first visible password field. It types the text the way a real keyboard does, so React and Vue forms
-   pick it up. After it fills a **password** field, the clipboard is cleared 15 s later, but only
-   if you haven't copied something else since. It refuses on plain-HTTP pages (except
-   localhost), and it refuses clipboard text that has line breaks or is over 512 characters.
-
-Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → ⌥⌘P → copy the password →
-⌥⌘P. You still need to click *Sign in* yourself. Parallax doesn't save passwords anywhere.
+- **Storage.** Each saved login is one item in the macOS login keychain (service
+  `PasswordKeychain.service`), per browser profile. Listing reads only the items' details; a password
+  is read when it is filled, shown, copied, compared or exported. Never-save sites are a profile
+  setting (they aren't secret). A leftover `passwords.vault` from an old build is still deleted on launch.
+- **Saving.** After you submit a sign-in or sign-up form (or leave a page after typing a password), a
+  card offers *Save*, *Never for This Site*, or *Update Password* when the username is saved with
+  another password. Nothing is offered when the password is unchanged. Only your own input counts:
+  a page can't fake a submit, and a password counts only if you typed it or the browser filled it.
+- **Filling.** Click or Tab into a username or password field on a site with saved logins and a list
+  opens under it; choosing one fills both. Logins from the same site (another subdomain) show their
+  host. An HTTPS login is never filled into an HTTP page. Nothing fills without your choice. The
+  field's right-click menu and *Edit ▸ Fill Password* (⌥⌘P) do the same.
+- **New passwords.** In a new-password field, *Use a strong password* fills 20 random characters
+  (shorter if the field's `maxlength` says so) into it and its confirm field, and saves it when the
+  form is sent.
+- **Settings ▸ Autofill ▸ Passwords.** Offer to save, a searchable list, show / copy / edit (each behind
+  Touch ID or your Mac password, remembered for 5 minutes), delete, the never-saved sites, and CSV
+  import (Chrome, Safari and Apple Passwords, Firefox, Bitwarden, 1Password) and export (unencrypted,
+  with a warning). To move logins from Apple's Passwords app, export a CSV there and import it.
+- **Private and Tor windows.** Private windows never offer to save, and fill only from a field's
+  right-click menu or ⌥⌘P. Tor windows never save or fill.
+- **The page and the assistant.** The page script runs in its own content world, in the main frame and
+  same-origin frames only. Its messages are taken only from that world and only when the origin they
+  claim is the sending frame's. The assistant has no tool that reads or fills a login, its page reads
+  never include password values, and nothing fills while it is working in the tab.
 
 ## Security & privacy choices
 
@@ -204,8 +212,8 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
   with no bypass. No replaced user agent: WebKit's own UA, plus `Version/<Safari> Safari/605.1.15`
   (the token Safari sends; YouTube live chat refuses the request without it) and `Parallax/0.1`.
   The fraud warning stays on. No telemetry.
-- **Page scripts.** The favicon lookup, the link menu, the password-field check, the clipboard fill
-  (⌥⌘P) and the assistant's page tools run in isolated content worlds that the page's scripts can't
+- **Page scripts.** The favicon lookup, the link menu, the password-field check, the password manager
+  and the assistant's page tools run in isolated content worlds that the page's scripts can't
   see. Fill values are passed as script arguments and never spliced into source text. Some scripts
   do run in the page's own world: viewport metrics, the YouTube and Prime Video ad scripts (every
   frame), Picture in Picture, and the assistant's read of the selected text. Three content-rule lists
@@ -241,7 +249,9 @@ Typical flow: ⌥⇧⌘P → copy the username in Passwords → click back → �
 ## What was verified
 
 Unit tests (`xcodebuild test`, about 200 tests):
-- Passwords helper rules: search-term derivation, HTTPS/localhost-only filling, clipboard validation.
+- Password manager: origins and matching, save/update rules, the generator, CSV files, the in-memory
+  store, the unlock gate, and real pages (trusted sign-in, faked submits, frames, filling, private and
+  Tor windows, the assistant).
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.
 - Grok URL encoding round-trips. Navigation policy. Session sanitizing, clamping and corrupt data.
@@ -265,10 +275,6 @@ End-to-end in the running app (DEBUG automation driving the real UI code paths, 
   complete. The file is written and a "Downloaded … · Show in Finder" notice appears. Without the
   automation override, the NSSavePanel sheet appears (confirmed). After a download, the tab returns to its
   previous page instead of showing a blank one.
-- Passwords: a React controlled-input login page (localhost) picks up both the username and
-  the password fill in component state. GitHub's real login page fills its username and password fields. The clipboard
-  is empty 15 s after a password fill. HTTP pages and multi-line clipboard text are refused with a
-  notice. The key button glows on both pages. ⌥⇧⌘P copies `github.com` and launches Passwords.app.
 - The menu bar has exactly one ⌘W item (Close Tab), and no duplicate shortcuts.
 - The Release build contains no automation code, and its entitlements exclude `get-task-allow`.
 
@@ -296,7 +302,6 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
 - History (⌘Y) and history-based address-bar suggestions exist. Bookmarks (⌘D to add or remove, ⌥⌘B to browse) are per profile (Personal and Work), stored locally, and rank above history in address-bar suggestions. Private windows have none. No folders, no bookmarks bar, no import or export.
 - Reopening a closed tab restores its URL only, not its back/forward history. Restored session tabs
   also start with empty history.
-- Passwords stay in iCloud Passwords. Parallax does not autofill them and does not keep a copy.
 - Private windows do not write history or the saved session. Settings can clear site data for one host or for the current profile. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
 - **Web push and Web Bluetooth** aren't supported. WebAuthn is switched on through a private WebKit
   preference, but there is no passkey UI of Parallax's own. HTTP Basic/Digest challenges show a sign-in sheet.

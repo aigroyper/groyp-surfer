@@ -6,9 +6,8 @@ import WebKit
 /// handlers, and the content-rule lists.
 ///
 /// Page scripts installed here are the viewport metrics, link menu, selection quote,
-/// paint signal, form edits (for Memory Saver), and the YouTube and Prime Video ad blockers. Parallax does not install
-/// a password script and does not read or store logins. Filling from the clipboard is
-/// `PasswordHelper`, on demand.
+/// paint signal, form edits (for Memory Saver), the password manager's form script (`PasswordForms`,
+/// in its own content world), and the YouTube and Prime Video ad blockers.
 @MainActor
 final class PageScriptHost: NSObject, WKScriptMessageHandler {
     /// Shared by every tab's configuration (popups inherit it from their opener), so
@@ -63,6 +62,8 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PagePaint.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: PictureInPicture.handlerName)
         contentController.add(WeakHandler(self), contentWorld: .defaultClient, name: FormEdits.handlerName)
+        // Only scripts in the password world can post here; the page's own world has no such handler.
+        contentController.add(WeakHandler(self), contentWorld: PasswordForms.world, name: PasswordForms.handlerName)
         // The notification bridge's page shim is not installed, so its handler is not registered
         // either. A page-world handler with no shim would let any frame raise a permission sheet.
         applySettings()
@@ -98,6 +99,7 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         contentController.addUserScript(FocusedVideo.pageScript)
         contentController.addUserScript(PictureInPicture.pageScript)
         contentController.addUserScript(FormEdits.pageScript)
+        contentController.addUserScript(PasswordForms.pageScript)
         if settings.sendGlobalPrivacyControl {
             contentController.addUserScript(PrivacyControls.gpcScript)
         }
@@ -237,6 +239,10 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
             if message.frameInfo.isMainFrame, let playing = body?["playing"] as? Bool { tab.isPlayingVideo = playing }
             return
         }
+        if message.name == PasswordForms.handlerName {
+            handlePasswords(message)
+            return
+        }
         if message.name == FormEdits.handlerName {
             guard message.frameInfo.isMainFrame, let webView = message.webView,
                   let tab = tabForWebView?(webView),
@@ -262,6 +268,21 @@ final class PageScriptHost: NSObject, WKScriptMessageHandler {
         guard let hit = LinkContext.hit(from: body) else { return }
         // Read by the web view when WebKit opens its menu for this click.
         (webView as? ParallaxWebView)?.noteContextHit(hit, tab: tab)
+    }
+
+    /// The password script's messages: only from its own world, and only when the origin the
+    /// script claims is the origin WebKit reports for the sending frame (the main frame's, for a
+    /// subframe). Anything else is dropped.
+    private func handlePasswords(_ message: WKScriptMessage) {
+        guard message.world.name == PasswordForms.worldName,
+              let webView = message.webView, let tab = tabForWebView?(webView),
+              let store = tab.controller.host as? TabStore,
+              let (claimed, parsed) = PasswordForms.parse(message.body) else { return }
+        let frameOrigin = PasswordForms.origin(of: message.frameInfo.securityOrigin)
+        guard PasswordForms.accepts(claimed: claimed, frame: frameOrigin, isMainFrame: message.frameInfo.isMainFrame,
+                                    page: LoginOrigin(url: webView.url)),
+              let origin = frameOrigin else { return }
+        store.handlePasswordMessage(parsed, origin: origin, frame: message.frameInfo, tab: tab)
     }
 
     private func handleQuote(_ message: WKScriptMessage) {
