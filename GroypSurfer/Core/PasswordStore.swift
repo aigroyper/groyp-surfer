@@ -1,7 +1,6 @@
 import Foundation
-import Security
 
-/// Where saved logins live. The app uses the keychain; tests use memory.
+/// Where saved logins live. The app uses an encrypted file (`EncryptedPasswordBackend`); tests use memory.
 protocol PasswordBackend: AnyObject {
     /// Every login of the backend's profile, without passwords.
     func list() throws -> [SavedLogin]
@@ -10,17 +9,28 @@ protocol PasswordBackend: AnyObject {
     /// Saves the login's details, and the password unless it is nil.
     func update(_ login: SavedLogin, password: String?) throws
     func delete(_ id: UUID) throws
+    /// Deletes everything of the profile (the profile is being deleted). Needs no key.
+    func eraseAll() throws
+    /// Something the person should hear once, such as a damaged file moved aside.
+    func takeNotice() -> String?
+    /// Asks for the key again after a denied keychain prompt.
+    func retryUnlock()
+    /// When the key is gone: moves the encrypted files aside (kept) so new passwords can be saved.
+    func startOver() throws -> [URL]
+}
+
+extension PasswordBackend {
+    func takeNotice() -> String? { nil }
+    func retryUnlock() {}
+    func startOver() throws -> [URL] { [] }
 }
 
 struct PasswordStoreError: Error, Equatable {
-    let status: OSStatus
-    var message: String {
-        let text = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
-        return "The keychain refused: \(text)"
-    }
+    let message: String
+    static let notFound = PasswordStoreError(message: "That login is no longer saved.")
 }
 
-/// Saved logins kept in memory. Tests use it, so they never touch the person's keychain.
+/// Saved logins kept in memory. Tests use it, so they never touch the person's keychain or files.
 final class InMemoryPasswordBackend: PasswordBackend {
     private var items: [UUID: (login: SavedLogin, password: String)] = [:]
     private var order: [UUID] = []
@@ -36,7 +46,7 @@ final class InMemoryPasswordBackend: PasswordBackend {
     }
 
     func update(_ login: SavedLogin, password: String?) throws {
-        guard let old = items[login.id] else { throw PasswordStoreError(status: errSecItemNotFound) }
+        guard let old = items[login.id] else { throw PasswordStoreError.notFound }
         items[login.id] = (login, password ?? old.password)
     }
 
@@ -44,118 +54,31 @@ final class InMemoryPasswordBackend: PasswordBackend {
         items[id] = nil
         order.removeAll { $0 == id }
     }
-}
 
-/// The login keychain: one generic-password item per saved login.
-///
-/// - Service: `PasswordKeychain.service`, the one name to change if the app is renamed.
-/// - Account: `<profile id>/<login id>`, so each browser profile keeps its own logins.
-/// - Label: `<service>: <host>`, what Keychain Access lists.
-/// - Generic attribute: the login's details as JSON (origin, username, dates, times used).
-/// - Data: the password, read only when it is filled, revealed, copied, compared or exported.
-///
-/// Listing reads attributes only, so it never asks for keychain access. After an ad-hoc signed
-/// rebuild macOS may ask once per login whether the new build may read its password; builds signed
-/// with a certificate (Config/Signing.local.xcconfig, see the README) keep access.
-final class KeychainPasswordBackend: PasswordBackend {
-    let profile: BrowserProfile
-
-    init(profile: BrowserProfile) { self.profile = profile }
-
-    private struct Details: Codable {
-        var profile: String
-        var login: SavedLogin
+    func eraseAll() throws {
+        items = [:]
+        order = []
     }
-
-    private func account(_ id: UUID) -> String { "\(profile.rawValue)/\(id.uuidString)" }
-
-    private func base(_ id: UUID? = nil) -> [String: Any] {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: PasswordKeychain.service,
-        ]
-        if let id { query[kSecAttrAccount as String] = account(id) }
-        return query
-    }
-
-    private func attributes(for login: SavedLogin) throws -> [String: Any] {
-        let details = try JSONEncoder().encode(Details(profile: profile.rawValue, login: login))
-        return [
-            kSecAttrGeneric as String: details,
-            kSecAttrLabel as String: "\(PasswordKeychain.service): \(login.displayHost)",
-            kSecAttrDescription as String: PasswordKeychain.itemKind,
-        ]
-    }
-
-    func list() throws -> [SavedLogin] {
-        var query = base()
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        query[kSecReturnAttributes as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess else { throw PasswordStoreError(status: status) }
-        let items = result as? [[String: Any]] ?? []
-        let prefix = "\(profile.rawValue)/"
-        return items.compactMap { item in
-            guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix),
-                  let data = item[kSecAttrGeneric as String] as? Data,
-                  let details = try? JSONDecoder().decode(Details.self, from: data),
-                  details.profile == profile.rawValue,
-                  account == self.account(details.login.id) else { return nil }
-            return details.login
-        }
-        .sorted { $0.created < $1.created }
-    }
-
-    func password(for id: UUID) throws -> String? {
-        var query = base(id)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw PasswordStoreError(status: status) }
-        return String(data: data, encoding: .utf8)
-    }
-
-    func add(_ login: SavedLogin, password: String) throws {
-        var item = base(login.id)
-        for (key, value) in try attributes(for: login) { item[key] = value }
-        item[kSecValueData as String] = Data(password.utf8)
-        let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw PasswordStoreError(status: status) }
-    }
-
-    func update(_ login: SavedLogin, password: String?) throws {
-        var changes = try attributes(for: login)
-        if let password { changes[kSecValueData as String] = Data(password.utf8) }
-        let status = SecItemUpdate(base(login.id) as CFDictionary, changes as CFDictionary)
-        guard status == errSecSuccess else { throw PasswordStoreError(status: status) }
-    }
-
-    func delete(_ id: UUID) throws {
-        let status = SecItemDelete(base(id) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw PasswordStoreError(status: status) }
-    }
-}
-
-/// Names the keychain items carry. One place, so a rename of the app changes them together.
-enum PasswordKeychain {
-    static let service = "Groyp Surfer Saved Passwords"
-    static let itemKind = "Web form password"
 }
 
 /// One profile's saved logins. Shared by every window of the profile; private windows use the
 /// logins of the profile they were opened from (to fill only), Tor windows none at all.
+///
+/// The backend is opened when the store is first asked for, which is when the person uses
+/// passwords (a login field, a save prompt, Settings), so a keychain prompt never comes at launch.
 @MainActor
 final class PasswordStore: ObservableObject {
     let profile: BrowserProfile
     private let backend: PasswordBackend
     /// Every login, without passwords.
     @Published private(set) var logins: [SavedLogin] = []
-    /// The last keychain failure, for Settings.
+    /// The last failure, for Settings.
     @Published private(set) var lastError: String?
+    /// Set while the saved passwords can't be opened (the key's keychain prompt was denied, or the
+    /// key is missing). The file is untouched; browsing goes on without saved passwords.
+    @Published private(set) var lock: SafeStorageError?
+    /// A message for the window to show once (locked, or a damaged file moved aside).
+    private var pendingNotice: String?
 
     init(profile: BrowserProfile, backend: PasswordBackend) {
         self.profile = profile
@@ -170,7 +93,7 @@ final class PasswordStore: ObservableObject {
 
     /// Makes the backend for a profile's store. Tests and automation may replace it.
     static var makeBackend: (BrowserProfile) -> PasswordBackend = { profile in
-        isRunningTests ? InMemoryPasswordBackend() : KeychainPasswordBackend(profile: profile)
+        isRunningTests ? InMemoryPasswordBackend() : EncryptedPasswordBackend(profile: profile)
     }
 
     private static var shared: [BrowserProfile: PasswordStore] = [:]
@@ -187,11 +110,44 @@ final class PasswordStore: ObservableObject {
     /// Forgets the shared stores (tests).
     static func resetShared() { shared = [:] }
 
-    /// Deletes every login of a profile that is being deleted.
+    /// Deletes every login of a profile that is being deleted: its encrypted file, without
+    /// opening it, so deleting a profile never asks for the key.
     static func eraseProfile(_ profile: BrowserProfile) {
-        guard let store = forProfile(profile) else { return }
-        for login in store.logins { store.delete(login) }
+        guard !profile.isPrivate else { return }
+        let backend = shared[profile]?.backend ?? makeBackend(profile)
+        try? backend.eraseAll()
         shared[profile] = nil
+    }
+
+    // MARK: Locked
+
+    /// Asks the keychain for the key again, then reopens every profile's passwords.
+    static func retryLocked() {
+        for store in shared.values {
+            store.backend.retryUnlock()
+            store.reload()
+        }
+    }
+
+    /// The key is gone for good: moves the encrypted files aside (kept on disk) and starts empty.
+    /// Returns the files' new names.
+    @discardableResult
+    func startOver() -> [URL] {
+        do {
+            let moved = try backend.startOver()
+            for store in Self.shared.values where store !== self { store.reload() }
+            reload()
+            return moved
+        } catch {
+            lastError = (error as? SafeStorageError)?.message ?? error.localizedDescription
+            return []
+        }
+    }
+
+    /// The one-time message about this store, if any (taken once).
+    func takeNotice() -> String? {
+        defer { pendingNotice = nil }
+        return pendingNotice
     }
 
     // MARK: Reading
@@ -199,19 +155,40 @@ final class PasswordStore: ObservableObject {
     func reload() {
         do {
             logins = try backend.list()
-        } catch let error as PasswordStoreError {
-            lastError = error.message
+            if lock != nil { lastError = nil }
+            lock = nil
         } catch {
-            lastError = error.localizedDescription
+            note(error)
+        }
+        if let notice = backend.takeNotice() {
+            pendingNotice = notice
+            lastError = notice
         }
     }
 
-    /// Reads a login's password from the keychain.
+    /// Reads a login's password (from the decrypted file in memory).
     func password(for login: SavedLogin) -> String? {
-        do { return try backend.password(for: login.id) } catch let error as PasswordStoreError {
-            lastError = error.message
+        do { return try backend.password(for: login.id) } catch {
+            note(error)
             return nil
-        } catch { return nil }
+        }
+    }
+
+    /// Records a failure. A locked key also locks the list, once with a notice.
+    private func note(_ error: Error) {
+        switch error {
+        case let error as SafeStorageError:
+            lastError = error.message
+            if error.isLock {
+                if lock == nil { pendingNotice = error.message }
+                lock = error
+                logins = []
+            }
+        case let error as PasswordStoreError:
+            lastError = error.message
+        default:
+            lastError = error.localizedDescription
+        }
     }
 
     func suggestions(for page: LoginOrigin) -> [LoginSuggestion] {
@@ -255,10 +232,8 @@ final class PasswordStore: ObservableObject {
             try body()
             lastError = nil
             return true
-        } catch let error as PasswordStoreError {
-            lastError = error.message
         } catch {
-            lastError = error.localizedDescription
+            note(error)
         }
         return false
     }

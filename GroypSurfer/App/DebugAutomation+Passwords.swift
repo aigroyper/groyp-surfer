@@ -20,6 +20,9 @@ import WebKit
 ///   pwverify:<n>,<text>  – log whether saved login n's password is <text>
 ///   pwadd:<origin>,<user>,<password> | pwunlock | pwexport:<path> | pwimport:<path>
 ///   pwreset              – delete this profile's saved logins on .test hosts and 127.0.0.1
+///   pwstorage            – the encrypted file (path, size, whether it holds the test logins' text),
+///                          the key's state and the lock; never a password
+///   pwretry              – ask the keychain for the key again
 extension DebugAutomation {
     private static var server: NWListener?
     private static var serverPort: UInt16 = 0
@@ -145,6 +148,21 @@ extension DebugAutomation {
             case .success(let rows): log("  \(passwords.importRows(rows.filter { PasswordCSV.origin(of: $0.url).map(isTestHost) ?? false }).message)")
             case .failure(let error): log("  \(error.message)")
             }
+        case "pwstorage":
+            let storage = SafeStorage.shared
+            let url = storage.passwordsFile(for: store.ownerProfile)
+            let data = try? Data(contentsOf: url)
+            let perms = (try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int).map { String($0, radix: 8) } ?? "-"
+            let plainHits = (store.passwordStore?.logins ?? []).filter { login in
+                guard let data else { return false }
+                return data.range(of: Data(login.username.utf8)) != nil || data.range(of: Data(login.displayHost.utf8)) != nil
+            }.count
+            log("  file=\(url.path) exists=\(data != nil) bytes=\(data?.count ?? 0) mode=\(perms) plaintextHits=\(plainHits)")
+            log("  keyInMemory=\(storage.hasKeyInMemory) failure=\(storage.lastFailure.map { "\($0)" } ?? "nil") lock=\(store.passwordStore?.lock.map { "\($0)" } ?? "nil")")
+            log("  encryptedFiles=\(storage.encryptedFiles().map(\.lastPathComponent))")
+        case "pwretry":
+            PasswordStore.retryLocked()
+            log("  lock=\(store.passwordStore?.lock.map { "\($0)" } ?? "nil") logins=\(store.passwordStore?.logins.count ?? 0)")
         case "pwreset":
             guard let passwords = store.passwordStore else { return }
             for login in passwords.logins where login.loginOrigin.map(isTestHost) ?? false { passwords.delete(login) }

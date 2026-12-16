@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// Settings ▸ Autofill ▸ Passwords: the profile's saved logins, kept in the macOS keychain.
+/// Settings ▸ Autofill ▸ Passwords: the profile's saved logins, kept in an encrypted file whose
+/// key is in the macOS keychain (`SafeStorage`).
 /// Showing, copying, editing and exporting a password asks for Touch ID or the Mac's password.
 struct PasswordSettings: View {
     @ObservedObject var store: TabStore
@@ -49,11 +50,12 @@ private struct SavedPasswordsCards: View {
     var body: some View {
         SettingsCard(title: "Passwords", footer: Self.footer) {
             ToggleRow(title: "Offer to save passwords", isOn: $settings.offerToSavePasswords,
-                      detail: "After you sign in, ask whether to save the password. Saved in the macOS keychain, for this profile only.")
+                      detail: "After you sign in, ask whether to save the password. Saved encrypted on this Mac, with the key in the macOS keychain, for this profile only.")
             RowDivider()
             HStack(spacing: 10) {
                 SettingsField(placeholder: "Search passwords", text: $query, icon: .search)
                 Button("Import…") { importCSV() }.buttonStyle(SettingsButtonStyle())
+                    .disabled(passwords.lock != nil)
                 Button("Export…") { exportCSV() }.buttonStyle(SettingsButtonStyle())
                     .disabled(passwords.logins.isEmpty)
             }
@@ -61,6 +63,16 @@ private struct SavedPasswordsCards: View {
             if let error = passwords.lastError {
                 Text(error).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                     .padding(.horizontal, 16).padding(.bottom, 10)
+            }
+            if let lock = passwords.lock {
+                HStack(spacing: 8) {
+                    Spacer()
+                    if lock == .missingKey {
+                        Button("Set Aside and Start Over…") { startOver() }.buttonStyle(SettingsButtonStyle())
+                    }
+                    Button("Try Again") { PasswordStore.retryLocked() }.buttonStyle(SettingsButtonStyle(kind: .primary))
+                }
+                .padding(.horizontal, 16).padding(.bottom, 12)
             }
             RowDivider()
             if filtered.isEmpty {
@@ -185,6 +197,24 @@ private struct SavedPasswordsCards: View {
             guard response == .alertFirstButtonReturn else { return }
             passwords.delete(login)
             shown[login.id] = nil
+        }
+        if let window = store.window { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
+    }
+
+    /// The key is gone: keep the old encrypted files under new names and save new passwords with a new key.
+    private func startOver() {
+        let alert = NSAlert()
+        alert.messageText = "Set aside the saved passwords and start over?"
+        alert.informativeText = "Their key is missing from the keychain, so they can’t be opened. The encrypted files are kept in the app’s folder under new names (nothing is deleted), and new passwords are saved with a new key. If the keychain item comes back, choose Try Again instead."
+        alert.addButton(withTitle: "Set Aside")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let moved = passwords.startOver()
+            _ = passwords.takeNotice()
+            store.post(Notice(text: moved.isEmpty ? "Nothing to set aside." : "Set aside \(moved.count) encrypted file\(moved.count == 1 ? "" : "s"). New passwords use a new key.",
+                              symbol: .keyRound, kind: .success))
         }
         if let window = store.window { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
     }

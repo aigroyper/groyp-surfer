@@ -340,7 +340,7 @@ final class BrowserSettings: ObservableObject {
     @Published var autofillAddresses: [AutofillAddress] {
         didSet { defaults.set(try? JSONEncoder().encode(autofillAddresses), forKey: Keys.autofillAddresses) }
     }
-    /// Offer to save a password after a sign-in. Per profile. The logins themselves are in the keychain.
+    /// Offer to save a password after a sign-in. Per profile. The logins themselves are in an encrypted file (`EncryptedPasswordBackend`).
     @Published var offerToSavePasswords: Bool { didSet { defaults.set(offerToSavePasswords, forKey: Keys.offerToSavePasswords) } }
     /// Origins where the person chose "Never for this site" (`https://example.com`). Per profile.
     @Published private(set) var passwordNeverSave: [String] {
@@ -404,15 +404,26 @@ final class BrowserSettings: ObservableObject {
     /// Model id sent to the local server.
     @Published var assistantLocalModel: String { didSet { shared.set(assistantLocalModel, forKey: Keys.assistantLocalModel); sync(\.assistantLocalModel) } }
     /// Optional bearer token for the local server. Sent only to that loopback address.
-    /// Kept in the keychain; defaults only records whether one is saved.
-    @Published var assistantLocalKey: String {
-        didSet {
-            guard assistantLocalKey != oldValue else { return }
-            secrets.write(assistantLocalKey)
-            shared.set(!assistantLocalKey.isEmpty, forKey: Keys.assistantLocalKeySaved)
+    /// Kept encrypted (`EncryptedAssistantSecrets`); defaults only records whether one is saved.
+    /// Read the first time it is used, so opening the key never happens at launch.
+    var assistantLocalKey: String {
+        get {
+            if let localKeyCache { return localKeyCache }
+            let value = shared.bool(forKey: Keys.assistantLocalKeySaved) ? (secrets.read() ?? "") : ""
+            localKeyCache = value
+            return value
+        }
+        set {
+            guard newValue != assistantLocalKey else { return }
+            objectWillChange.send()
+            localKeyCache = newValue
+            secrets.write(newValue)
+            shared.set(!newValue.isEmpty, forKey: Keys.assistantLocalKeySaved)
             sync(\.assistantLocalKey)
         }
     }
+    /// `assistantLocalKey` once read or set.
+    private var localKeyCache: String?
     static let defaultLocalEndpoint = "http://127.0.0.1:11434/v1"
     /// Hidden note prepended to the first message of a chat. Empty sends nothing extra.
     @Published var assistantPreamble: String { didSet { shared.set(assistantPreamble, forKey: Keys.assistantPreamble); sync(\.assistantPreamble) } }
@@ -445,7 +456,7 @@ final class BrowserSettings: ObservableObject {
         static let assistantLocalModel = "settings.assistant.localModel"
         static let assistantLocalUnload = "settings.assistant.localUnload"
         static let assistantLocalEffort = "settings.assistant.localEffort"
-        /// Old plaintext location of the local key. Read once, moved to the keychain, deleted.
+        /// Old plaintext location of the local key. Read once, moved to the encrypted secrets, deleted.
         static let assistantLocalKey = "settings.assistant.localKey"
         static let assistantLocalKeySaved = "settings.assistant.localKeySaved"
         static let assistantPreamble = "settings.assistant.preamble"
@@ -516,8 +527,8 @@ final class BrowserSettings: ObservableObject {
         let shared = shared ?? defaults
         self.defaults = defaults
         self.shared = shared
-        self.secrets = secrets ?? (shared === UserDefaults.standard
-            ? KeychainAssistantSecrets() : EphemeralAssistantSecrets(owner: shared))
+        self.secrets = secrets ?? (shared === UserDefaults.standard && !PasswordStore.isRunningTests
+            ? EncryptedAssistantSecrets.shared : EphemeralAssistantSecrets(owner: shared))
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         func sharedBool(_ key: String, _ fallback: Bool) -> Bool { shared.object(forKey: key) as? Bool ?? fallback }
         restoreTabsOnLaunch = sharedBool(Keys.restore, true)
@@ -574,15 +585,11 @@ final class BrowserSettings: ObservableObject {
         assistantLocalUnload = shared.object(forKey: Keys.assistantLocalUnload) as? Bool ?? true
         assistantLocalEffort = shared.string(forKey: Keys.assistantLocalEffort) ?? LocalLaunch.defaultEffort
         if let legacy = shared.string(forKey: Keys.assistantLocalKey) {
-            // Plaintext from older builds: move it into the keychain.
-            assistantLocalKey = legacy
+            // Plaintext from older builds: move it into the encrypted secrets.
+            localKeyCache = legacy
             self.secrets.write(legacy)
             shared.set(!legacy.isEmpty, forKey: Keys.assistantLocalKeySaved)
             shared.removeObject(forKey: Keys.assistantLocalKey)
-        } else if shared.bool(forKey: Keys.assistantLocalKeySaved) {
-            assistantLocalKey = self.secrets.read() ?? ""
-        } else {
-            assistantLocalKey = ""
         }
         // Older builds saved the CLI session here. Drop it so a relaunch starts a new chat.
         defaults.removeObject(forKey: "settings.assistant.session")

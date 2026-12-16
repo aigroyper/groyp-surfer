@@ -64,7 +64,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 ### Signing local installs with your certificate (optional)
 
 An ad-hoc signature is different for every build, so after each update macOS asks again whether
-Groyp Surfer may use its keychain items (saved passwords, a local model's API key). Signed with your
+Groyp Surfer may use its keychain item (the key of saved passwords and a local model's API key). Signed with your
 Apple Development certificate, every build has the same identity and the keychain keeps trusting it.
 A free Apple account in Xcode ▸ Settings ▸ Accounts is enough to get one. No provisioning profile
 is needed.
@@ -83,7 +83,8 @@ the file to go back to ad-hoc signing. Without the file nothing changes.
 
 The first time a certificate-signed build starts, macOS asks once whether it may use the data of the
 earlier, ad-hoc signed app; allow it so it keeps its tabs and settings. Keychain items saved by an
-ad-hoc build may ask once more; choose *Always Allow*. From then on macOS also protects the
+ad-hoc build may ask once more; choose *Always Allow*. (There is only one: "Groyp Surfer Password Key", see
+[Passwords](#passwords). An ad-hoc signed update asks at most once.) From then on macOS also protects the
 app's sandbox container from other apps: the hooks that Groyp Surfer starts still reach it, but a tool
 that reads files in it from outside (for example `scripts/groyp-mcp.py` started by Cursor) is refused
 unless that app has Full Disk Access.
@@ -144,7 +145,9 @@ GroypSurfer/
     SessionStore.swift      what survives relaunch (http(s) tab URLs + selection only)
     PasswordAssist.swift    which pages address autofill may fill
     PasswordRules.swift     password manager rules: origins, matching, save/update, generator
-    PasswordStore.swift     saved logins: keychain backend (one item per login), in-memory for tests
+    PasswordStore.swift     saved logins: the store and its backends, in-memory for tests
+    PasswordFile.swift      the encrypted per-profile file, moving old per-login keychain items in
+    SafeStorage.swift       the one keychain key and AES-GCM files (passwords, assistant key)
     PasswordCSV.swift       password CSV import/export (Chrome, Apple, Firefox, Bitwarden, 1Password)
     PasswordUnlock.swift    Touch ID / Mac password before showing, copying, editing, exporting
   Tabs/      Tab state
@@ -211,7 +214,7 @@ While Groyp Surfer is running it listens on `127.0.0.1` and writes the port plus
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first. *Always allow* is per site, per kind (reading vs. acting; an act grant also covers reads), and per profile (Personal and Work; Private never remembers). From this loopback client, `list_tabs`, `read_grok` and `ask_grok` also ask every time. A prompt nobody answers in 90 seconds is withdrawn and the action is denied. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/groyp-panel.py` outside the sandbox. That process binds to `127.0.0.1` and writes its own random token to `panel.json` (mode 0600), separate from the `agent.json` token. A local server's optional API key is kept in the login keychain, not in preferences. The Grok Build model menu comes from `grok models` when the bridge can run it. Each CLI gets an allow-list containing only the Groyp Surfer tools: Claude runs with `--tools ""`, `--allowedTools mcp__groyp-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
+The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/groyp-panel.py` outside the sandbox. That process binds to `127.0.0.1` and writes its own random token to `panel.json` (mode 0600), separate from the `agent.json` token. A local server's optional API key is kept in the encrypted `secrets.enc` (same key as saved passwords), not in preferences. The Grok Build model menu comes from `grok models` when the bridge can run it. Each CLI gets an allow-list containing only the Groyp Surfer tools: Claude runs with `--tools ""`, `--allowedTools mcp__groyp-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
 
 Because the hook runs outside the sandbox, the App Sandbox does not contain the assistant path. Update from Source also builds whatever is in this checkout, including uncommitted changes.
 
@@ -235,10 +238,27 @@ Limitations:
 
 A built-in password manager, like Chrome's.
 
-- **Storage.** Each saved login is one item in the macOS login keychain (service
-  `PasswordKeychain.service`), per browser profile. Listing reads only the items' details; a password
-  is read when it is filled, shown, copied, compared or exported. Never-save sites are a profile
-  setting (they aren't secret). A leftover `passwords.vault` from an old build is still deleted on launch.
+- **Storage.** Like Chrome and Brave on the Mac: one random 256-bit key in the login keychain
+  (service "Groyp Surfer Password Key", account "Groyp Surfer WebKit", `SafeStorage.keychainService`)
+  and one AES-GCM encrypted file per profile in the container, next to its history:
+  `Application Support/Parallax/passwords-personal.enc` (and `-work`), `Profiles/<id>/passwords.enc`
+  for newer profiles. The whole file is encrypted (sites and usernames too), mode 0600, written
+  atomically. The key is read from the keychain the first time passwords are used (a login field,
+  a save card, Settings), then kept in memory, so an ad-hoc signed update asks at most once. A
+  local model's API key is in `secrets.enc` under the same key. Never-save sites are a profile setting
+  (they aren't secret). A leftover `passwords.vault` from an old build is still deleted on launch.
+  (The name isn't "Groyp Surfer Safe Storage": the Chromium-based Groyp Surfer uses that item.)
+- **Moving from the old storage.** Earlier builds kept one keychain item per login ("Groyp Surfer
+  Saved Passwords") and the assistant key in "Parallax Assistant". The first time a profile's passwords
+  are used, its old items are read (macOS may ask once per item), written to the file, read back and
+  compared, and only then deleted. An item that can't be read stays and is tried again next launch.
+- **When the key can't be had.** If the keychain prompt is denied, or the key is missing while a file
+  exists, nothing is deleted and no new key is made: the window says saved passwords are locked and
+  offers *Try Again*, browsing goes on without them, and Settings shows the same with *Try Again* (and,
+  for a missing key, *Set Aside and Start Over…*, which renames the files and starts with a new key).
+  A file that doesn't open with the key is renamed `passwords-<profile>.locked-<date>` and you are told.
+  Clearing browsing data, clear-on-quit and forgetting a site never touch saved passwords; deleting a
+  profile deletes its file.
 - **Saving.** After you submit a sign-in or sign-up form (or leave a page after typing a password), a
   card offers *Save*, *Never for This Site*, or *Update Password* when the username is saved with
   another password. Nothing is offered when the password is unchanged. Only your own input counts:
@@ -305,7 +325,8 @@ A built-in password manager, like Chrome's.
 
 Unit tests (`xcodebuild test`, about 200 tests):
 - Password manager: origins and matching, save/update rules, the generator, CSV files, the in-memory
-  store, the unlock gate, and real pages (trusted sign-in, faked submits, frames, filling, private and
+  store, the encrypted file (round trip, no plaintext on disk, wrong key, missing or denied key, moving
+  old keychain items, profile deletion, the assistant key), the unlock gate, and real pages (trusted sign-in, faked submits, frames, filling, private and
   Tor windows, the assistant).
 - Address classification: about 90 inputs covering URLs, bare domains, localhost, IPv4/IPv6, ports,
   prompts, file-name look-alikes, emails, and dangerous or unsupported schemes.
