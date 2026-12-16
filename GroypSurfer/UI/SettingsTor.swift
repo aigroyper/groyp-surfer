@@ -65,6 +65,17 @@ struct TorSettingsCard: View {
                 }
                 .padding(16)
             }
+            RowDivider()
+            SettingsRow(title: "Search engine in Tor windows",
+                        detail: "Some engines block or challenge Tor. DuckDuckGo is reached at its onion address, so searches stay inside Tor.") {
+                Picker("", selection: $settings.searchEngine) {
+                    ForEach(SearchEngine.allCases) { engine in
+                        Text(engine.label).tag(engine)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
             if !TorLauncher.isAvailable {
                 RowDivider()
                 EmptyRow(text: "This copy of Groyp Surfer was built without Tor. scripts/bundle-tor.sh adds it at build time.")

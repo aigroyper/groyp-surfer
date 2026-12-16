@@ -323,7 +323,7 @@ struct AddressBar: View {
         if let siteSearch { return "↩ Search \(siteSearch.name)" }
         switch classification {
         case .navigate: return "↩ Open"
-        case .prompt: return "↩ Search \(store.settings.searchEngine.label)"
+        case .prompt: return "↩ Search \(store.searchEngine.label)"
         case .rejected: return "Blocked"
         case .empty: return nil
         }

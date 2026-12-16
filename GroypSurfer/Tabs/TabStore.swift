@@ -145,6 +145,8 @@ final class TabStore: ObservableObject, TabHost {
     private var lastSecurityBlock: (block: SecurityBlock, at: Date)?
     let prompter: UserPrompting
     let settings: BrowserSettings
+    /// Tor's app-wide settings, read by Tor windows. Tests hand in their own.
+    var torSettings: TorSettings = .shared
     let profile: BrowserProfile
     /// The local profile whose settings this window uses. A private window's is the profile
     /// it was opened from; every other window's is its own profile.
@@ -1230,8 +1232,8 @@ final class TabStore: ObservableObject, TabHost {
         case .navigate(let url):
             navigateSelected(to: cleanedTypedAddress(url))
         case .prompt(let text):
-            // Not an address: search the web with the chosen engine.
-            if let url = WebSearch.url(for: text, engine: settings.searchEngine) { navigateSelected(to: url) }
+            // Not an address: search the web with the chosen engine (Tor windows have their own).
+            if let url = webSearchURL(for: text) { navigateSelected(to: url) }
         case .rejected(let reason):
             post(Notice(text: reason, symbol: .hand, kind: .error))
         case .empty:

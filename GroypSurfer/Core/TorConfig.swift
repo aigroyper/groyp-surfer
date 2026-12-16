@@ -46,6 +46,7 @@ final class TorSettings: ObservableObject {
     private enum Key {
         static let bridges = "tor.bridges"
         static let customBridges = "tor.customBridges"
+        static let searchEngine = "tor.searchEngine"
     }
 
     private let defaults: UserDefaults
@@ -58,10 +59,18 @@ final class TorSettings: ObservableObject {
         didSet { defaults.set(customBridges, forKey: Key.customBridges) }
     }
 
+    /// What Tor windows search with. Kept apart from the profile's engine, which Private windows
+    /// still follow: engines that challenge Tor traffic make a poor default there. Stored only
+    /// once picked (didSet does not run in init), so an unpicked choice follows `SearchEngine.torDefault`.
+    @Published var searchEngine: SearchEngine {
+        didSet { defaults.set(searchEngine.rawValue, forKey: Key.searchEngine) }
+    }
+
     init(defaults: UserDefaults) {
         self.defaults = defaults
         bridges = defaults.string(forKey: Key.bridges).flatMap(TorBridgeMode.init(rawValue:)) ?? .none
         customBridges = defaults.string(forKey: Key.customBridges) ?? ""
+        searchEngine = defaults.string(forKey: Key.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .torDefault
     }
 }
 
