@@ -81,6 +81,20 @@ final class MemoryLeakTests: XCTestCase {
         XCTAssertNil(webView, "nor its web view")
     }
 
+    /// The warm-up web view's about:blank process is never reused by a tab: it goes once a tab
+    /// hands WebKit a page, instead of holding a Web Content process for the whole session.
+    func testWarmUpWebViewGoesWhenATabLoads() {
+        WebViewFactory.warm()
+        XCTAssertNotNil(WebViewFactory.warmer)
+        weak var warmer = WebViewFactory.warmer
+        let store = makeStore()
+        let tab = store.tabs[0]
+        tab.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        tab.load(URL(string: "https://example.test/warm")!)
+        XCTAssertNil(WebViewFactory.warmer)
+        XCTAssertNil(warmer, "nothing else holds it")
+    }
+
     func testSleepingTabReleasesItsOldWebView() async {
         let store = makeStore()
         let first = store.tabs[0]

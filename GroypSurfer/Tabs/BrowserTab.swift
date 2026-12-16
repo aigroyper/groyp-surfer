@@ -377,6 +377,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             loadWhenFramed = nil
             handedLoadToWebKit = true
             webView.load(request(for: url))
+            WebViewFactory.releaseWarmer()
         } else {
             handedLoadToWebKit = false
             loadWhenFramed = url
@@ -389,6 +390,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         loadWhenFramed = nil
         handedLoadToWebKit = true
         webView.load(request(for: url))
+        WebViewFactory.releaseWarmer()
     }
 
     /// True when a Back step would land on the page that was hidden under the new tab.
@@ -435,6 +437,7 @@ final class BrowserTab: ObservableObject, Identifiable {
             pendingURL = nil
             if InteractionArchive.restore(data, into: webView), webView.url != nil {
                 loadRequestCount += 1
+                WebViewFactory.releaseWarmer()
                 fallbackTrail = nil
                 webView.allowsBackForwardNavigationGestures = true
                 refreshHistoryButtons()

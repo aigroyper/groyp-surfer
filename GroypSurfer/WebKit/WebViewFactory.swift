@@ -13,9 +13,11 @@ import WebKit
 /// and Prime Video ad blockers (page world, those sites only). There is no password script.
 @MainActor
 enum WebViewFactory {
-    /// One offscreen web view kept for the life of the process so the first real tab
-    /// does not pay to launch the Web Content process.
-    private static var warmer: WKWebView?
+    /// One offscreen web view that starts WebKit (its Networking and GPU processes, and the
+    /// prewarmed Web Content process the first tab takes) before the first tab navigates.
+    /// Released once a tab hands WebKit a page: its own about:blank process is never reused by
+    /// a tab, so keeping it would hold a Web Content process (about 12 MB) for nothing.
+    private(set) static var warmer: WKWebView?
 
     /// Appended to WebKit's default user agent. Not a replacement for it.
     static var applicationNameForUserAgent: String {
@@ -31,6 +33,13 @@ enum WebViewFactory {
             webView.load(URLRequest(url: blank))
         }
         warmer = webView
+    }
+
+    /// A tab has handed WebKit its first page: the warm-up web view has done its job.
+    static func releaseWarmer() {
+        guard let webView = warmer else { return }
+        warmer = nil
+        webView.stopLoading()
     }
 
     /// Safari's marketing version, which tracks the system WebKit this app is linked to.
