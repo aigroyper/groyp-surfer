@@ -1,0 +1,21 @@
+// Local code signing for scripts/install.sh (and Groyp Surfer ▸ Update from Source…).
+//
+// Copy this file to Config/Signing.local.xcconfig, which git ignores, and fill in your own
+// Apple Development certificate. Never commit the filled-in copy.
+//
+//   security find-identity -v -p codesigning
+//
+// lists your identities as  <SHA-1>  "Apple Development: <name> (<ID>)". Use the SHA-1 (or the
+// full name without the quotes) as CODE_SIGN_IDENTITY. The ID in parentheses is NOT the team ID.
+// The team ID is the certificate's Organizational Unit (OU):
+//
+//   security find-certificate -c "Apple Development: <name>" -p | openssl x509 -noout -subject
+//
+// or Membership details on developer.apple.com, or Xcode ▸ Settings ▸ Accounts.
+//
+// Signed this way, every build has the same designated requirement, so the login keychain keeps
+// trusting it after an update. Without this file the build is signed ad hoc and macOS asks again
+// for keychain access after each update.
+
+CODE_SIGN_IDENTITY = <SHA-1 of your Apple Development certificate>
+DEVELOPMENT_TEAM = <your team ID>

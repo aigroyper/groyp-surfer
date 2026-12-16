@@ -13,7 +13,9 @@
 #
 # Groyp Surfer is sandboxed, and a sandboxed app may only start helpers that are signed with
 # exactly app-sandbox + inherit (Config/GroypSurferTor.entitlements). Each executable and the
-# dylib is signed that way, ad hoc, here; Xcode then signs the app around them.
+# dylib is signed that way here; Xcode then signs the app around them. They get the app's own
+# identity (Xcode's EXPANDED_CODE_SIGN_IDENTITY, or CODE_SIGN_IDENTITY when run by hand), so a
+# certificate-signed app starts helpers from the same team. Ad hoc when that is "-" or unset.
 set -euo pipefail
 
 version=16.0.3
@@ -68,9 +70,18 @@ xattr -cr "$dest" 2>/dev/null || true
 chmod -R u+rwX,go+rX "$dest"
 chmod 755 "$dest/tor" "$dest/pluggable_transports/lyrebird" "$dest/pluggable_transports/conjure-client"
 
+identity="${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}"
+sign=(--force -s "$identity")
+# With a certificate, no timestamp server, as Xcode's own development signing.
+if [[ "$identity" != "-" ]]; then sign+=(--timestamp=none); fi
+
 # The dylib first: tor's signature doesn't cover it, but each must be valid on its own.
-codesign --force -s - "$dest/libevent-2.1.7.dylib"
+codesign "${sign[@]}" "$dest/libevent-2.1.7.dylib"
 for exe in "$dest/tor" "$dest/pluggable_transports/lyrebird" "$dest/pluggable_transports/conjure-client"; do
-    codesign --force -s - --entitlements "$entitlements" "$exe"
+    codesign "${sign[@]}" --entitlements "$entitlements" "$exe"
 done
-echo "Tor $version in $dest"
+if [[ "$identity" == "-" ]]; then
+    echo "Tor $version in $dest (signed ad hoc)"
+else
+    echo "Tor $version in $dest (signed with the app's identity)"
+fi

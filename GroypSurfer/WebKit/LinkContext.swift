@@ -219,8 +219,8 @@ final class LinkMenuActions: NSObject {
     }
 
     @objc func search(_ sender: Any?) {
-        let engine = (host as? TabStore)?.settings.searchEngine ?? .default
-        guard let url = WebSearch.url(for: hit.selection, engine: engine) else { return }
+        let store = host as? TabStore
+        guard let url = store?.webSearchURL(for: hit.selection) ?? WebSearch.url(for: hit.selection) else { return }
         host?.openInNewTab(url, from: opener, select: true)
     }
 

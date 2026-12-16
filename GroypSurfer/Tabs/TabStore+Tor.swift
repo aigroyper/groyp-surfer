@@ -84,4 +84,14 @@ final class TorWindow: ObservableObject {
 extension TabStore {
     /// True for the windows whose pages go through Tor.
     var isTor: Bool { profile.isTor }
+
+    /// The engine this window searches with: Tor windows have their own (Settings ▸ Privacy ▸ Tor);
+    /// every other window, private ones included, follows the profile's.
+    var searchEngine: SearchEngine { isTor ? torSettings.searchEngine : settings.searchEngine }
+
+    /// The address that searches the web for `text` from this window. In a Tor window it is the
+    /// engine's onion service when there is one.
+    func webSearchURL(for text: String) -> URL? {
+        WebSearch.url(for: text, engine: searchEngine, overTor: isTor)
+    }
 }

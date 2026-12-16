@@ -117,6 +117,8 @@ extension TabStore {
     /// strong password the browser generated here is saved without asking.
     func offerToSave(_ candidate: PasswordCandidate, tab: BrowserTab) {
         guard passwordWindow.mayOfferToSave, let store = passwordStore else { return }
+        postPasswordStoreNotice(store)
+        if store.lock != nil { return }
         if let generated = tab.passwordState.generated[candidate.origin], generated == candidate.password {
             tab.passwordState.generated[candidate.origin] = nil
             let existing = store.logins.first { $0.origin == candidate.origin.description && $0.username == candidate.username }
@@ -170,12 +172,39 @@ extension TabStore {
         showSettings(.autofill)
     }
 
+    /// Tells the person, once, that the profile's saved passwords are locked (the key's keychain
+    /// prompt was denied, or the key is missing) or that a damaged file was set aside. Browsing goes
+    /// on without saved passwords; the notice can try the key again. True when a notice was shown.
+    @discardableResult
+    func postPasswordStoreNotice(_ store: PasswordStore, always: Bool = false) -> Bool {
+        let pending = store.takeNotice()
+        guard let text = pending ?? (always ? store.lock?.message : nil) else { return false }
+        if store.lock != nil {
+            post(Notice(text: text, symbol: .key, kind: .error, actionTitle: "Try Again", action: { [weak self, weak store] in
+                PasswordStore.retryLocked()
+                guard let self, let store else { return }
+                if store.lock == nil {
+                    self.post(Notice(text: "Saved passwords are unlocked.", symbol: .keyRound, kind: .success))
+                } else {
+                    self.post(Notice(text: store.lock?.message ?? "Saved passwords are still locked.", symbol: .key, kind: .error,
+                                     actionTitle: "Manage", action: { [weak self] in self?.showPasswordSettings() }))
+                }
+            }))
+        } else {
+            post(Notice(text: text, symbol: .key, kind: .info,
+                        actionTitle: "Manage", action: { [weak self] in self?.showPasswordSettings() }))
+        }
+        return true
+    }
+
     // MARK: Suggestions
 
     /// The list under a login field the person clicked or tabbed into.
     private func showPasswordSuggestions(for field: PasswordForms.Field, frame: WKFrameInfo, origin: LoginOrigin, tab: BrowserTab) {
         guard passwordWindow.showsSuggestionsOnFocus, !agentDrives(tab), visiblePanes.contains(where: { $0 === tab }),
               let window = tab.webView.window, window.isKeyWindow, let store = passwordStore else { return }
+        postPasswordStoreNotice(store)
+        if store.lock != nil { return }
         var entries: [PasswordSuggestions.Entry] = []
         if field.kind == .new {
             guard passwordWindow.mayGenerate, settings.offerToSavePasswords,
@@ -235,7 +264,7 @@ extension TabStore {
             post(Notice(text: "That login isn’t for this site.", symbol: .key, kind: .error)); return
         }
         guard let password = store.password(for: login) else {
-            post(Notice(text: store.lastError ?? "The password couldn’t be read from the keychain.", symbol: .key, kind: .error)); return
+            post(Notice(text: store.lastError ?? "The password couldn’t be read.", symbol: .key, kind: .error)); return
         }
         let args: [String: Any] = ["id": fieldID, "username": login.username, "password": password, "origin": origin.description]
         tab.webView.callAsyncJavaScript(
@@ -278,6 +307,9 @@ extension TabStore {
         }
         guard let origin = LoginOrigin(url: tab.webView.url) else {
             post(Notice(text: "There’s no web page to fill.", symbol: .key, kind: .error)); return
+        }
+        if store.lock != nil {
+            _ = postPasswordStoreNotice(store, always: true); return
         }
         let suggestions = store.suggestions(for: origin)
         guard !suggestions.isEmpty else {
@@ -333,7 +365,7 @@ extension TabStore {
     /// field, a strong password. Nil when the field isn't a login field or there's nothing to offer.
     func passwordMenuItem(for tab: BrowserTab) -> NSMenuItem? {
         guard passwordWindow.mayFill, let ref = tab.passwordState.field, Date().timeIntervalSince(ref.at) < 3,
-              let store = passwordStore else { return nil }
+              let store = passwordStore, store.lock == nil else { return nil }
         let sub = NSMenu()
         if ref.field.kind == .new {
             if passwordWindow.mayGenerate, settings.offerToSavePasswords {
