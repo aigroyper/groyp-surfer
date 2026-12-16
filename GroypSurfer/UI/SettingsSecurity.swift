@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings ▸ Advanced security measures: the dangerous-site check (on by default), then opt-in
+/// Settings ▸ Security: the dangerous-site check (on by default), secure connections, then opt-in
 /// switches that make some sites stop working in exchange for less exposure. Per profile.
 struct SecuritySettings: View {
     @Environment(\.theme) private var theme
@@ -26,6 +26,18 @@ struct SecuritySettings: View {
             .foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
 
+        SettingsCard(title: "Connections") {
+            SettingsRow(title: "Always use secure connections", detail: "Addresses are upgraded to HTTPS. A site you allow on HTTP is listed in Settings ▸ Site settings.") {
+                Text("On").font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.textSecondary)
+            }
+            RowDivider()
+            ToggleRow(title: "HTTPS only, no exceptions", isOn: $settings.security.httpsOnly,
+                      detail: "Plain HTTP pages don’t load, even when typed or allowed for a site. Local addresses (localhost, 192.168.x.x, .local) still can.")
+            RowDivider()
+            ToggleRow(title: "Turn off JavaScript on HTTP pages", isOn: $settings.security.noJavaScriptOnHTTP,
+                      detail: "Pages that load over plain HTTP run without scripts. Local addresses are not affected.")
+        }
+
         SettingsCard(title: "Downloads",
                      footer: blockedFooter) {
             ToggleRow(title: "Block all downloads", isOn: $settings.security.blockDownloads,
@@ -43,20 +55,6 @@ struct SecuritySettings: View {
                       detail: "Apple’s Lockdown Mode protections: no JavaScript JIT or WebAssembly, and fewer fonts and media formats. Pages are slower. Applies on the next load.")
         }
 
-        SettingsCard(title: "Cookie banners",
-                     footer: "Works on the common consent platforms (OneTrust, Cookiebot, Didomi, Quantcast, TrustArc, Usercentrics, Sourcepoint and others) and on banners that say “Reject all” or “Only necessary” in most European languages. The rules are built in; nothing is downloaded.") {
-            ToggleRow(title: "Reject cookie banners automatically", isOn: $settings.security.rejectCookieBanners,
-                      detail: "Presses “Reject all” or “Only necessary” for you. A banner with no way to say no is hidden instead, without accepting. To answer a site’s banner yourself, turn this off and reload. Applies on the next load.")
-        }
-
-        SettingsCard(title: "Connections") {
-            ToggleRow(title: "HTTPS only, no exceptions", isOn: $settings.security.httpsOnly,
-                      detail: "Plain HTTP pages don’t load, even when typed or allowed for a site. Local addresses (localhost, 192.168.x.x, .local) still can.")
-            RowDivider()
-            ToggleRow(title: "Turn off JavaScript on HTTP pages", isOn: $settings.security.noJavaScriptOnHTTP,
-                      detail: "Pages that load over plain HTTP run without scripts. Local addresses are not affected.")
-        }
-
         SettingsCard(title: "Device and app access",
                      footer: "Camera, microphone and location choices you made for single sites are kept, and apply again when this is off.") {
             ToggleRow(title: "Block camera, microphone and location", isOn: $settings.security.blockDeviceAccess,
@@ -69,10 +67,10 @@ struct SecuritySettings: View {
                       detail: "Scripts can’t read what you copied. Pasting with ⌘V still works. Applies on the next load.")
         }
 
-        if settings.security.enabledCount > 0 {
+        if settings.security.protectionsOn > 0 {
             SettingsCard(title: "Reset") {
-                SettingsRow(title: "\(settings.security.enabledCount) of \(SecurityMeasures.count) measures on") {
-                    Button("Turn All Off") { settings.security = SecurityMeasures() }
+                SettingsRow(title: "\(settings.security.protectionsOn) of \(SecurityMeasures.protectionCount) protections on") {
+                    Button("Turn All Off") { settings.security.turnOffProtections() }
                         .buttonStyle(SettingsButtonStyle())
                 }
             }
@@ -97,7 +95,7 @@ struct DownloadsBlockedBanner: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Downloads are blocked")
                     .font(theme.ui(TypeScale.footnote, .semibold)).foregroundStyle(theme.text)
-                Text("Turned off in Advanced security measures. Nothing will be saved from the web until you turn it back on.")
+                Text("Turned off in Settings ▸ Security. Nothing will be saved from the web until you turn it back on.")
                     .font(theme.ui(11)).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Open Settings", action: openSettings)

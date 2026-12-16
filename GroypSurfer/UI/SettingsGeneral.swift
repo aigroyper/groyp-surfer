@@ -3,44 +3,22 @@ import SwiftUI
 // MARK: - General
 
 struct GeneralSettings: View {
-    @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
-    @Binding var modal: SettingsModal?
-    @ObservedObject private var updater = SelfUpdater.shared
 
     var body: some View {
-        SettingsCard(title: "Search",
-                     footer: "Text typed in the address bar that isn’t a web address is searched with this engine.") {
-            SettingsRow(title: "Search engine") {
-                SegmentedChoice(options: SearchEngine.allCases, label: \.label, selection: $settings.searchEngine)
-            }
-        }
+        DefaultBrowserSettings()
         SettingsCard(title: "Startup",
                      footer: "Reopens each window’s tabs and the pages you can go back to. Private windows are not saved. Takes effect on next launch.") {
             ToggleRow(title: "Reopen tabs from last time on launch", isOn: $settings.restoreTabsOnLaunch)
         }
-        DefaultBrowserSettings()
         SettingsCard(title: "Downloads",
-                     footer: "Files go to the Downloads folder in your home folder. Installers and scripts still ask before they are saved.") {
+                     footer: "Files go to the Downloads folder in your home folder. Installers and scripts still ask before they are saved. To stop every download, see Settings ▸ Security.") {
             ToggleRow(title: "Ask where to save each file", isOn: $settings.askWhereToSaveDownloads,
                       detail: "Off saves each file straight to Downloads. A file with the same name is kept, and the new one gets a number.")
         }
         NotesSettings(store: store)
         RecordingSettings(store: store)
-        SitesSettings(store: store, sites: store.siteSettings, modal: $modal)
-        AssistantSettings(store: store, panel: store.assistant)
-        SidePanelSettings()
-        SettingsCard(title: "About") {
-            SettingsRow(title: "Version", detail: "Rebuilds Groyp Surfer from its source folder, installs it and relaunches.") {
-                HStack(spacing: 12) {
-                    Text(SettingsPage.version).font(theme.dataMono(TypeScale.footnote)).foregroundStyle(theme.textSecondary)
-                    Button(updater.isUpdating ? "Updating…" : "Update from Source") { updater.update() }
-                        .buttonStyle(SettingsButtonStyle())
-                        .disabled(updater.isUpdating)
-                }
-            }
-        }
     }
 }
 
@@ -58,118 +36,6 @@ struct DefaultBrowserSettings: View {
             }
         }
         .onAppear { browser.refresh() }
-    }
-}
-
-struct SitesSettings: View {
-    @Environment(\.theme) private var theme
-    @ObservedObject var store: TabStore
-    @ObservedObject var sites: SiteSettingsStore
-    @Binding var modal: SettingsModal?
-
-    var body: some View {
-        let hosts = sites.customizedHosts
-        let current = SiteHost.key(for: store.selectedTab?.url ?? store.selectedTab?.displayURL)
-        SettingsCard(title: "Sites",
-                     footer: "Camera, microphone, location, notifications, popups, zoom, mute, JavaScript, fingerprinting, forget me and Allow HTTP are remembered per site in this profile. Work and Personal are separate. Private windows forget these when they close. Clearing site data removes cookies and cache for this profile. Page notifications show while the site is open. They are not push alerts for a closed tab. Passkeys use the Mac password sheet when a site asks.") {
-            if let host = current {
-                let popups = sites.policy(for: host).popups
-                SettingsRow(title: host, detail: "Popups on this site") {
-                    Menu(popupLabel(popups)) {
-                        Button("Ask") { store.setPopups(.ask, host: host) }
-                        Button("Allow") { store.setPopups(.allow, host: host) }
-                        Button("Block") { store.setPopups(.deny, host: host) }
-                    }
-                    .font(theme.ui(TypeScale.footnote))
-                }
-                RowDivider()
-                SettingsRow(title: "JavaScript", detail: store.settings.blockScripts
-                            ? "Scripts are blocked on every site (Settings ▸ Shields). Turn this on to allow this site’s scripts. The page reloads."
-                            : "Let this site run its scripts. Turn it off and the page reloads without them.") {
-                    SquareSwitch(isOn: Binding(
-                        get: { store.allowsJavaScript(onSite: host) },
-                        set: { store.setJavaScript($0, host: host) }
-                    ), label: "JavaScript on \(host)")
-                }
-                RowDivider()
-                SettingsRow(title: "Allow HTTP", detail: "Leave this site on plain HTTP. An address you type as http:// already stays on HTTP.") {
-                    SquareSwitch(isOn: Binding(
-                        get: { sites.policy(for: host).allowHTTP },
-                        set: { sites.setAllowHTTP($0, host: host) }
-                    ), label: "Allow HTTP on \(host)")
-                }
-                RowDivider()
-                SettingsRow(title: "Site data", detail: "Cookies and cache for \(host) in this profile.") {
-                    Button("Clear") { confirmClear(host: host) }
-                        .buttonStyle(SettingsButtonStyle())
-                }
-                if !hosts.isEmpty { RowDivider() }
-            }
-            if hosts.isEmpty && current == nil {
-                Text("Nothing remembered yet.")
-                    .font(theme.ui(TypeScale.footnote))
-                    .foregroundStyle(theme.textSecondary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-            } else {
-                ForEach(hosts, id: \.self) { host in
-                    let policy = sites.policy(for: host)
-                    SettingsRow(title: host, detail: detail(policy)) {
-                        Button("Reset") { sites.reset(host: host) }
-                            .buttonStyle(SettingsButtonStyle())
-                    }
-                    if host != hosts.last { RowDivider() }
-                }
-            }
-            RowDivider()
-            SettingsRow(title: "All site data", detail: "Cookies and cache for every site in \(store.profile.label). Saved passwords stay.") {
-                Button("Clear") { confirmClear(host: nil) }
-                    .buttonStyle(SettingsButtonStyle())
-            }
-        }
-    }
-
-    private func confirmClear(host: String?) {
-        if let host {
-            modal = .confirm(
-                id: "site-\(host)",
-                title: "Clear data for \(host)?",
-                text: "This removes cookies and cache for \(host) in \(store.profile.label). Saved passwords stay.",
-                confirm: "Clear",
-                perform: { store.clearWebsiteData(matching: host) })
-        } else {
-            modal = .confirm(
-                id: "profile-\(store.profile.rawValue)",
-                title: "Clear site data for \(store.profile.label)?",
-                text: "This removes cookies and cache for every site in \(store.profile.label). Saved passwords stay.",
-                confirm: "Clear",
-                perform: { store.clearWebsiteData(matching: nil) })
-        }
-    }
-
-    private func popupLabel(_ choice: SiteChoice) -> String {
-        switch choice {
-        case .ask: "Ask"
-        case .allow: "Allow"
-        case .deny: "Block"
-        }
-    }
-
-    private func detail(_ policy: SitePolicy) -> String {
-        var parts: [String] = []
-        if policy.camera != .ask { parts.append("Camera \(policy.camera.rawValue)") }
-        if policy.microphone != .ask { parts.append("Mic \(policy.microphone.rawValue)") }
-        if policy.popups != .ask { parts.append("Popups \(policy.popups.rawValue)") }
-        if policy.location != .ask { parts.append("Location \(policy.location.rawValue)") }
-        if policy.notifications != .ask { parts.append("Notifications \(policy.notifications.rawValue)") }
-        if abs(policy.zoom - 1) > 0.01 { parts.append("Zoom \(Int((policy.zoom * 100).rounded()))%") }
-        if policy.audioMuted { parts.append("Muted") }
-        if policy.allowHTTP { parts.append("HTTP allowed") }
-        if policy.javascript == .deny { parts.append("JavaScript off") }
-        if policy.javascript == .allow { parts.append("JavaScript allowed") }
-        if let level = policy.fingerprinting { parts.append("Fingerprinting \(level.label.lowercased())") }
-        if let forget = policy.forget { parts.append(forget ? "Forgotten on close" : "Remembered") }
-        return parts.joined(separator: " · ")
     }
 }
 

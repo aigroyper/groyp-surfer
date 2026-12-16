@@ -172,7 +172,7 @@ struct PanelTranscriptView: View {
                     .buttonStyle(PanelPillStyle(filled: true))
                     .disabled(panel.busy)
                 }
-                Button("Open Settings") { store.showSettings(.general) }
+                Button("Open Settings") { store.showSettings(.assistant) }
                     .buttonStyle(PanelPillStyle(filled: false))
             }
         }

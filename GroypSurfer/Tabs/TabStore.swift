@@ -740,7 +740,7 @@ final class TabStore: ObservableObject, TabHost {
     func fillAddress(_ address: AutofillAddress? = nil) {
         guard let tab = selectedTab, !tab.isStartPage, tab.internalPage == nil else { return }
         guard let address = address ?? settings.autofillAddresses.first else {
-            post(Notice(text: "No saved addresses. Add one in Settings ▸ Autofill.", symbol: .contact, kind: .info,
+            post(Notice(text: "No saved addresses. Add one in Settings ▸ Passwords and autofill.", symbol: .contact, kind: .info,
                         actionTitle: "Open Settings", action: { [weak self] in self?.showSettings(.autofill) }))
             return
         }

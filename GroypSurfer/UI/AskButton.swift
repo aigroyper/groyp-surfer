@@ -95,6 +95,6 @@ struct SidePanelButton: View {
         Divider()
         Button("Open Side Panel Page in a Tab") { panel.openInTab() }
             .disabled(panel.pageURL == nil)
-        Button("Side Panel Settings…") { store.showSettings(.general) }
+        Button("Side Panel Settings…") { store.showSettings(.assistant) }
     }
 }

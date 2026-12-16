@@ -136,6 +136,11 @@ extension SettingsTab {
         case .security: "security"
         case .autofill: "autofill"
         case .performance: "performance"
+        case .search: "search"
+        case .sites: "sites"
+        case .tor: "tor"
+        case .assistant: "assistant"
+        case .about: "about"
         }
     }
 }

@@ -35,6 +35,7 @@ BUILT="$DERIVED/Build/Products/Release/$APP_NAME.app"
 STAGE="$REPO/build/staged/$APP_NAME.app"
 HOOK_DIR="$HOME/Library/Application Scripts/$BUNDLE_ID"
 HOOK="$HOOK_DIR/update-from-source"
+STATUS_HOOK="$HOOK_DIR/source-status"
 TUNNEL_HOOK="$HOOK_DIR/start-grok-tunnel"
 PANEL_HOOK="$HOOK_DIR/start-panel-bridge"
 LOG="$REPO/build/last-update.log"
@@ -125,6 +126,18 @@ install_hook() {
 exec "$REPO/scripts/install.sh" --from-app "\$1"
 EOF
     chmod 755 "$HOOK"
+    # Settings ▸ About runs this to compare the installed build with the source folder:
+    # it prints the folder, then the build number a build would get now (see BUILD_NUMBER below).
+    cat >"$STATUS_HOOK" <<EOF
+#!/bin/bash
+# Installed by $REPO/scripts/install.sh. Run by Groyp Surfer's About page.
+cd "$REPO" || exit 1
+count="\$(/usr/bin/git rev-list --count HEAD 2>/dev/null)" || exit 1
+/usr/bin/git diff --quiet HEAD 2>/dev/null || count="\$count.1"
+echo "$REPO"
+echo "\$count"
+EOF
+    chmod 755 "$STATUS_HOOK"
     if [[ -x "$TUNNEL_HOOK" ]]; then
         "$TUNNEL_HOOK" stop || true
         rm -f "$TUNNEL_HOOK"
@@ -307,9 +320,36 @@ else
     echo "Building $APP_NAME (build ${BUILD_NUMBER}), signed ad hoc…"
 fi
 # `${SIGN_ARGS[@]+…}`: an empty array is fine under `set -u` on macOS's bash 3.2 too.
-if ! /usr/bin/xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+build_app() {
+    /usr/bin/xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
         -derivedDataPath "$DERIVED" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} \
-        build >"$LOG" 2>&1; then
+        build
+}
+
+# For Settings ▸ About: a "STEP …" line on stdout for each Swift file compiled, then linking and
+# signing. Every line still goes to the log.
+report_steps() {
+    local line name
+    while IFS= read -r line; do
+        printf '%s\n' "$line" >>"$LOG"
+        case "$line" in
+            SwiftCompile\ *.swift*|CompileSwift\ *.swift*)
+                name="${line%%.swift*}"; name="${name##*/}"; name="${name##* }"
+                echo "STEP Compiling $name.swift" ;;
+            Ld\ *) echo "STEP Linking" ;;
+            CodeSign\ *) echo "STEP Signing" ;;
+        esac
+    done
+}
+
+: >"$LOG"
+built=1
+if [[ -n "$FROM_APP_PID" ]]; then
+    build_app 2>&1 | report_steps || built=0
+else
+    build_app >"$LOG" 2>&1 || built=0
+fi
+if [[ "$built" != 1 ]]; then
     echo "Build failed. Last lines of $LOG:" >&2
     grep -E "error:|BUILD FAILED" "$LOG" | tail -20 >&2 || tail -20 "$LOG" >&2
     exit 1

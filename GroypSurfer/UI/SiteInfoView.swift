@@ -357,7 +357,7 @@ struct SiteInfoPanel: View {
             }
             Button {
                 close()
-                store.showSettings(.general)
+                store.showSettings(.sites)
             } label: {
                 HStack(spacing: 10) {
                     Icon(.settings).foregroundStyle(theme.textSecondary).frame(width: 18)

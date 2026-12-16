@@ -130,7 +130,7 @@ existing install keeps its data:
 | Open or collapse the assistant column | ⌥⌘G |
 | Zoom in / out / actual size | ⌘+ / ⌘− / ⌘0 |
 | Open link in background / foreground tab | ⌘-click / ⇧⌘-click (or middle-click) |
-| Saved passwords (Settings ▸ Autofill) / fill a saved password | ⌥⇧⌘P / ⌥⌘P |
+| Saved passwords (Settings ▸ Passwords and autofill) / fill a saved password | ⌥⇧⌘P / ⌥⌘P |
 
 ⌘W closes a tab, not the window: the default File ▸ Close item is removed. This was verified by dumping the menu bar.
 
@@ -270,7 +270,7 @@ A built-in password manager, like Chrome's.
 - **New passwords.** In a new-password field, *Use a strong password* fills 20 random characters
   (shorter if the field's `maxlength` says so) into it and its confirm field, and saves it when the
   form is sent.
-- **Settings ▸ Autofill ▸ Passwords.** Offer to save, a searchable list, show / copy / edit (each behind
+- **Settings ▸ Passwords and autofill.** Offer to save, a searchable list, show / copy / edit (each behind
   Touch ID or your Mac password, remembered for 5 minutes), delete, the never-saved sites, and CSV
   import (Chrome, Safari and Apple Passwords, Firefox, Bitwarden, 1Password) and export (unencrypted,
   with a warning). To move logins from Apple's Passwords app, export a CSV there and import it.
@@ -316,7 +316,7 @@ A built-in password manager, like Chrome's.
   then removed. Cookies and logins live in the profile's `WKWebsiteDataStore`.
 - **Favicons** are found by reading `<link rel=icon>` in an isolated content world and fetched with an
   ephemeral, cookie-less `URLSession` in the app process (not inside WebKit's sandbox).
-- **Appearance**: *Settings ▸ General ▸ Appearance* switches the chrome between Dark (default),
+- **Appearance**: *Settings ▸ Appearance* switches the chrome between Dark (default),
   Light, or following macOS. Web views follow your system appearance and are never recolored.
 - **New-tab page**: *Settings ▸ New Tab* turns the assistant prompt on or off and adds, removes,
   reorders or resets the shortcut tiles (up to 12, http/https only). Stored in UserDefaults.

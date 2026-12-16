@@ -45,7 +45,7 @@ struct ErrorPageView: View {
                         }
                     }
                     .padding(.top, 8)
-                    Text("Visit Anyway lets this site load in this profile until you quit Groyp Surfer. You can turn the check off in Settings ▸ Advanced security measures.")
+                    Text("Visit Anyway lets this site load in this profile until you quit Groyp Surfer. You can turn the check off in Settings ▸ Security.")
                         .font(theme.ui(TypeScale.caption))
                         .foregroundStyle(theme.textTertiary)
                         .multilineTextAlignment(.center)

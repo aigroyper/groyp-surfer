@@ -224,6 +224,12 @@ struct ShieldsSettings: View {
             }
         }
 
+        SettingsCard(title: "Cookie banners",
+                     footer: "Works on the common consent platforms (OneTrust, Cookiebot, Didomi, Quantcast, TrustArc, Usercentrics, Sourcepoint and others) and on banners that say “Reject all” or “Only necessary” in most European languages. The rules are built in; nothing is downloaded.") {
+            ToggleRow(title: "Reject cookie banners automatically", isOn: $settings.security.rejectCookieBanners,
+                      detail: "Presses “Reject all” or “Only necessary” for you. A banner with no way to say no is hidden instead, without accepting. To answer a site’s banner yourself, turn this off and reload. Applies on the next load.")
+        }
+
         SettingsCard(title: "Scripts",
                      footer: settings.blockScripts
                         ? "Most sites need scripts for menus, video and sign-in. Allow a site from the Shields button; it is listed here."
@@ -242,6 +248,17 @@ struct ShieldsSettings: View {
             }
         }
 
+        SettingsCard(title: "Link cleaning",
+                     footer: "Applies to pages you open from another site, the address bar, a bookmark or another app. A site’s links to its own pages are left as they are. Nothing is cleaned on a site you allowed ads and trackers on, so allowing a site that breaks fixes it.") {
+            ToggleRow(title: "Remove tracking from addresses", isOn: $settings.stripTrackingParams,
+                      detail: "Drops click ids such as fbclid, gclid and msclkid, and campaign tags (utm_), which tell a site who followed a link. The rest of the address stays as it is.")
+            RowDivider()
+            ToggleRow(title: "Skip tracking redirects", isOn: $settings.debounceRedirects,
+                      detail: "Goes straight to the page a Google, Facebook, Instagram, Reddit, YouTube, Outlook or affiliate link leads to, so the redirect can’t log the click.")
+            RowDivider()
+            ToggleRow(title: "Open the original page instead of AMP", isOn: $settings.deAmp,
+                      detail: "Google AMP links, and AMP pages that name their original, open on the publisher’s own site.")
+        }
         SettingsCard(title: "Toolbar") {
             ToggleRow(title: "Show the Shields button", isOn: $settings.showShieldsButton,
                       detail: "A shield right of the address. Click it for this site’s Shields. The site information button left of the address has the same controls.")

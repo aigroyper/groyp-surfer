@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Settings ▸ Autofill: saved addresses, saved passwords, and site search keywords.
+/// Settings ▸ Passwords and autofill: saved passwords, then saved addresses.
 struct AutofillSettings: View {
     @ObservedObject var store: TabStore
     @ObservedObject var settings: BrowserSettings
     @State private var draft: AutofillAddress?
 
     var body: some View {
+        PasswordSettings(store: store, settings: settings)
         SettingsCard(title: "Addresses and more",
                      footer: "Fill a form with ⌥⌘A, from Edit ▸ AutoFill Address, or by right-clicking a form field. Only empty fields are filled, and card numbers and passwords are never touched. Saved in this profile on this Mac and never sent anywhere.") {
             if settings.autofillAddresses.isEmpty && draft == nil {
@@ -41,8 +42,6 @@ struct AutofillSettings: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
-        PasswordSettings(store: store, settings: settings)
-        SiteSearchSettings(settings: settings)
     }
 
     @ViewBuilder private var editor: some View {

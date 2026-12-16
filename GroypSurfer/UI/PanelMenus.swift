@@ -395,7 +395,7 @@ struct PanelModelList: View {
     private var manageRow: some View {
         Button {
             panel.openMenu = nil
-            store.showSettings(.general)
+            store.showSettings(.assistant)
         } label: {
             HStack {
                 Text("Manage assistants")
