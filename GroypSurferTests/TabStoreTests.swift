@@ -82,6 +82,32 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(prefs.value(forKey: "_allowsPictureInPictureMediaPlayback") as? Bool, true)
     }
 
+    /// Runs `PictureInPicture.autoFloatRule` on stand-in videos in a 1000×800 window.
+    func testAutoFloatSkipsMutedLoopingAndFiniteVideos() async throws {
+        let webView = WKWebView()
+        func floats(_ video: String, box: String = "{width: 700, height: 600}") async throws -> Bool {
+            let body = PictureInPicture.autoFloatRule + """
+            var base = {paused: false, ended: false, readyState: 4, muted: false, volume: 1, loop: false, duration: 120};
+            return qualifies(Object.assign(base, \(video)), \(box), 1000, 800);
+            """
+            return try await webView.callAsyncJavaScript(body, contentWorld: .page) as? Bool ?? false
+        }
+        let tooSmall = "{width: 150, height: 100}"
+        var cases: [(String, String, Bool, String)] = []
+        cases.append(("{}", "{width: 700, height: 600}", true, "playing with sound"))
+        cases.append(("{muted: true, loop: true}", "{width: 700, height: 600}", false, "looping background video (claude.ai)"))
+        cases.append(("{muted: true}", "{width: 700, height: 600}", false, "muted clip with an end"))
+        cases.append(("{muted: true, duration: Infinity}", "{width: 700, height: 600}", true, "muted live stream"))
+        cases.append(("{muted: true, duration: Infinity}", "{width: 300, height: 200}", false, "small muted live preview"))
+        cases.append(("{volume: 0}", "{width: 700, height: 600}", false, "volume at zero"))
+        cases.append(("{paused: true}", "{width: 700, height: 600}", false, "paused"))
+        cases.append(("{}", tooSmall, false, "too small"))
+        for (video, box, expected, name) in cases {
+            let result = try await floats(video, box: box)
+            XCTAssertEqual(result, expected, name)
+        }
+    }
+
     func testAutomaticPictureInPictureIsOnByDefault() {
         XCTAssertTrue(makeStore().settings.autoPictureInPicture)
     }
