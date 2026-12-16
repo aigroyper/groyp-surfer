@@ -1,6 +1,6 @@
 # Theming
 
-Parallax themes restyle the browser's own chrome (tabs, toolbar, menus, popups, settings, the
+Groyp Surfer themes restyle the browser's own chrome (tabs, toolbar, menus, popups, settings, the
 assistant column and the new-tab page). Web content is never recolored.
 
 ## Where styling lived before
@@ -32,8 +32,8 @@ So colors and fonts were already centralized; shapes, density and label case wer
 - Density scales `theme.space`, the toolbar and address field heights.
 - `.labelCase(tracking:)` and `.spaceLabel()` replace the hard-coded uppercase.
 - Built-in presets live in `ThemePresets`. Custom themes are saved app-wide. Import/export uses a
-  `.parallaxtheme` JSON file; an image background is embedded as base64 so the file is self-contained.
-- Editor: Settings ▸ Appearance (`parallax://settings/appearance`). Edits apply live to the
+  `.groyptheme` JSON file (older `.parallaxtheme` files import too); an image background is embedded as base64 so the file is self-contained.
+- Editor: Settings ▸ Appearance (`groyp://settings/appearance`). Edits apply live to the
   profile's windows (the window is the preview) plus a mini preview card; "Revert" restores the theme that
   was active when you opened the page.
 

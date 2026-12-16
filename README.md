@@ -1,12 +1,12 @@
-# Parallax
+# Groyp Surfer
 
 A personal, native macOS browser built with Swift, SwiftUI and `WKWebView`. Dark or light
 chrome, a unified address/prompt bar, and a local start page with a Grok prompt and
 customizable shortcuts. An assistant column on the right is driven by a CLI on this Mac
 (Grok Build or Claude Code) or a local OpenAI-compatible model server.
 
-> Parallax is a personal browser. WebKit does the page sandbox, same-origin checks, and
-> certificate validation. Parallax adds local controls on top of that. It is not notarized and
+> Groyp Surfer is a personal browser. WebKit does the page sandbox, same-origin checks, and
+> certificate validation. Groyp Surfer adds local controls on top of that. It is not notarized and
 > has not had an independent security audit. [SECURITY.md](SECURITY.md) lists what is covered
 > and what is absent. See also [Unsupported / limitations](#unsupported--limitations).
 
@@ -16,7 +16,7 @@ customizable shortcuts. An assistant column on the right is driven by a CLI on t
 | **Certificate error (no bypass)** | **Unsafe scheme blocked** |
 | ![Certificate error](docs/screenshots/certificate-error.png) | ![javascript: blocked](docs/screenshots/unsafe-scheme-blocked.png) |
 
-![YouTube in Parallax](docs/screenshots/youtube.png)
+![YouTube in Groyp Surfer](docs/screenshots/youtube.png)
 
 *Screenshots are captured by the app itself (DEBUG automation, see below), so the
 window's traffic-light buttons and system sheets don't appear in them.*
@@ -26,20 +26,20 @@ window's traffic-light buttons and system sheets don't appear in them.*
 ## Build & run
 
 Requirements: macOS 14+, Xcode 16 or newer (built and tested here with Xcode 27.2 on macOS 27.0.1, Apple silicon).
-The project uses Xcode's synchronized folders, so files added under `Parallax/` or
-`ParallaxTests/` are picked up automatically.
+The project uses Xcode's synchronized folders, so files added under `GroypSurfer/` or
+`GroypSurferTests/` are picked up automatically.
 
 ```sh
 # Open in Xcode and press ⌘R
-open Parallax.xcodeproj
+open GroypSurfer.xcodeproj
 
 # …or from the command line
-xcodebuild -project Parallax.xcodeproj -scheme Parallax -configuration Release \
+xcodebuild -project GroypSurfer.xcodeproj -scheme GroypSurfer -configuration Release \
   -derivedDataPath build/dd build
-open build/dd/Build/Products/Release/Parallax.app
+open "build/dd/Build/Products/Release/Groyp Surfer.app"
 
 # Tests (about 200 unit tests: address classification, policies, session, tabs, agent gate, panel, passwords)
-xcodebuild test -project Parallax.xcodeproj -scheme Parallax -derivedDataPath build/dd
+xcodebuild test -project GroypSurfer.xcodeproj -scheme GroypSurfer -derivedDataPath build/dd
 
 # Panel bridge tests (Python)
 python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -51,14 +51,41 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 scripts/install.sh   # build Release, install to /Applications, relaunch, set up the updater
 ```
 
-After running it once, **Parallax ▸ Update from Source…** rebuilds the app from this checkout,
+After running it once, **Groyp Surfer ▸ Update from Source…** rebuilds the app from this checkout,
 including uncommitted changes. It then quits, installs the new build and relaunches. The app is sandboxed, so this works through a hook that
-`install.sh` puts in `~/Library/Application Scripts/local.personal.parallax/`, which macOS lets sandboxed
+`install.sh` puts in `~/Library/Application Scripts/local.personal.parallax/` (the bundle id still says parallax; see below), which macOS lets sandboxed
 apps run via `NSUserUnixTask`. If a build fails, the app shows the compiler errors and keeps running. The full log is in
-`build/last-update.log`. The build number in About Parallax is the git commit count, with `.1` added when there are uncommitted changes.
+`build/last-update.log`. The build number in About Groyp Surfer is the git commit count, with `.1` added when there are uncommitted changes.
 
 Signing is ad-hoc ("Sign to Run Locally"), so no Apple developer account is needed. To run it on
 another Mac, set your own team under *Signing & Capabilities*.
+
+### Renamed from Parallax
+
+This browser was called Parallax (installed as *Parallax WebKit*). Some names stay on purpose, so an
+existing install keeps its data:
+
+- The bundle id is still `local.personal.parallax`. The sandbox container (tabs, history, cookies,
+  bookmarks, settings, profiles) and the Application Scripts hooks
+  belong to it; a new id would start empty.
+- Files inside the container keep their names (`Application Support/Parallax/…`), as do stored
+  preference keys, WebKit content-rule-list ids (`parallax.trackers` and the like) and the default
+  theme's stored id.
+- `parallax://` addresses (from history, bookmarks or typed) still open the same pages, which are now
+  `groyp://settings`, `groyp://history` and so on.
+- ~/Documents/Parallax Notes is renamed to ~/Documents/Groyp Surfer Notes at launch when the new folder
+  doesn't exist yet and you haven't picked a notes folder of your own. ~/Downloads/Parallax Recordings
+  becomes ~/Downloads/Groyp Surfer Recordings the same way. If the rename fails, the old folder stays
+  in use.
+- `scripts/install.sh` installs to `/Applications/Groyp Surfer.app`. It stops without changing anything
+  if an app with another bundle id is already there (the Chromium Groyp Surfer uses that name). After a
+  good install it moves `/Applications/Parallax WebKit.app` or `/Applications/Parallax.app` to the
+  Trash, only if its bundle id is `local.personal.parallax`. Run it once after updating so the hooks
+  point at the renamed `scripts/groyp-panel.py`.
+- The terminal MCP server in `.cursor/mcp.json` is now `groyp-surfer` (`scripts/groyp-mcp.py`). An
+  entry named `parallax` in your own `~/.cursor/mcp.json` or `~/.grok/config.toml` needs its path
+  updated by hand to `scripts/groyp-mcp.py`; the assistant column keeps that old name out of its
+  tool list as before.
 
 ## Keyboard shortcuts
 
@@ -81,7 +108,7 @@ another Mac, set your own team under *Signing & Capabilities*.
 ## Architecture
 
 ```
-Parallax/
+GroypSurfer/
   Core/      Mostly pure logic and unit-tested. SessionStore and BrowserProfile import WebKit.
     InputClassifier.swift   address bar text → .navigate(URL) / .prompt / .rejected / .empty
     GrokLink.swift          percent-encoding for a grok.com prompt (the app does not load ?q=)
@@ -152,17 +179,17 @@ Uncommon gTLDs outside the built-in list need an explicit `https://`.
 
 The header badge says where messages go: **Cloud: xAI** (Grok Build), **Cloud: Anthropic** (Claude Code) or **On-device** (a local server). The two CLIs run on this Mac, but the model runs in the vendor's cloud, so anything you send or share leaves the Mac. A local server must be an `http://` loopback address with a port; the bridge refuses anything else.
 
-While Parallax is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/parallax-mcp.py`, which forwards tool calls to that port. From Cursor, the terminal assistant can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` is refused: the column is not a web page. Permission sheets from this client say "A terminal assistant wants to…".
+While Groyp Surfer is running it listens on `127.0.0.1` and writes the port plus a bearer token to `agent.json` inside its sandbox container (mode 0600). This repo's `.cursor/mcp.json` starts `scripts/groyp-mcp.py`, which forwards tool calls to that port. From Cursor, the terminal assistant can list tabs, navigate, go back, read the page, click, type, screenshot, open or collapse the panel, and draft a prompt with `ask_grok`. `ask_grok` does not press Send. `target: "grok"` is refused: the column is not a web page. Permission sheets from this client say "A terminal assistant wants to…".
 
 The listener is not started under XCTest or `-NGAutomation`. It is local-only. It is still a way to drive a logged-in browser, so don't copy `agent.json` anywhere. Reads, screenshots, and anything that changes a page ask first. *Always allow* is per site, per kind (reading vs. acting; an act grant also covers reads), and per profile (Personal and Work; Private never remembers). From this loopback client, `list_tabs`, `read_grok` and `ask_grok` also ask every time. A prompt nobody answers in 90 seconds is withdrawn and the action is denied. `eval` is refused. There is no Cloudflare tunnel and no grok.com connector. A grok.com tab cannot call these tools.
 
-The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/parallax-panel.py` outside the sandbox. That process binds to `127.0.0.1` and writes its own random token to `panel.json` (mode 0600), separate from the `agent.json` token. A local server's optional API key is kept in the login keychain, not in preferences. The Grok Build model menu comes from `grok models` when the bridge can run it. Each CLI gets an allow-list containing only the Parallax tools: Claude runs with `--tools ""`, `--allowedTools mcp__parallax-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
+The assistant column uses a CLI (Grok Build or Claude Code) or a local model server. `scripts/install.sh` installs a hook that starts `scripts/groyp-panel.py` outside the sandbox. That process binds to `127.0.0.1` and writes its own random token to `panel.json` (mode 0600), separate from the `agent.json` token. A local server's optional API key is kept in the login keychain, not in preferences. The Grok Build model menu comes from `grok models` when the bridge can run it. Each CLI gets an allow-list containing only the Groyp Surfer tools: Claude runs with `--tools ""`, `--allowedTools mcp__groyp-panel`, `dontAsk` and no user setting sources, and Grok gets only `use_tool` and `search_tool`. If a CLI's startup manifest lists any other tool, the turn is stopped. Page tools still go through the app's permission sheet, which names the connected backend ("Claude Code wants to click").
 
 Because the hook runs outside the sandbox, the App Sandbox does not contain the assistant path. Update from Source also builds whatever is in this checkout, including uncommitted changes.
 
 ## What the assistant sees
 
-Prompts go to the assistant column's composer and wait for you to press Send. Parallax never loads
+Prompts go to the assistant column's composer and wait for you to press Send. Groyp Surfer never loads
 `https://grok.com/?q=<prompt>`, because that URL submits the prompt by itself. (`GrokLink.promptURL`
 still percent-encodes with the RFC 3986 unreserved set, and the tests round-trip it.)
 
@@ -210,7 +237,7 @@ A built-in password manager, like Chrome's.
 
 - **Stock WebKit security.** No certificate handling at all: TLS errors surface as an error page
   with no bypass. No replaced user agent: WebKit's own UA, plus `Version/<Safari> Safari/605.1.15`
-  (the token Safari sends; YouTube live chat refuses the request without it) and `Parallax/0.1`.
+  (the token Safari sends; YouTube live chat refuses the request without it). It names no browser brand.
   The fraud warning stays on. No telemetry.
 - **Page scripts.** The favicon lookup, the link menu, the password-field check, the password manager
   and the assistant's page tools run in isolated content worlds that the page's scripts can't
@@ -229,7 +256,7 @@ A built-in password manager, like Chrome's.
 - **Camera/microphone/location**: each request shows a sheet naming the site. "Don't Allow" is the
   default button. *Always allow* and *Don't Allow* are remembered per site (Personal and Work
   profiles); *Allow once* is not. macOS's own TCC prompt also appears the first time.
-- **External apps** (`mailto:`, `zoommtg:`, …): Parallax asks "Open “Mail”?" with the full link,
+- **External apps** (`mailto:`, `zoommtg:`, …): Groyp Surfer asks "Open “Mail”?" with the full link,
   and only main-frame navigations or clicks can trigger the prompt, not hidden iframes. `file:` is blocked.
 - **Popups**: `target=_blank` and `window.open` open as tabs only after a user gesture (WebKit's
   default `javaScriptCanOpenWindowsAutomatically = false`). The popup uses the configuration WebKit
@@ -288,11 +315,14 @@ sheets with a live site, and file uploads. These rely on standard sandbox mechan
 Debug builds accept `-NGAutomation "cmd|cmd|…"` (see `App/DebugAutomation.swift`), e.g.
 
 ```sh
-build/dd/Build/Products/Debug/Parallax.app/Contents/MacOS/Parallax \
+"build/dd/Build/Products/Debug/Groyp Surfer.app/Contents/MacOS/Groyp Surfer" \
   -NGAutomation "grok:hello world|wait:8|dump:grok|snap:grok|quit"
 ```
 
 Logs and PNGs go to `~/Library/Containers/local.personal.parallax/Data/tmp/ng-automation/`.
+Don't start a Debug build with that bundle id while your installed copy is running (they share one
+container); build a separate copy with `PRODUCT_BUNDLE_IDENTIFIER=local.personal.parallax.<name>` instead,
+whose files go to `~/Library/Containers/local.personal.parallax.<name>/…`.
 It always uses an in-memory session, so your saved tabs aren't touched. It's compiled out of Release builds.
 
 ## Unsupported / limitations
@@ -304,11 +334,11 @@ It always uses an in-memory session, so your saved tabs aren't touched. It's com
   also start with empty history.
 - Private windows do not write history or the saved session. Settings can clear site data for one host or for the current profile. Per-site camera, microphone, popups, zoom, mute, and Allow HTTP are remembered for Personal and Work.
 - **Web push and Web Bluetooth** aren't supported. WebAuthn is switched on through a private WebKit
-  preference, but there is no passkey UI of Parallax's own. HTTP Basic/Digest challenges show a sign-in sheet.
+  preference, but there is no passkey UI of Groyp Surfer's own. HTTP Basic/Digest challenges show a sign-in sheet.
 - Find in page reports found / not found but not a match count (WebKit's public `find` API doesn't expose one).
 - Favicons are best-effort and cached in memory only.
 - Content blocking is the built-in tracker list plus the YouTube and Prime Video switches. There is no downloaded blocklist and no reader mode. Print and Save as PDF use the system panels.
-- The user agent names the system WebKit with Safari's version token, then `Parallax/0.1`.
+- The user agent names the system WebKit with Safari's version token and no browser brand.
   It is not rewritten to look like Chrome.
-- Grok `?q=` submits on its own, so Parallax does not load it. Drafts stay in the composer until you send them.
+- Grok `?q=` submits on its own, so Groyp Surfer does not load it. Drafts stay in the composer until you send them.
 - Not notarized, not localized, no crash reporting. Updates are *Update from Source*, which rebuilds this checkout. Accessibility is only lightly considered.

@@ -1,22 +1,33 @@
 #!/bin/bash
-# Build Parallax from this checkout and install it into /Applications.
+# Build Groyp Surfer from this checkout and install it into /Applications.
 #
 #   scripts/install.sh               build, install, (re)launch, and set up the in-app updater hook
 #   scripts/install.sh --hooks-only  rewrite the Application Scripts hooks and exit
-#   scripts/install.sh --from-app P  used by Parallax ▸ Update from Source…: build, then wait for
+#   scripts/install.sh --from-app P  used by Groyp Surfer ▸ Update from Source…: build, then wait for
 #                                    process P (the running app) to quit before swapping the bundle
 #
 # The app is sandboxed, so it can't run xcodebuild itself. Instead this script installs a small
 # hook in ~/Library/Application Scripts/<bundle id>/, the one place macOS lets a sandboxed app run
 # user-installed scripts from (via NSUserUnixTask), outside the sandbox.
+#
+# The app at /Applications/Groyp Surfer.app is replaced only if it is this browser (same bundle id).
+# Another app there, such as the Chromium build of Groyp Surfer, stops the install untouched.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="Parallax"
+APP_NAME="Groyp Surfer"
+PROJECT="$REPO/GroypSurfer.xcodeproj"
+SCHEME="GroypSurfer"
+# Still "parallax": the sandbox container (tabs, history, settings…) and the hooks below belong to
+# this id. It is set in the project's build settings; see the comment there.
 BUNDLE_ID="local.personal.parallax"
 DEST="/Applications/$APP_NAME.app"
+# Where earlier versions were installed. After a good install these go to the Trash, but only if they
+# are this browser (same bundle id).
+OLD_APPS=("/Applications/Parallax WebKit.app" "/Applications/Parallax.app")
 DERIVED="$REPO/build/dd"
 BUILT="$DERIVED/Build/Products/Release/$APP_NAME.app"
+STAGE="$REPO/build/staged/$APP_NAME.app"
 HOOK_DIR="$HOME/Library/Application Scripts/$BUNDLE_ID"
 HOOK="$HOOK_DIR/update-from-source"
 TUNNEL_HOOK="$HOOK_DIR/start-grok-tunnel"
@@ -24,22 +35,87 @@ PANEL_HOOK="$HOOK_DIR/start-panel-bridge"
 LOG="$REPO/build/last-update.log"
 
 FROM_APP_PID=""
+FINISH_PID=""
 HOOKS_ONLY=0
 if [[ "${1:-}" == "--hooks-only" ]]; then
     HOOKS_ONLY=1
 elif [[ "${1:-}" == "--from-app" ]]; then
     FROM_APP_PID="${2:?missing pid}"
+elif [[ "${1:-}" == "--finish-from-app" ]]; then
+    # Internal: the detached second half of --from-app (see below).
+    FINISH_PID="${2:?missing pid}"
+fi
+
+bundle_id_of() {
+    /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Contents/Info.plist" 2>/dev/null || true
+}
+
+# Stops (exit 1) when DEST holds an app that isn't this browser. Nothing is changed.
+check_dest() {
+    [[ -e "$DEST" ]] || return 0
+    local id
+    id="$(bundle_id_of "$DEST")"
+    if [[ "$id" != "$BUNDLE_ID" ]]; then
+        echo "$DEST is a different app (bundle id: ${id:-unknown}), not this browser ($BUNDLE_ID)." >&2
+        echo "Nothing was installed or changed. Rename or remove that app first (for example, rename it" >&2
+        echo "to \"Groyp Surfer Chromium.app\" or move it to the Trash), then run this again." >&2
+        exit 1
+    fi
+}
+
+# Whether a copy of this browser is running, under any name or path (by bundle id).
+app_running() {
+    [[ -n "$(/usr/bin/lsappinfo find "bundleid=$BUNDLE_ID" 2>/dev/null)" ]]
+}
+
+move_to_trash() {
+    if [[ -x /usr/bin/trash ]] && /usr/bin/trash "$1"; then return 0; fi
+    local target="$HOME/.Trash/$(basename "$1")"
+    if [[ -e "$target" ]]; then target="$HOME/.Trash/$(basename "$1" .app) $(date +%Y%m%d-%H%M%S).app"; fi
+    mv "$1" "$target"
+}
+
+# The app under an earlier name goes to the Trash once the new one is installed, if it is this browser.
+trash_old_apps() {
+    local old id
+    for old in "${OLD_APPS[@]}"; do
+        [[ -e "$old" ]] || continue
+        id="$(bundle_id_of "$old")"
+        if [[ "$id" == "$BUNDLE_ID" ]]; then
+            if move_to_trash "$old"; then echo "Moved $old to the Trash."; else echo "Couldn't move $old to the Trash." >&2; fi
+        else
+            echo "Left $old alone: its bundle id is ${id:-unknown}, not $BUNDLE_ID."
+        fi
+    done
+}
+
+swap_and_launch() {
+    check_dest
+    rm -rf "$DEST.new"
+    /usr/bin/ditto "$STAGE" "$DEST.new"
+    rm -rf "$DEST"
+    mv "$DEST.new" "$DEST"
+    # Right after the swap LaunchServices can refuse the launch (-600), so retry for a bit.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/open "$DEST" && break; sleep 1; done
+    trash_old_apps
+}
+
+if [[ -n "$FINISH_PID" ]]; then
+    # The app quits itself once the --from-app run exits 0. Wait for that, then swap and relaunch.
+    for _ in $(seq 1 300); do kill -0 "$FINISH_PID" 2>/dev/null || break; sleep 0.2; done
+    swap_and_launch
+    exit 0
 fi
 
 # Hooks run outside the sandbox. They start one helper and remember its pid.
 # `stop` kills that pid and every child (a panel CLI). The helper also exits
-# on its own when the Parallax process disappears. The old tunnel hook is
-# stopped and removed. Parallax does not publish a public connector.
+# on its own when the Groyp Surfer process disappears. The old tunnel hook is
+# stopped and removed. Groyp Surfer does not publish a public connector.
 install_hook() {
     mkdir -p "$HOOK_DIR"
     cat >"$HOOK" <<EOF
 #!/bin/bash
-# Installed by $REPO/scripts/install.sh. Run by Parallax ▸ Update from Source…
+# Installed by $REPO/scripts/install.sh. Run by Groyp Surfer ▸ Update from Source…
 exec "$REPO/scripts/install.sh" --from-app "\$1"
 EOF
     chmod 755 "$HOOK"
@@ -49,15 +125,15 @@ EOF
     fi
     write_service_hook "$PANEL_HOOK" "$REPO/build/panel.pid" \
         "\$HOME/Library/Containers/local.personal.parallax/Data/Library/Application Support/Parallax/restart-panel" \
-        "$REPO/scripts/parallax-panel.py" "$REPO/build/panel.log"
+        "$REPO/scripts/groyp-panel.py" "$REPO/build/panel.log"
 }
 
 write_service_hook() {
     local dest="$1" pidfile="$2" restart="$3" script="$4" log="$5"
     cat >"$dest" <<EOF
 #!/bin/bash
-# Installed by $REPO/scripts/install.sh. Parallax runs this outside the sandbox.
-# The helper stays up while Parallax is open and is killed on quit.
+# Installed by $REPO/scripts/install.sh. Groyp Surfer runs this outside the sandbox.
+# The helper stays up while Groyp Surfer is open and is killed on quit.
 PIDFILE="$pidfile"
 RESTART="$restart"
 SCRIPT="$script"
@@ -136,15 +212,18 @@ if [[ "$HOOKS_ONLY" == 1 ]]; then
     exit 0
 fi
 
+# Before building: never overwrite another app that happens to be called Groyp Surfer.
+check_dest
+
 mkdir -p "$REPO/build"
 cd "$REPO"
 
-# Build number = commit count, so About Parallax shows which build you're on.
+# Build number = commit count, so About Groyp Surfer shows which build you're on.
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 if ! git diff --quiet HEAD 2>/dev/null; then BUILD_NUMBER="$BUILD_NUMBER.1"; fi  # uncommitted changes
 
 echo "Building $APP_NAME (build ${BUILD_NUMBER})…"
-if ! /usr/bin/xcodebuild -project "$APP_NAME.xcodeproj" -scheme "$APP_NAME" -configuration Release \
+if ! /usr/bin/xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
         -derivedDataPath "$DERIVED" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build >"$LOG" 2>&1; then
     echo "Build failed. Last lines of $LOG:" >&2
     grep -E "error:|BUILD FAILED" "$LOG" | tail -20 >&2 || tail -20 "$LOG" >&2
@@ -153,40 +232,29 @@ fi
 echo "Build succeeded."
 
 # Stage a copy so a later build can't change the bundle mid-install.
-STAGE="$REPO/build/staged/$APP_NAME.app"
 rm -rf "$STAGE"; mkdir -p "$(dirname "$STAGE")"
 /usr/bin/ditto "$BUILT" "$STAGE"
-
-swap_and_launch() {
-    rm -rf "$DEST.new"
-    /usr/bin/ditto "$STAGE" "$DEST.new"
-    rm -rf "$DEST"
-    mv "$DEST.new" "$DEST"
-    /usr/bin/open "$DEST"
-}
+if [[ "$(bundle_id_of "$STAGE")" != "$BUNDLE_ID" ]]; then
+    echo "The build's bundle id isn't $BUNDLE_ID; not installing it." >&2
+    exit 1
+fi
 
 install_hook
 
 if [[ -n "$FROM_APP_PID" ]]; then
-    # The app quits itself once this script exits 0. Wait for that in a detached process,
-    # then swap the bundle and relaunch.
-    export DEST STAGE FROM_APP_PID
-    /usr/bin/nohup /bin/bash -c '
-        for _ in $(seq 1 300); do kill -0 "$FROM_APP_PID" 2>/dev/null || break; sleep 0.2; done
-        rm -rf "$DEST.new" && /usr/bin/ditto "$STAGE" "$DEST.new" && rm -rf "$DEST" && mv "$DEST.new" "$DEST"
-        # Right after the swap LaunchServices can refuse the launch (-600), so retry for a bit.
-        for _ in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/open "$DEST" && break; sleep 1; done
-    ' </dev/null >>"$LOG" 2>&1 &
+    # The app quits itself once this script exits 0. The swap happens in a detached process.
+    /usr/bin/nohup "$REPO/scripts/install.sh" --finish-from-app "$FROM_APP_PID" </dev/null >>"$LOG" 2>&1 &
     disown
     exit 0
 fi
 
 # Run from a terminal: quit the running copy politely (so the session is saved), then swap.
-if pgrep -x "$APP_NAME" >/dev/null; then
+# By bundle id, so the Chromium Groyp Surfer (a different app with the same name) is never quit.
+if app_running; then
     echo "Quitting running ${APP_NAME}…"
     /usr/bin/osascript -e "tell application id \"$BUNDLE_ID\" to quit" || true
-    for _ in $(seq 1 50); do pgrep -x "$APP_NAME" >/dev/null || break; sleep 0.2; done
+    for _ in $(seq 1 50); do app_running || break; sleep 0.2; done
 fi
 swap_and_launch
 echo "Installed $DEST (build $BUILD_NUMBER) and relaunched it."
-echo "From now on you can use Parallax ▸ Update from Source… inside the app."
+echo "From now on you can use Groyp Surfer ▸ Update from Source… inside the app."

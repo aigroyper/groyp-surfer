@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "parallax": {
+    "groyp-surfer": {
       "command": "/usr/bin/python3",
-      "args": ["/Users/local-user/Projects/Parallax/scripts/parallax-mcp.py"]
+      "args": ["${workspaceFolder}/scripts/groyp-mcp.py"]
     }
   }
 }

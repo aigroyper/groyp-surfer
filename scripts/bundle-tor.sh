@@ -1,18 +1,18 @@
 #!/bin/bash
-# Puts Tor into Parallax.app for Private windows with Tor: the Tor Project's macOS "expert
+# Puts Tor into Groyp Surfer.app for Private windows with Tor: the Tor Project's macOS "expert
 # bundle" (tor, libevent, the lyrebird and conjure pluggable transports, their bridge lines in
-# pt_config.json, and the GeoIP files) goes into Contents/Resources/ParallaxTor.
+# pt_config.json, and the GeoIP files) goes into Contents/Resources/GroypSurferTor.
 #
 # Xcode runs this as the "Bundle Tor" build phase, before it signs the app. It can also be run
-# by hand on a built app:   scripts/bundle-tor.sh path/to/Parallax.app
+# by hand on a built app:   scripts/bundle-tor.sh path/to/Groyp Surfer.app
 #
 # The tarball is cached in build/download_cache and checked against the Tor Project's SHA-256
-# before every use. A copy already cached by Groyp Surfer (~/Projects/parallax) is reused, so
+# before every use. A copy already cached by the Chromium build (~/Projects/parallax) is reused, so
 # the network is touched only when neither cache has it. When the tarball can't be had, the
 # build still succeeds without Tor and Tor windows say Tor isn't available.
 #
-# Parallax is sandboxed, and a sandboxed app may only start helpers that are signed with
-# exactly app-sandbox + inherit (Config/ParallaxTor.entitlements). Each executable and the
+# Groyp Surfer is sandboxed, and a sandboxed app may only start helpers that are signed with
+# exactly app-sandbox + inherit (Config/GroypSurferTor.entitlements). Each executable and the
 # dylib is signed that way, ad hoc, here; Xcode then signs the app around them.
 set -euo pipefail
 
@@ -28,8 +28,8 @@ if [[ $# -ge 1 ]]; then
 else
     resources="${TARGET_BUILD_DIR:?run from Xcode or pass the app}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}"
 fi
-dest="$resources/ParallaxTor"
-entitlements="$repo/Config/ParallaxTor.entitlements"
+dest="$resources/GroypSurferTor"
+entitlements="$repo/Config/GroypSurferTor.entitlements"
 cache="$repo/build/download_cache/$name"
 shared_cache="$HOME/Projects/parallax/build/download_cache/$name"
 
@@ -42,15 +42,15 @@ if ! verified "$cache"; then
     rm -f "$cache"
     if verified "$shared_cache"; then
         cp "$shared_cache" "$cache"
-    elif [[ "${PARALLAX_TOR_OFFLINE:-0}" != 1 ]]; then
+    elif [[ "${GROYP_TOR_OFFLINE:-0}" != 1 ]]; then
         echo "Downloading $name"
         curl -fsSL --max-time 300 -o "$cache.part" "https://dist.torproject.org/torbrowser/$version/$name" \
             && mv "$cache.part" "$cache" || rm -f "$cache.part"
     fi
 fi
 if ! verified "$cache"; then
-    # A warning, not an error: Parallax builds and runs without Tor.
-    echo "warning: Tor $version isn't cached in build/download_cache and couldn't be downloaded (or failed its checksum). Parallax is built without Tor."
+    # A warning, not an error: Groyp Surfer builds and runs without Tor.
+    echo "warning: Tor $version isn't cached in build/download_cache and couldn't be downloaded (or failed its checksum). Groyp Surfer is built without Tor."
     rm -f "$cache"
     exit 0
 fi

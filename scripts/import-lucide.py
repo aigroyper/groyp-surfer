@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Copy the Lucide icons that Parallax uses into Parallax/Icons.xcassets/Lucide.
+"""Copy the Lucide icons that Groyp Surfer uses into GroypSurfer/Icons.xcassets/Lucide.
 
-The list of icons is the raw values of the `Lucide` enum in Parallax/UI/Lucide.swift.
+The list of icons is the raw values of the `Lucide` enum in GroypSurfer/UI/Lucide.swift.
 A name ending in "-fill" is the base icon with its shapes filled.
 
     scripts/import-lucide.py                 # download the pinned lucide-static release
     scripts/import-lucide.py path/to/icons   # or use a folder of Lucide SVGs
 
-Lucide is ISC licensed; its license is kept in Parallax/Resources/Licenses/Lucide-LICENSE.txt.
+Lucide is ISC licensed; its license is kept in GroypSurfer/Resources/Licenses/Lucide-LICENSE.txt.
 """
 import io, json, re, shutil, sys, tarfile, urllib.request
 from pathlib import Path
@@ -15,10 +15,10 @@ from pathlib import Path
 VERSION = "1.73.0"
 TARBALL = f"https://registry.npmjs.org/lucide-static/-/lucide-static-{VERSION}.tgz"
 ROOT = Path(__file__).resolve().parent.parent
-ENUM = ROOT / "Parallax/UI/Lucide.swift"
-CATALOG = ROOT / "Parallax/Icons.xcassets"
+ENUM = ROOT / "GroypSurfer/UI/Lucide.swift"
+CATALOG = ROOT / "GroypSurfer/Icons.xcassets"
 FOLDER = CATALOG / "Lucide"
-LICENSE = ROOT / "Parallax/Resources/Licenses/Lucide-LICENSE.txt"
+LICENSE = ROOT / "GroypSurfer/Resources/Licenses/Lucide-LICENSE.txt"
 
 
 def wanted():
