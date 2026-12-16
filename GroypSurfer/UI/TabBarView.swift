@@ -519,8 +519,6 @@ struct TabIcon: View {
             } else if let icon = tab.favicon {
                 Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .clipShape(Rectangle())
-            } else if GrokLink.isGrok(tab.displayURL) {
-                Icon(.sparkles, size: 13).foregroundStyle(theme.glowDiagonal)
             } else {
                 Icon(.globe, size: 13).foregroundStyle(theme.textTertiary)
             }

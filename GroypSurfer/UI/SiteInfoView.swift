@@ -46,11 +46,7 @@ struct SiteInfoButton: View {
         case .mixed:
             Icon(.lockOpen, size: 15).foregroundStyle(theme.warning)
         case .secure, .local:
-            if GrokLink.isGrok(url) {
-                Icon(.sparkles, size: 15).foregroundStyle(theme.glowDiagonal)
-            } else {
-                Icon(.slidersHorizontal, size: 15).foregroundStyle(hovering || showing ? theme.text : theme.textSecondary)
-            }
+            Icon(.slidersHorizontal, size: 15).foregroundStyle(hovering || showing ? theme.text : theme.textSecondary)
         }
     }
 }

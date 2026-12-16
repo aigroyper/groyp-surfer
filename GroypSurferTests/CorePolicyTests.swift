@@ -46,6 +46,33 @@ final class CorePolicyTests: XCTestCase {
         XCTAssertFalse(FaviconLoader.mayFetch(URL(string: "ftp://example.com/i.ico")!, forPageHost: "example.com"))
     }
 
+    /// grok.com lists an SVG first and has no /favicon.ico: its ICO and PNGs must still be tried.
+    func testDeclaredIconsSkipSVGAndPreferSmallIcons() {
+        let grok = [
+            ["https://grok.com/images/favicon.svg", "icon", "image/svg+xml", ""],
+            ["https://grok.com/images/favicon.ico", "icon", "image/x-icon", ""],
+            ["https://grok.com/images/apple-touch-icon.png", "apple-touch-icon", "", "180x180"],
+            ["https://grok.com/images/android-chrome-192x192.png", "icon", "image/png", "192x192"],
+            ["https://grok.com/images/android-chrome-512x512.png", "icon", "image/png", "512x512"],
+        ]
+        XCTAssertEqual(FaviconLoader.declaredIcons(grok, pageHost: "grok.com").map(\.lastPathComponent),
+                       ["favicon.ico", "android-chrome-192x192.png", "android-chrome-512x512.png"])
+
+        let mixed = [
+            ["https://a.com/mask.svg", "mask-icon", "", ""],
+            ["https://a.com/logo.svg", "icon", "", ""],
+            ["data:image/svg+xml,<svg/>", "icon", "", ""],
+            ["https://a.com/touch.png", "apple-touch-icon", "", "180x180"],
+            ["https://a.com/16.png", "icon", "image/png", "16x16"],
+            ["https://a.com/32.png", "shortcut icon", "image/png", "32x32"],
+            ["http://192.168.1.1/lan.png", "icon", "", ""],
+            ["https://a.com/32.png", "icon", "", "32x32"],
+        ]
+        XCTAssertEqual(FaviconLoader.declaredIcons(mixed, pageHost: "a.com").map(\.lastPathComponent),
+                       ["32.png", "16.png", "touch.png"])
+        XCTAssertEqual(FaviconLoader.declaredIcons([["bad"]], pageHost: "a.com"), [])
+    }
+
     // MARK: Downloads
 
     func testMoreDangerousDownloadTypes() {

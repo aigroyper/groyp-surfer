@@ -6,7 +6,7 @@ import WebKit
 /// loading we *read* the page's declared `<link rel=icon>` (in an isolated content world,
 /// nothing is injected into the page's own JavaScript) and fall back to `/favicon.ico`.
 /// Icons are fetched with an ephemeral, cookie-less session, decoded by ImageIO under a pixel
-/// cap, and cached in memory only. SVG icons are not decoded.
+/// cap, and cached in memory only. SVG icons are skipped in favor of the page's PNG or ICO.
 @MainActor
 final class FaviconLoader {
     static let shared = FaviconLoader()
@@ -24,13 +24,37 @@ final class FaviconLoader {
         return URLSession(configuration: c)
     }()
 
+    /// Every declared icon as `[href, rel, type, sizes]`. Swift picks among them (`declaredIcons`).
     private static let script = """
-    (() => {
-      const links = Array.from(document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]'));
-      const pick = links.find(l => /icon/.test(l.rel) && !/mask/.test(l.rel)) || links[0];
-      return pick ? pick.href : null;
-    })()
+    (() => Array.from(document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]'))
+      .slice(0, 20).map(l => [l.href, l.rel || "", l.type || "", l.getAttribute("sizes") || ""]))()
     """
+
+    /// The declared icons worth fetching, best first, at most three. SVG and mask icons are left out
+    /// (ImageIO doesn't decode SVG): a site that lists an SVG first, like grok.com, still gets its
+    /// PNG or ICO. Plain `icon` links come before `apple-touch-icon`, and the smallest size of 32 or
+    /// more comes first, since icons are drawn at 15 points.
+    nonisolated static func declaredIcons(_ links: [[String]], pageHost: String) -> [URL] {
+        struct Pick { let url: URL; let touch: Bool; let size: Int; let order: Int }
+        var picks: [Pick] = []
+        for (i, link) in links.enumerated() where link.count >= 4 {
+            let rel = link[1].lowercased(), type = link[2].lowercased()
+            guard let url = URL(string: link[0]), mayFetch(url, forPageHost: pageHost),
+                  !rel.contains("mask"), !type.contains("svg"),
+                  !url.path.lowercased().hasSuffix(".svg"),
+                  !link[0].lowercased().hasPrefix("data:image/svg") else { continue }
+            let size = link[3].lowercased().split(separator: " ")
+                .compactMap { $0.split(separator: "x").first.flatMap { Int($0) } }.max() ?? 32
+            picks.append(Pick(url: url, touch: !rel.split(separator: " ").contains("icon"), size: size, order: i))
+        }
+        func rank(_ size: Int) -> Int { size >= 32 ? size : 10_000 - size }
+        var seen = Set<String>()
+        return picks
+            .sorted { ($0.touch ? 1 : 0, rank($0.size), $0.order) < ($1.touch ? 1 : 0, rank($1.size), $1.order) }
+            .map(\.url)
+            .filter { seen.insert($0.absoluteString).inserted }
+            .prefix(3).map { $0 }
+    }
 
     /// Icon files above this are skipped.
     nonisolated static let maxBytes = 1_000_000
@@ -68,9 +92,8 @@ final class FaviconLoader {
         webView.evaluateJavaScript(Self.script, in: nil, in: .defaultClient) { [weak self] result in
             guard let self else { return }
             var candidates: [URL] = []
-            if case .success(let value) = result, let s = value as? String, let u = URL(string: s),
-               Self.mayFetch(u, forPageHost: host) {
-                candidates.append(u)
+            if case .success(let value) = result, let links = value as? [[String]] {
+                candidates = Self.declaredIcons(links, pageHost: host)
             }
             var root = URLComponents()
             root.scheme = pageURL.scheme; root.host = host; root.port = pageURL.port; root.path = "/favicon.ico"
