@@ -833,6 +833,12 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     /// Releases page resources when the tab closes.
+    ///
+    /// The page's web view is let go here, not when the tab object goes: SwiftUI can keep a
+    /// closed tab alive for a long while in closures of views and menus it has already removed
+    /// (seen: hover and context-menu responders, the Back button's history menu).
+    /// A web view held that way keeps its Web Content process and the whole page in memory.
+    /// The empty web view left in its place never loads anything, so it has no process.
     func tearDown() {
         observations.removeAll()
         webView.stopLoading()
@@ -842,6 +848,10 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.uiDelegate = nil
         webView.removeFromSuperview()
         onSessionRelevantChange = nil
+        onZoomChanged = nil
+        (webView as? GroypWebView)?.onFileDrop = nil
+        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        previewImage = nil
     }
 
     // MARK: KVO
