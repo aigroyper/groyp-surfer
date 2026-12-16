@@ -33,8 +33,14 @@ protocol TabHost: AnyObject {
     var sendsGlobalPrivacyControl: Bool { get }
     /// Settings ▸ Advanced security measures for this window's profile.
     var security: SecurityMeasures { get }
-    /// Settings ▸ Privacy ▸ fingerprinting protection for this window's profile.
-    var protectsFingerprinting: Bool { get }
+    /// Fingerprinting protection for pages on `site` (a host key; nil for non-web pages): the
+    /// site's own level, else the profile's (Settings ▸ Shields).
+    func fingerprintingLevel(forSite site: String?) -> FingerprintingLevel
+    /// Whether pages on `site` may run scripts: the site's own choice, else the profile's Block
+    /// scripts switch.
+    func allowsJavaScript(onSite site: String) -> Bool
+    /// A tab stopped showing `site` (it closed, or went to another site). Forget-me starts here.
+    func tabLeftSite(_ site: String)
     /// Something an advanced security switch refused. Shows a short message.
     func noteSecurityBlock(_ block: SecurityBlock)
     /// The assistant is driving this tab: its pop-ups go to the assistant (`AgentDialogs`).
@@ -88,12 +94,14 @@ final class TabWebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if isMain, let security = host?.security {
                 Self.applySecurity(security, to: preferences, for: page)
             }
-            if isMain, let host, let site = SiteHost.key(for: page), !host.sitePolicy(for: site).allowsJavaScript {
+            if isMain, let host, let site = SiteHost.key(for: page), !host.allowsJavaScript(onSite: site) {
                 preferences.allowsContentJavaScript = false
             }
             if isMain, let host {
-                Fingerprinting.apply(host.protectsFingerprinting, to: preferences)
-                Fingerprinting.applyFonts(host.protectsFingerprinting, to: webView.configuration.preferences)
+                // Strict adds a page script (PageScriptHost); WebKit's own protection runs for both levels.
+                let protects = host.fingerprintingLevel(forSite: SiteHost.key(for: page)).usesWebKitProtection
+                Fingerprinting.apply(protects, to: preferences)
+                Fingerprinting.applyFonts(protects, to: webView.configuration.preferences)
             }
         }
         if decision == .allow, navigationAction.targetFrame?.isMainFrame ?? true {

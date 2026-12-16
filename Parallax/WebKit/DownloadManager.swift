@@ -93,6 +93,11 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     /// Settings ▸ Advanced security measures ▸ Block all downloads. Kept in step with the
     /// profile's settings by its windows. While on, every download is refused here.
     @Published var blocksDownloads = false
+    /// Settings ▸ General ▸ Downloads ▸ Ask where to save each file. Off saves straight to the
+    /// Downloads folder under a name that doesn't replace anything. Kept in step by the windows.
+    var asksWhereToSave = true
+    /// The file a download goes to without the save panel (`asksWhereToSave` off).
+    private var presetURL: URL?
     /// Downloads refused since launch, for the popup's notice.
     @Published private(set) var blockedCount = 0
     private var lastBlockedNotice = Date.distantPast
@@ -297,6 +302,12 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
             }
         }
 
+        if !asksWhereToSave,
+           let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            presetURL = Self.unusedURL(in: folder, name: suggestedFilename)
+            finish(.OK)
+            return
+        }
         #if DEBUG
         if let dir = debugAutoSaveDirectory {
             panel.directoryURL = dir
@@ -318,10 +329,27 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     private var debugChosenURL: URL?
     #endif
     private func chosenURL(_ panel: NSSavePanel) -> URL? {
+        if let u = presetURL { presetURL = nil; return u }
         #if DEBUG
         if let u = debugChosenURL { debugChosenURL = nil; return u }
         #endif
         return panel.url
+    }
+
+    /// `name` in `folder`, or "name (2).ext", "name (3).ext"… when that file exists, as Chrome does.
+    nonisolated static func unusedURL(in folder: URL, name: String, exists: (URL) -> Bool = {
+        FileManager.default.fileExists(atPath: $0.path)
+    }) -> URL {
+        let safe = name.isEmpty ? "download" : name.replacingOccurrences(of: "/", with: "-")
+        let first = folder.appendingPathComponent(safe)
+        guard exists(first) else { return first }
+        let ext = (safe as NSString).pathExtension
+        let base = ext.isEmpty ? safe : (safe as NSString).deletingPathExtension
+        for n in 2...9_999 {
+            let candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            if !exists(candidate) { return candidate }
+        }
+        return folder.appendingPathComponent(UUID().uuidString + (ext.isEmpty ? "" : "." + ext))
     }
 
     /// Cancel is the first button, so Return does not save an installer or a script.

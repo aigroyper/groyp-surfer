@@ -64,6 +64,8 @@ import WebKit
 ///   sitemap | settingspage:<general|privacy|security|…> | torstate | filterstate
 ///   pressure:<normal|warning|critical> | idle:<n>,<minutes> – Memory Saver's low-memory handling
 ///                      – open the Site Map column / a Settings page, log Tor's / the filter lists' state
+///   shieldsstate | shieldset:<name>,<value> | minimize | deminimize | hideapp | unhideapp | fakevideo
+///                      – Shields and window-hide picture in picture (DebugAutomation+Shields.swift)
 ///   quit
 /// Automation always runs with an in-memory session, so it never touches saved tabs.
 @MainActor
@@ -478,6 +480,8 @@ enum DebugAutomation {
                     await recordCommand(cmd, arg, store: store)
                 case "notes", "notesjs", "notesmd", "notesopen", "openmd", "notesclip", "notestree", "notestype", "notesexport", "notesexportdialog":
                     await notesCommand(cmd, arg, store: store)
+                case _ where shieldsCommands.contains(cmd):
+                    await shieldsCommand(cmd, arg, store: store)
                 default: log("unknown command \(cmd)")
                 }
             }

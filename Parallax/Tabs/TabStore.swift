@@ -170,6 +170,10 @@ final class TabStore: ObservableObject, TabHost {
     private var rumbleAdsObserver: AnyCancellable?
     private var trackerObserver: AnyCancellable?
     private var trackingObserver: AnyCancellable?
+    private var cookieObserver: AnyCancellable?
+    private var sitesObserver: AnyCancellable?
+    private var scriptsObserver: AnyCancellable?
+    private var downloadsAskObserver: AnyCancellable?
     private var securityObserver: AnyCancellable?
     private let session: SessionStore?
     private var saveWorkItem: DispatchWorkItem?
@@ -206,6 +210,8 @@ final class TabStore: ObservableObject, TabHost {
         self.siteSettings = siteSettings ?? SiteSettingsStore()
         self.assistant = AssistantSession(settings: settings)
         self.pageScripts = pageScripts ?? PageScriptHost(settings: settings)
+        // The strict fingerprinting script reads the sites that have their own level.
+        if self.pageScripts.siteSettings == nil { self.pageScripts.siteSettings = self.siteSettings }
         self.downloads.onNotice = { [weak self] in self?.post($0) }
         self.downloads.webViewForRestart = { [weak self] in self?.selectedTab?.webView }
         // The message's Settings button opens the section in the window in front.
@@ -271,11 +277,32 @@ final class TabStore: ObservableObject, TabHost {
                 guard let self else { return }
                 PrivacyControls.setTrackingPrevention(on, for: self.dataStore)
             }
+        cookieObserver = settings.$blockAllCookies
+            .receive(on: RunLoop.main)
+            .sink { [weak self] block in
+                guard let self else { return }
+                PrivacyControls.setBlocksAllCookies(block, for: self.dataStore)
+            }
+        sitesObserver = self.siteSettings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.pageScripts.applySettings() }
+        // Block scripts applies from each page's next load: reload the open pages it changes.
+        scriptsObserver = settings.$blockScripts
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                for tab in self.tabs where !tab.isStartPage && SiteHost.key(for: tab.displayURL) != nil && !tab.isAsleep {
+                    tab.reload()
+                }
+            }
         securityObserver = settings.$security
             .receive(on: RunLoop.main)
             .sink { [weak self] measures in
                 self?.downloads.blocksDownloads = measures.blockDownloads
             }
+        downloadsAskObserver = settings.$askWhereToSaveDownloads
+            .sink { [weak self] ask in self?.downloads.asksWhereToSave = ask }
         // Set now as well: the sink above runs on the next turn of the run loop.
         self.downloads.blocksDownloads = settings.security.blockDownloads
         trackerObserver = settings.$blockTrackers
@@ -316,6 +343,7 @@ final class TabStore: ObservableObject, TabHost {
             newTab(select: true, focusAddressBar: false)
         }
 
+        ForgetMe.sweepAtLaunch(self)
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sleepIdleTabs() }
         }
@@ -903,6 +931,7 @@ final class TabStore: ObservableObject, TabHost {
         let partner = wasSelected ? splitPartner(of: tab) : nil
         tabs.remove(at: index)
         tab.tearDown()
+        if let site = tab.committedSite ?? SiteHost.key(for: tab.displayURL) { tabLeftSite(site) }
         pruneGroups()
 
         if tabs.isEmpty {
@@ -1443,6 +1472,11 @@ final class TabStore: ObservableObject, TabHost {
     func sitePolicy(for host: String) -> SitePolicy { siteSettings.policy(for: host) }
 
     var sendsGlobalPrivacyControl: Bool { settings.sendGlobalPrivacyControl }
+
+    func fingerprintingLevel(forSite site: String?) -> FingerprintingLevel {
+        guard let site else { return settings.fingerprintingLevel }
+        return siteSettings.policy(for: site).fingerprinting ?? settings.fingerprintingLevel
+    }
 
     var security: SecurityMeasures { settings.security }
 

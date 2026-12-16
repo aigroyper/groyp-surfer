@@ -20,19 +20,25 @@ struct SitePolicy: Codable, Equatable {
     var allowHTTP: Bool = false
     /// Autoplay with sound. `.ask` follows the profile's default in Settings ▸ Privacy.
     var autoplay: SiteChoice = .ask
-    /// Page JavaScript. `.deny` turns it off on this site; anything else leaves it on.
+    /// Page JavaScript. `.ask` follows the profile's Block scripts switch; `.allow` runs scripts
+    /// even while that blocks them (an exception); `.deny` turns them off on this site.
     var javascript: SiteChoice = .ask
+    /// This site's own fingerprinting level. Nil follows the profile's (Settings ▸ Shields).
+    var fingerprinting: FingerprintingLevel?
+    /// Forget this site when its last tab closes. Nil follows the profile's switch.
+    var forget: Bool?
 
     var isDefault: Bool {
         camera == .ask && microphone == .ask && popups == .ask && location == .ask
             && notifications == .ask && abs(zoom - 1) < 0.001 && !audioMuted && !allowHTTP && autoplay == .ask
-            && javascript != .deny
+            && javascript == .ask && fingerprinting == nil && forget == nil
     }
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
         case camera, microphone, popups, location, notifications, zoom, audioMuted, allowHTTP, autoplay, javascript
+        case fingerprinting, forget
     }
 
     func encode(to encoder: Encoder) throws {
@@ -46,7 +52,9 @@ struct SitePolicy: Codable, Equatable {
         try c.encode(audioMuted, forKey: .audioMuted)
         try c.encode(allowHTTP, forKey: .allowHTTP)
         if autoplay != .ask { try c.encode(autoplay, forKey: .autoplay) }
-        if javascript == .deny { try c.encode(javascript, forKey: .javascript) }
+        if javascript != .ask { try c.encode(javascript, forKey: .javascript) }
+        try c.encodeIfPresent(fingerprinting, forKey: .fingerprinting)
+        try c.encodeIfPresent(forget, forKey: .forget)
     }
 
     init(from decoder: Decoder) throws {
@@ -61,10 +69,23 @@ struct SitePolicy: Codable, Equatable {
         allowHTTP = try c.decodeIfPresent(Bool.self, forKey: .allowHTTP) ?? false
         autoplay = try c.decodeIfPresent(SiteChoice.self, forKey: .autoplay) ?? .ask
         javascript = try c.decodeIfPresent(SiteChoice.self, forKey: .javascript) ?? .ask
+        // An unknown level from a newer build follows the profile instead of failing the whole file.
+        fingerprinting = (try? c.decodeIfPresent(FingerprintingLevel.self, forKey: .fingerprinting)) ?? nil
+        forget = try c.decodeIfPresent(Bool.self, forKey: .forget)
     }
 
-    /// Whether this site's own scripts may run (Chrome's per-site JavaScript switch).
+    /// Whether this site's own scripts may run when nothing blocks scripts everywhere.
     var allowsJavaScript: Bool { javascript != .deny }
+
+    /// Whether this site's scripts run, given the profile's Block scripts switch (Chrome's
+    /// JavaScript default plus per-site exceptions).
+    func allowsJavaScript(blockingByDefault: Bool) -> Bool {
+        switch javascript {
+        case .allow: true
+        case .deny: false
+        case .ask: !blockingByDefault
+        }
+    }
 }
 
 enum SiteHost {
@@ -147,17 +168,47 @@ final class SiteSettingsStore: ObservableObject {
         write(policy, host: host)
     }
 
-    /// Turns page JavaScript on or off for `host`. On is the default and isn't stored.
-    func setJavaScript(_ allowed: Bool, host: String) {
+    /// Turns page JavaScript on or off for `host`. A choice that matches the profile's default
+    /// (scripts on, or off while Block scripts is on) isn't stored; the other is an exception.
+    func setJavaScript(_ allowed: Bool, host: String, blockingByDefault: Bool = false) {
         var policy = policy(for: host)
-        policy.javascript = allowed ? .ask : .deny
+        if allowed == !blockingByDefault {
+            policy.javascript = .ask
+        } else {
+            policy.javascript = allowed ? .allow : .deny
+        }
         write(policy, host: host)
+    }
+
+    /// This site's own fingerprinting level, or nil to follow the profile.
+    func setFingerprinting(_ level: FingerprintingLevel?, host: String) {
+        var policy = policy(for: host)
+        policy.fingerprinting = level
+        write(policy, host: host)
+    }
+
+    /// Whether to forget this site when its last tab closes, or nil to follow the profile.
+    func setForget(_ forget: Bool?, host: String) {
+        var policy = policy(for: host)
+        policy.forget = forget
+        write(policy, host: host)
+    }
+
+    /// Sites with their own fingerprinting level, for the strict page script.
+    var fingerprintingOverrides: [String: FingerprintingLevel] {
+        policies.compactMapValues(\.fingerprinting)
     }
 
     func setAudioMuted(_ muted: Bool, host: String) {
         var policy = policy(for: host)
         policy.audioMuted = muted
         write(policy, host: host)
+    }
+
+    /// Forgets every site's choices (Clear when quitting ▸ Site settings).
+    func resetAll() {
+        policies = [:]
+        save()
     }
 
     func reset(host: String) {

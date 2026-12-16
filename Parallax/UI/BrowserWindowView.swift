@@ -350,6 +350,7 @@ private struct WindowConfigurator: NSViewRepresentable {
                 let moved = NotificationCenter.default.addObserver(
                     forName: NSWindow.didMoveNotification, object: window, queue: .main, using: saveFrame)
                 self.observers = [key, close, resign, theme, resized, moved]
+                    + WindowVisibilityFloat.observe(window, store: store)
                 store.app?.windowDidBecomeKey(store)
             }
         }

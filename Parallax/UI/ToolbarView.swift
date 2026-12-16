@@ -26,6 +26,9 @@ struct ToolbarView: View {
             }
             AddressBar(store: store, tab: tab)
                 .padding(.horizontal, 8)
+            if onPage, store.settings.showShieldsButton, let url = tab.displayURL, SiteHost.key(for: url) != nil {
+                ShieldsButton(store: store, tab: tab, url: url)
+            }
             if onPage {
                 ChromeButton(symbol: .link, help: "Copy link (⇧⌘C)") { store.copyPageLink() }
             }
@@ -248,10 +251,14 @@ struct AddressBar: View {
     /// What the idle field shows: just the host (without "www."), as Chrome elides the address.
     /// Focusing the field brings back the full address. Hosts keep their punycode form when
     /// `HostDisplay` would show it, so lookalike domains stay visible.
+    /// With "Always Show Full URLs" (the field's right-click menu) the whole address stays.
     private var idleText: String {
-        guard store.internalPage == nil, let url = tab.displayURL,
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return displayText }
-        let full = displayText
+        guard store.internalPage == nil, let url = tab.displayURL else { return displayText }
+        return Self.idleText(full: displayText, url: url, showFullURLs: store.settings.showFullURLs)
+    }
+
+    static func idleText(full: String, url: URL, showFullURLs: Bool) -> String {
+        guard !showFullURLs, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return full }
         guard let host = URLComponents(string: full)?.host, !host.isEmpty else { return full }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
@@ -379,5 +386,58 @@ struct CornerTicks: View {
             .stroke(theme.text, lineWidth: 1)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Chromium's Shields button: a shield with the number of ads and trackers blocked on this page.
+/// Opens the site's Shields and permissions (the same panel as the site information button).
+struct ShieldsButton: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var store: TabStore
+    @ObservedObject var tab: BrowserTab
+    let url: URL
+    @State private var showing = false
+    @State private var hovering = false
+
+    /// What the button shows after the shield: a count, "99+", or nothing.
+    static func countText(_ count: Int, showsCount: Bool, blocking: Bool) -> String? {
+        guard showsCount, blocking, count > 0 else { return nil }
+        return count > 99 ? "99+" : "\(count)"
+    }
+
+    var body: some View {
+        let blocking = store.blocksAds(on: tab)
+        let count = Self.countText(tab.blockedCount, showsCount: store.settings.shieldsShowCount, blocking: blocking)
+        Button { showing.toggle() } label: {
+            HStack(spacing: 3) {
+                Icon(blocking ? .shield : .shieldOff, size: 15)
+                if let count {
+                    Text(count)
+                        .font(theme.dataMono(10.5, .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(blocking ? (hovering || showing ? theme.text : theme.textSecondary) : theme.textTertiary)
+            .padding(.horizontal, count == nil ? 0 : 5)
+            .frame(minWidth: 28, minHeight: 28)
+            .background(theme.controlShape.fill(hovering || showing ? theme.surfaceRaised : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(blocking ? "Shields are up" : "Shields are down for this site")
+        .accessibilityLabel(count.map { "Shields, \($0) blocked on this page" } ?? "Shields")
+        .windowPopup(isPresented: $showing, alignment: .trailing) {
+            if let host = SiteHost.key(for: url) {
+                SiteInfoPanel(store: store, tab: tab, sites: store.siteSettings, host: host,
+                              connection: SiteConnection.of(url: url, hasOnlySecureContent: tab.hasOnlySecureContent,
+                                                            isLoading: tab.isLoading,
+                                                            securityError: tab.loadError?.isSecurityError == true)) {
+                    showing = false
+                }
+            }
+        }
     }
 }

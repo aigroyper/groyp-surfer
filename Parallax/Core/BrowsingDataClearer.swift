@@ -67,3 +67,39 @@ enum BrowsingDataClearer {
         dataStore.removeData(ofTypes: types, modifiedSince: since) { completion() }
     }
 }
+
+/// Chrome's "Clear when quitting": what a profile erases each time the app quits.
+enum ClearOnQuit: String, CaseIterable, Identifiable, Codable {
+    case history, downloads, cookies, cache, siteSettings
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .history: "Browsing history"
+        case .downloads: "Download list"
+        case .cookies: "Cookies and other site data"
+        case .cache: "Cached images and files"
+        case .siteSettings: "Site settings"
+        }
+    }
+
+    var detail: String? {
+        switch self {
+        case .downloads: "The list only. Downloaded files stay where they are."
+        case .cookies: "Signs you out of most sites."
+        case .siteSettings: "Permissions, zoom, and the choices made for single sites."
+        default: nil
+        }
+    }
+
+    /// Erases `kinds` from one profile. `completion` runs once WebKit is done.
+    @MainActor
+    static func clear(_ kinds: Set<ClearOnQuit>, history: HistoryStore?, downloads: DownloadManager?,
+                      sites: SiteSettingsStore?, dataStore: WKWebsiteDataStore, completion: @escaping () -> Void) {
+        let choice = ClearDataChoice(history: kinds.contains(.history), downloads: kinds.contains(.downloads),
+                                     cookies: kinds.contains(.cookies), cache: kinds.contains(.cache))
+        if kinds.contains(.siteSettings) { sites?.resetAll() }
+        BrowsingDataClearer.clear(choice, range: .allTime, history: history, downloads: downloads,
+                                  dataStore: dataStore, completion: completion)
+    }
+}
