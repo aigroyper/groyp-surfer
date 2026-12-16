@@ -54,8 +54,9 @@ final class InMemoryPasswordBackend: PasswordBackend {
 /// - Generic attribute: the login's details as JSON (origin, username, dates, times used).
 /// - Data: the password, read only when it is filled, revealed, copied, compared or exported.
 ///
-/// Listing reads attributes only, so it never asks for keychain access. After the app is rebuilt
-/// macOS may ask once per login whether the new build may read its password.
+/// Listing reads attributes only, so it never asks for keychain access. After an ad-hoc signed
+/// rebuild macOS may ask once per login whether the new build may read its password; builds signed
+/// with a certificate (Config/Signing.local.xcconfig, see the README) keep access.
 final class KeychainPasswordBackend: PasswordBackend {
     let profile: BrowserProfile
 
