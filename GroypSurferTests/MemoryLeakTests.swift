@@ -83,7 +83,7 @@ final class MemoryLeakTests: XCTestCase {
 
     /// The warm-up web view's about:blank process is never reused by a tab: it goes once a tab
     /// hands WebKit a page, instead of holding a Web Content process for the whole session.
-    func testWarmUpWebViewGoesWhenATabLoads() {
+    func testWarmUpWebViewGoesWhenATabLoads() async {
         WebViewFactory.warm()
         XCTAssertNotNil(WebViewFactory.warmer)
         weak var warmer = WebViewFactory.warmer
@@ -92,6 +92,7 @@ final class MemoryLeakTests: XCTestCase {
         tab.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         tab.load(URL(string: "https://example.test/warm")!)
         XCTAssertNil(WebViewFactory.warmer)
+        await settle { warmer == nil }
         XCTAssertNil(warmer, "nothing else holds it")
     }
 
@@ -109,5 +110,55 @@ final class MemoryLeakTests: XCTestCase {
         XCTAssertTrue(first.isAsleep)
         await settle { oldWebView == nil }
         XCTAssertNil(oldWebView, "a sleeping tab's page web view is released")
+    }
+
+    /// A page whose only media is a muted video (the autoplay clips of news and shopping sites)
+    /// is quiet: no speaker on the tab, and Memory Saver may put it to sleep. One making sound
+    /// stays awake.
+    func testMutedMediaDoesNotKeepATabAwake() async throws {
+        let store = makeStore()
+        let tab = store.tabs[0]
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = tab.webView
+        let audio = "data:audio/wav;base64," + Self.silentWAV().base64EncodedString()
+        tab.webView.loadHTMLString(#"<html><body><audio src="\#(audio)" loop muted autoplay></audio></body></html>"#,
+                                   baseURL: URL(string: "https://example.test/muted"))
+
+        func waitForPlaying() async -> WKMediaPlaybackState {
+            var state = WKMediaPlaybackState.none
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(50))
+                state = await tab.webView.requestMediaPlaybackState()
+                if state == .playing { break }
+            }
+            return state
+        }
+        func refreshed() async {
+            await withCheckedContinuation { done in tab.refreshAudible { _ in done.resume() } }
+        }
+
+        guard await waitForPlaying() == .playing else { throw XCTSkip("WebKit did not play the muted audio here") }
+        await settle { !tab.isLoading && tab.url != nil }
+        await refreshed()
+        XCTAssertFalse(tab.isAudible, "muted media is quiet")
+        XCTAssertTrue(tab.canSleep, "a quiet page may sleep")
+
+        _ = try await tab.webView.evaluateJavaScript("const a = document.querySelector('audio'); a.muted = false; a.play(); 1")
+        await settle { tab.isPlayingAudio == true }
+        await refreshed()
+        XCTAssertTrue(tab.isAudible, "unmuted media makes sound")
+        XCTAssertFalse(tab.canSleep, "a page making sound stays awake")
+    }
+
+    /// One second of silence, 8 kHz 16-bit mono PCM. WebKit counts an unmuted audio track as
+    /// sound whatever its level, so the test makes no noise.
+    private static func silentWAV() -> Data {
+        let rate = 8000, bytes = rate * 2
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        var data = Data("RIFF".utf8) + le(UInt32(36 + bytes)) + Data("WAVEfmt ".utf8)
+        data += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1)) + le(UInt32(rate)) + le(UInt32(rate * 2)) + le(UInt16(2)) + le(UInt16(16))
+        return data + Data("data".utf8) + le(UInt32(bytes)) + Data(count: bytes)
     }
 }

@@ -754,16 +754,34 @@ final class BrowserTab: ObservableObject, Identifiable {
         webView.setAllMediaPlaybackSuspended(false) { }
     }
 
+    /// Updates `isAudible`. `completion` gets whether the page is making sound now, the test for
+    /// keeping a tab playing (and loaded) in the background.
     func refreshAudible(completion: (@MainActor (Bool) -> Void)? = nil) {
         webView.requestMediaPlaybackState { [weak self] state in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let playing = state == .playing
-                if playing { self.isAudible = true }
-                else if !self.isAudioMuted, state == .none || state == .paused { self.isAudible = false }
-                completion?(playing && !self.isAudioMuted)
+                let sound = Self.makesSound(state, playingAudio: self.isPlayingAudio)
+                if sound { self.isAudible = true }
+                else if !self.isAudioMuted, state != .suspended { self.isAudible = false }
+                completion?(sound && !self.isAudioMuted)
             }
         }
+    }
+
+    /// Whether a page is making sound. `requestMediaPlaybackState` says `.playing` for any playing
+    /// video, including the muted autoplay videos of news, shopping and social pages. Counting
+    /// those as sound kept such tabs playing in the background and out of Memory Saver for as long
+    /// as they were open, and put a speaker on a silent tab.
+    static func makesSound(_ state: WKMediaPlaybackState, playingAudio: Bool?) -> Bool {
+        state == .playing && playingAudio != false
+    }
+
+    /// WebKit's own "this page is making sound" (Safari's speaker on a tab): false for a video
+    /// that is muted or has no sound track. Nil when this WebKit doesn't answer.
+    var isPlayingAudio: Bool? {
+        let key = "_isPlayingAudio"
+        guard webView.responds(to: NSSelectorFromString(key)) else { return nil }
+        return (webView.value(forKey: key) as? NSNumber)?.boolValue
     }
 
     /// Reads WebKit's session blob once. Fast saves reuse `cachedInteraction`.

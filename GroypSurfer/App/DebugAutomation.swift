@@ -239,7 +239,7 @@ enum DebugAutomation {
                 case "mem":
                     log("  app \(TabMemory.appFootprint.map(TabMemory.format) ?? "nil")")
                     for (i, t) in store.tabs.enumerated() {
-                        log("  tab \(i) asleep=\(t.isAsleep) pid=\(TabMemory.processID(of: t.webView).map(String.init) ?? "nil") mem=\(TabMemory.footprint(of: t).map(TabMemory.format) ?? "nil") url=\(t.displayURL?.absoluteString ?? "-") back=\(t.canGoBack) title=\(t.displayTitle)")
+                        log("  tab \(i) asleep=\(t.isAsleep) canSleep=\(t.canSleep) mayAutoSleep=\(store.mayAutoSleep(t)) loading=\(t.isLoading)/\(t.webView.isLoading) audible=\(t.isAudible) muted=\(t.isAudioMuted) formEdits=\(t.hasFormEdits) state=\(await t.webView.requestMediaPlaybackState().rawValue) sound=\(t.isPlayingAudio.map(String.init) ?? "nil") pip=\(t.isPictureInPicture) error=\(t.loadError != nil) pid=\(TabMemory.processID(of: t.webView).map(String.init) ?? "nil") mem=\(TabMemory.footprint(of: t).map(TabMemory.format) ?? "nil") url=\(t.displayURL?.absoluteString ?? "-") back=\(t.canGoBack) title=\(t.displayTitle)")
                     }
                 case "js":
                     let r = try? await store.selectedTab?.webView.evaluateJavaScript(arg)
