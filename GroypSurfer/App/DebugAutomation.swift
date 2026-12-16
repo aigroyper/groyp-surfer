@@ -65,6 +65,10 @@ import WebKit
 ///                      – element fullscreen: enter it, log windows and key state, click in its window
 ///   sitemap | settingspage:<general|privacy|security|…> | torstate | filterstate
 ///   pressure:<normal|warning|critical> | idle:<n>,<minutes> – Memory Saver's low-memory handling
+///   sleepall | mem | mark:<label> | closeothers | muteall | closewindow | live
+///                      – memory checks: sleep background tabs, log footprints, a sync line for
+///                        scripts/memory_bench.py, close all but the selected tab, mute every tab,
+///                        close this window, log how many tabs, web views and windows are still alive
 ///                      – open the Site Map column / a Settings page, log Tor's / the filter lists' state
 ///   shieldsstate | shieldset:<name>,<value> | minimize | deminimize | hideapp | unhideapp | fakevideo
 ///                      – Shields and window-hide picture in picture (DebugAutomation+Shields.swift)
@@ -220,6 +224,18 @@ enum DebugAutomation {
                     log("  about panel \(panel?.title ?? "none")")
                     if let panel { await snapshot(name: arg, window: panel); panel.close() }
                 case "sleepall": store.sleepIdleTabs(force: true)
+                case "mark":
+                    // A sync point for scripts/memory_bench.py, which samples memory when it sees this line.
+                    log("MARK \(arg) \(Date().timeIntervalSince1970)")
+                case "closeothers":
+                    for t in store.tabs where t.id != store.selectedID { store.closeTab(t) }
+                case "muteall":
+                    for t in (store.app?.stores ?? [store]).flatMap(\.tabs) { t.setMuted(true) }
+                case "closewindow": store.window?.close()
+                case "live":
+                    // Objects still alive, after a short wait for autorelease pools to drain.
+                    try? await Task.sleep(for: .milliseconds(500))
+                    log("  live tabs=\(LiveObjects.tabs.allObjects.count) webviews=\(LiveObjects.webViews.allObjects.count) stores=\(LiveObjects.stores.allObjects.count) windows=\(store.app?.stores.count ?? 1)")
                 case "mem":
                     log("  app \(TabMemory.appFootprint.map(TabMemory.format) ?? "nil")")
                     for (i, t) in store.tabs.enumerated() {
@@ -836,5 +852,13 @@ enum DebugAutomation {
     private static func isCovered(_ web: WKWebView) -> Bool {
         web.url == nil
     }
+}
+
+/// Tabs, web views and windows that are still alive, for the `live` command (leak checks).
+@MainActor
+enum LiveObjects {
+    static let tabs = NSHashTable<AnyObject>.weakObjects()
+    static let webViews = NSHashTable<AnyObject>.weakObjects()
+    static let stores = NSHashTable<AnyObject>.weakObjects()
 }
 #endif

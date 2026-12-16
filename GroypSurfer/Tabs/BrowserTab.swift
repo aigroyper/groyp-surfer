@@ -141,6 +141,9 @@ final class BrowserTab: ObservableObject, Identifiable {
         }
         self.controller = TabWebController(host: host)
         controller.tab = self
+        #if DEBUG
+        LiveObjects.tabs.add(self)
+        #endif
         webView.navigationDelegate = controller
         webView.uiDelegate = controller
         observe()

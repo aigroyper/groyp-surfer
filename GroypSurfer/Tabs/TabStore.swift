@@ -357,6 +357,9 @@ final class TabStore: ObservableObject, TabHost {
             MainActor.assumeIsolated { if self?.app == nil { self?.saveNow() } }
         }
         wireTask(assistant)
+        #if DEBUG
+        LiveObjects.stores.add(self)
+        #endif
     }
 
     /// The address-bar matches for the text currently in the field.

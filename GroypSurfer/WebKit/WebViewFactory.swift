@@ -92,6 +92,9 @@ enum WebViewFactory {
         if tor { TorWindow.harden(configuration) }
         // The subclass rewrites WebKit's right-click menu into Chrome's (see PageContextMenu).
         let wv = GroypWebView(frame: .zero, configuration: configuration)
+        #if DEBUG
+        LiveObjects.webViews.add(wv)
+        #endif
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
         wv.allowsLinkPreview = true
