@@ -2,3 +2,6 @@ build/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+
+# Local code-signing identity for scripts/install.sh (see Config/Signing.local.example)
+Config/Signing.local.xcconfig

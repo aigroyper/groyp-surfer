@@ -9,8 +9,8 @@ protocol AssistantSecretStore: AnyObject {
 
 /// The login keychain, one generic-password item for this app.
 ///
-/// The app is ad-hoc signed, so after Update from Source macOS may ask once whether the new
-/// build may read the item. It is only read when a key was saved, and most local servers need none.
+/// When the app is ad-hoc signed, after Update from Source macOS may ask once whether the new
+/// build may read the item (not when it is signed with a certificate; see the README). It is only read when a key was saved, and most local servers need none.
 final class KeychainAssistantSecrets: AssistantSecretStore {
     /// Still "Parallax Assistant": a key saved before the app was renamed is found under this name.
     static let service = "Parallax Assistant"

@@ -12,6 +12,11 @@
 #
 # The app at /Applications/Groyp Surfer.app is replaced only if it is this browser (same bundle id).
 # Another app there, such as the Chromium build of Groyp Surfer, stops the install untouched.
+#
+# Signing: with Config/Signing.local.xcconfig (git-ignored; copy Config/Signing.local.example) the
+# build is signed with your Apple Development certificate, so its identity stays the same from one
+# build to the next and the keychain doesn't ask again after each update. Without it the build is
+# signed ad hoc, as the project is set up.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +38,7 @@ HOOK="$HOOK_DIR/update-from-source"
 TUNNEL_HOOK="$HOOK_DIR/start-grok-tunnel"
 PANEL_HOOK="$HOOK_DIR/start-panel-bridge"
 LOG="$REPO/build/last-update.log"
+SIGNING_FILE="$REPO/Config/Signing.local.xcconfig"
 
 FROM_APP_PID=""
 FINISH_PID=""
@@ -212,8 +218,81 @@ if [[ "$HOOKS_ONLY" == 1 ]]; then
     exit 0
 fi
 
+# A setting from the local signing file: `NAME = value` (xcconfig syntax, `//` comments).
+signing_setting() {
+    sed -n -E "s|^[[:space:]]*$1[[:space:]]*=[[:space:]]*([^/]*[^/[:space:]])[[:space:]]*(//.*)?\$|\1|p" "$SIGNING_FILE" | tail -1
+}
+
+# Fills SIGN_ARGS with the identity and team from the local signing file, if there is one.
+# A file that is there but unusable stops the install: falling back to ad hoc would bring back the
+# keychain prompts without saying why.
+SIGN_IDENTITY=""
+SIGN_TEAM=""
+SIGN_ARGS=()
+load_signing() {
+    [[ -f "$SIGNING_FILE" ]] || return 0
+    SIGN_IDENTITY="$(signing_setting CODE_SIGN_IDENTITY)"
+    SIGN_TEAM="$(signing_setting DEVELOPMENT_TEAM)"
+    if [[ -z "$SIGN_IDENTITY" || -z "$SIGN_TEAM" || "$SIGN_IDENTITY" == *"<"* || "$SIGN_TEAM" == *"<"* \
+          || "$SIGN_IDENTITY" == "-" ]]; then
+        echo "$SIGNING_FILE needs CODE_SIGN_IDENTITY and DEVELOPMENT_TEAM (see Config/Signing.local.example)." >&2
+        echo "Fix it, or delete it to install with ad-hoc signing." >&2
+        exit 1
+    fi
+    if ! /usr/bin/security find-identity -v -p codesigning | grep -iFq -- "$SIGN_IDENTITY"; then
+        echo "The signing identity in $SIGNING_FILE isn't a valid code-signing identity in your keychain" >&2
+        echo "(expired, revoked or not installed). Check: security find-identity -v -p codesigning" >&2
+        echo "Fix it, or delete the file to install with ad-hoc signing." >&2
+        exit 1
+    fi
+    SIGN_ARGS=(CODE_SIGN_IDENTITY="$SIGN_IDENTITY" DEVELOPMENT_TEAM="$SIGN_TEAM" CODE_SIGN_STYLE=Manual)
+}
+
+# The team id a piece of code is signed with ("not set" when ad hoc).
+team_of() {
+    /usr/bin/codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'
+}
+
+# Stops (exit 1) unless the staged app's signature is valid and, when a certificate was used, the app
+# and its Tor helpers carry the team and a designated requirement that isn't tied to this one build.
+verify_stage() {
+    local out req exe
+    if ! out="$(/usr/bin/codesign --verify --deep --strict "$STAGE" 2>&1)"; then
+        echo "The built app's signature doesn't verify; not installing it:" >&2
+        echo "$out" >&2
+        exit 1
+    fi
+    [[ -n "$SIGN_IDENTITY" ]] || return 0
+    # An ad-hoc requirement is only `cdhash H"…"`, which no later build can meet. A certificate's
+    # names the bundle id and the certificate, which every build signed with it meets.
+    req="$(/usr/bin/codesign -d -r- "$STAGE" 2>&1 | sed -n -E 's/^(# )?designated => //p')"
+    if [[ -z "$req" || "$req" == cdhash* || "$req" != *"anchor apple generic"* || "$req" != *"certificate leaf"* ]]; then
+        echo "The built app's designated requirement isn't tied to your certificate; not installing it." >&2
+        echo "Requirement: ${req:-none}" >&2
+        exit 1
+    fi
+    local team
+    team="$(team_of "$STAGE")"
+    if [[ "$team" != "$SIGN_TEAM" ]]; then
+        echo "The built app is signed with team ${team:-none}, but $SIGNING_FILE says $SIGN_TEAM; not installing it." >&2
+        echo "DEVELOPMENT_TEAM is the certificate's OU (Organizational Unit); see Config/Signing.local.example." >&2
+        exit 1
+    fi
+    for exe in "$STAGE/Contents/Resources/GroypSurferTor/tor" \
+               "$STAGE/Contents/Resources/GroypSurferTor/libevent-2.1.7.dylib" \
+               "$STAGE/Contents/Resources/GroypSurferTor/pluggable_transports/lyrebird" \
+               "$STAGE/Contents/Resources/GroypSurferTor/pluggable_transports/conjure-client"; do
+        [[ -e "$exe" ]] || continue
+        if [[ "$(team_of "$exe")" != "$SIGN_TEAM" ]]; then
+            echo "$(basename "$exe") in the built app isn't signed with team $SIGN_TEAM; not installing it." >&2
+            exit 1
+        fi
+    done
+}
+
 # Before building: never overwrite another app that happens to be called Groyp Surfer.
 check_dest
+load_signing
 
 mkdir -p "$REPO/build"
 cd "$REPO"
@@ -222,9 +301,15 @@ cd "$REPO"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 if ! git diff --quiet HEAD 2>/dev/null; then BUILD_NUMBER="$BUILD_NUMBER.1"; fi  # uncommitted changes
 
-echo "Building $APP_NAME (build ${BUILD_NUMBER})…"
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    echo "Building $APP_NAME (build ${BUILD_NUMBER}), signed with your certificate from Config/Signing.local.xcconfig…"
+else
+    echo "Building $APP_NAME (build ${BUILD_NUMBER}), signed ad hoc…"
+fi
+# `${SIGN_ARGS[@]+…}`: an empty array is fine under `set -u` on macOS's bash 3.2 too.
 if ! /usr/bin/xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
-        -derivedDataPath "$DERIVED" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build >"$LOG" 2>&1; then
+        -derivedDataPath "$DERIVED" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} \
+        build >"$LOG" 2>&1; then
     echo "Build failed. Last lines of $LOG:" >&2
     grep -E "error:|BUILD FAILED" "$LOG" | tail -20 >&2 || tail -20 "$LOG" >&2
     exit 1
@@ -238,6 +323,7 @@ if [[ "$(bundle_id_of "$STAGE")" != "$BUNDLE_ID" ]]; then
     echo "The build's bundle id isn't $BUNDLE_ID; not installing it." >&2
     exit 1
 fi
+verify_stage
 
 install_hook
 

@@ -58,8 +58,35 @@ including uncommitted changes. It then quits, installs the new build and relaunc
 apps run via `NSUserUnixTask`. If a build fails, the app shows the compiler errors and keeps running. The full log is in
 `build/last-update.log`. The build number in About Groyp Surfer is the git commit count, with `.1` added when there are uncommitted changes.
 
-Signing is ad-hoc ("Sign to Run Locally"), so no Apple developer account is needed. To run it on
+The project signs ad hoc ("Sign to Run Locally"), so no Apple developer account is needed. To run it on
 another Mac, set your own team under *Signing & Capabilities*.
+
+### Signing local installs with your certificate (optional)
+
+An ad-hoc signature is different for every build, so after each update macOS asks again whether
+Groyp Surfer may use its keychain items (saved passwords, a local model's API key). Signed with your
+Apple Development certificate, every build has the same identity and the keychain keeps trusting it.
+A free Apple account in Xcode ▸ Settings ▸ Accounts is enough to get one. No provisioning profile
+is needed.
+
+```sh
+cp Config/Signing.local.example Config/Signing.local.xcconfig   # git-ignored
+security find-identity -v -p codesigning                         # your certificate's SHA-1
+```
+
+Fill in `CODE_SIGN_IDENTITY` (the SHA-1) and `DEVELOPMENT_TEAM` (the certificate's team ID; the
+example file shows how to find it). `scripts/install.sh` and *Update from Source…* then build with
+that identity, sign the bundled Tor helpers with it too, and check the result before installing:
+the signature must verify, and its designated requirement must name the certificate, not one
+build's hash. If the file is there but the identity is missing or expired, the install stops; delete
+the file to go back to ad-hoc signing. Without the file nothing changes.
+
+The first time a certificate-signed build starts, macOS asks once whether it may use the data of the
+earlier, ad-hoc signed app; allow it so it keeps its tabs and settings. Keychain items saved by an
+ad-hoc build may ask once more; choose *Always Allow*. From then on macOS also protects the
+app's sandbox container from other apps: the hooks that Groyp Surfer starts still reach it, but a tool
+that reads files in it from outside (for example `scripts/groyp-mcp.py` started by Cursor) is refused
+unless that app has Full Disk Access.
 
 ### Renamed from Parallax
 
