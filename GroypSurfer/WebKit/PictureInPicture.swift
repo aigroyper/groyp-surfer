@@ -58,16 +58,27 @@ enum PictureInPicture {
         }
     }
 
-    /// Floats the largest video that is playing with sound, or muted but filling a good part of the
-    /// window (a live stream). Does nothing for muted clips in a feed or a page already floating.
-    static let autoEnterScript = """
+    /// Which playing video may float when the person leaves its tab: `qualifies(video, box, width,
+    /// height)`, with the video's on-screen box and the window's size. One playing with sound, or a
+    /// muted live stream filling a good part of the window (X and Kick start live video muted).
+    /// A muted video that loops or has an end is page decoration, such as the background video on
+    /// claude.ai's sign-in page, or a clip in a feed, and stays in the page.
+    static let autoFloatRule = """
+    var qualifies = function (v, box, width, height) {
+      if (v.paused || v.ended || v.readyState < 2 || box.width < 200 || box.height < 120) return false;
+      if (!v.muted && v.volume > 0) return true;
+      return !v.loop && !isFinite(v.duration) && box.width * box.height >= 0.3 * width * height;
+    };
+    """
+
+    /// Floats the largest video that `autoFloatRule` allows. Does nothing when a video on the page
+    /// is already floating.
+    static let autoEnterScript = autoFloatRule + """
     if (document.pictureInPictureElement) return "none";
     var videos = Array.prototype.slice.call(document.querySelectorAll("video"));
     if (videos.some(function (v) { return v.webkitPresentationMode === "picture-in-picture"; })) return "none";
     var video = videos.filter(function (v) {
-      var box = v.getBoundingClientRect();
-      if (v.paused || v.ended || v.readyState < 2 || box.width < 200 || box.height < 120) return false;
-      return (!v.muted && v.volume > 0) || box.width * box.height >= 0.3 * innerWidth * innerHeight;
+      return qualifies(v, v.getBoundingClientRect(), innerWidth, innerHeight);
     }).sort(function (a, b) {
       var x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
       return y.width * y.height - x.width * x.height;
