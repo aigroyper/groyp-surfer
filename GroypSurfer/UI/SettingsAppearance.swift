@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 // MARK: - Appearance (themes)
 
-/// Settings ▸ Appearance: light/dark mode, theme presets, and the live theme editor.
-/// Edits apply to this profile's windows as you make them; the window itself is the preview.
+/// Settings ▸ Appearance: the simple look choices (mode, tabs, corners, fonts), the theme gallery,
+/// and the theme editor folded under them. Edits apply to this profile's windows as you make them;
+/// the window itself is the preview.
 struct AppearanceSettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
@@ -18,26 +19,57 @@ struct AppearanceSettings: View {
     @State private var saveName = ""
     @State private var editingDark = true
     @State private var showAllColors = false
+    /// The theme editor is for tinkerers: folded away until asked for.
+    @State private var showEditor = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        SettingsCard(title: "Mode",
-                     footer: "Changes Groyp Surfer’s tabs, toolbar and new-tab page. Websites choose their own colors.") {
-            SettingsRow(title: "Light or dark") {
-                SegmentedChoice(options: AppAppearance.allCases, label: \.label, selection: $settings.appearance)
-            }
-        }
+        LookChoicesSection(settings: settings, themes: themes)
         presets
-        editorHeader
-        ThemePreviewCard()
-        shapeCard
-        colorsCard
-        fontsCard
-        backgroundCard
-        .onAppear {
-            if original == nil { original = themes.spec }
-            editingDark = colorScheme == .dark
+        editorDisclosure
+        if showEditor {
+            Group {
+                editorHeader
+                ThemePreviewCard()
+                shapeCard
+                colorsCard
+                fontsCard
+                backgroundCard
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
+        Color.clear.frame(height: 0)
+            .onAppear {
+                if original == nil { original = themes.spec }
+                editingDark = colorScheme == .dark
+            }
+    }
+
+    /// The row that opens the theme editor.
+    private var editorDisclosure: some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { showEditor.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                Icon(.slidersHorizontal, size: 15).foregroundStyle(theme.textSecondary).frame(width: 18)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Customize theme").font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
+                    Text("Colors, fonts, corner radius, density and the new-tab background.")
+                        .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
+                }
+                Spacer(minLength: 12)
+                Icon(.chevronDown, size: 13)
+                    .foregroundStyle(theme.textTertiary)
+                    .rotationEffect(.degrees(showEditor ? 180 : 0))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(theme.cardShape.fill(theme.surface))
+            .overlay(theme.cardShape.strokeBorder(theme.stroke))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showEditor ? "Hide theme editor" : "Customize theme")
     }
 
     // MARK: Presets and saved themes
@@ -65,7 +97,7 @@ struct AppearanceSettings: View {
 
     private func themeGrid(_ list: [ThemeSpec], heading: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(heading).spaceLabel(10).foregroundStyle(theme.textTertiary)
+            Text(heading).font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 12, alignment: .leading)], spacing: 12) {
                 ForEach(list) { spec in
                     ThemeTile(spec: spec, blurb: ThemePresets.blurbs[spec.id],
@@ -109,7 +141,7 @@ struct AppearanceSettings: View {
                     Text(themes.spec.name).font(theme.ui(TypeScale.callout, .semibold)).foregroundStyle(theme.text)
                     Text(dirty ? "Unsaved changes" : "Saved")
                         .font(theme.ui(TypeScale.footnote))
-                        .foregroundStyle(dirty ? theme.warning : theme.textTertiary)
+                        .foregroundStyle(dirty ? theme.textSecondary : theme.textTertiary)
                 }
                 Spacer(minLength: 12)
                 if dirty {
@@ -153,15 +185,6 @@ struct AppearanceSettings: View {
                         .font(theme.dataMono(TypeScale.footnote))
                         .foregroundStyle(theme.textSecondary)
                         .frame(width: 44, alignment: .trailing)
-                }
-            }
-            RowDivider()
-            SettingsRow(title: "Quick shape") {
-                HStack(spacing: 6) {
-                    ForEach([("Square", 0.0), ("Soft", 6.0), ("Round", 12.0)], id: \.0) { item in
-                        Button(item.0) { themes.update { $0.cornerRadius = item.1 } }
-                            .buttonStyle(SettingsButtonStyle())
-                    }
                 }
             }
             RowDivider()
@@ -434,11 +457,11 @@ private struct ThemeTile: View {
                         .foregroundStyle(theme.text)
                         .lineLimit(1)
                     if isModified {
-                        Text("Edited").font(theme.ui(TypeScale.caption)).foregroundStyle(theme.warning)
+                        Text("Edited").font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                     }
                     Spacer(minLength: 0)
                     if isActive {
-                        Icon(.check, size: 12).foregroundStyle(theme.text)
+                        Icon(.check, size: 12).foregroundStyle(theme.accentInk)
                     }
                 }
                 HStack(spacing: 6) {
@@ -453,7 +476,7 @@ private struct ThemeTile: View {
             }
             .padding(8)
             .background(theme.cardShape.fill(hovering ? theme.surfaceHover : Color.clear))
-            .overlay(theme.cardShape.strokeBorder(isActive ? theme.text.opacity(0.85) : theme.stroke, lineWidth: isActive ? 1.5 : 1))
+            .overlay(theme.cardShape.strokeBorder(isActive ? theme.accentInk : theme.stroke, lineWidth: isActive ? 1.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -591,7 +614,7 @@ private struct ThemePreviewCard: View {
                 Rectangle().fill(theme.stroke).frame(height: 1)
                 HStack(alignment: .top, spacing: theme.space.m) {
                     VStack(alignment: .leading, spacing: theme.space.s) {
-                        Text("Heading").font(theme.display(17)).labelCase(tracking: 1).foregroundStyle(theme.text)
+                        Text("Heading").font(theme.display(17)).foregroundStyle(theme.text)
                         Text("Body text in the interface font.").font(theme.ui(TypeScale.body)).foregroundStyle(theme.textSecondary)
                         Text("Muted detail · 12:00 UTC").font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                         HStack(spacing: 8) {
@@ -602,7 +625,7 @@ private struct ThemePreviewCard: View {
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Menu").spaceLabel(10).foregroundStyle(theme.textTertiary)
+                        Text("Menu").font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                         ForEach(["New Tab", "History", "Downloads"], id: \.self) { item in
                             Text(item).font(theme.ui(TypeScale.body)).foregroundStyle(theme.text)
                                 .padding(.horizontal, 8).padding(.vertical, 4)

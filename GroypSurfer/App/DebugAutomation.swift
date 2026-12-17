@@ -117,6 +117,10 @@ enum DebugAutomation {
                     if let t = themes.allThemes.first(where: { $0.id == arg }) { themes.apply(t) }
                 case "radius":
                     if let r = Double(arg) { store.settings.theme.update { $0.cornerRadius = r } }
+                case "corners": if let c = CornerStyle(rawValue: arg) { store.settings.theme.setCornerStyle(c) }
+                case "titlefont": if let f = TitleFontPreset(rawValue: arg) { store.settings.theme.setTitleFont(f) }
+                case "bodyfont": if let f = BodyFontPreset(rawValue: arg) { store.settings.theme.setBodyFont(f) }
+                case "tabplacement": if let p = TabPlacement(rawValue: arg) { store.settings.tabPlacement = p }
                 case "scrollpage":
                     // Scrolls the tallest SwiftUI/AppKit scroll view in the window (a settings page) to y.
                     func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(scrolls) }

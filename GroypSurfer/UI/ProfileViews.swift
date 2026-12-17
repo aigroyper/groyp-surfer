@@ -45,7 +45,7 @@ struct ProfileMenuHeader: View {
                 ProfileAvatar(info: current, isPrivate: store.profile.isPrivate, size: 24)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(current?.name ?? store.profile.label)
-                        .font(theme.ui(TypeScale.body, .medium))
+                        .font(theme.ui(TypeScale.callout, .medium))
                         .foregroundStyle(theme.text)
                         .lineLimit(1)
                     Text(store.profile.isTor ? "Private window with Tor" : store.profile.isPrivate ? "Private window" : "Local profile")
@@ -54,8 +54,8 @@ struct ProfileMenuHeader: View {
                 }
                 Spacer(minLength: 8)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 40)
+            .padding(.horizontal, MenuRowLabel.inset - 2)
+            .frame(height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(MenuRowStyle())
@@ -79,7 +79,7 @@ struct ProfilesMenuList: View {
                     if !isCurrent { app.switchTo(info.id) }
                 }
             }
-            Divider().overlay(theme.stroke).padding(.vertical, 6)
+            MenuDivider()
             row("Add Profile…", avatar: nil, symbol: .plus) {
                 profiles.composeRequested = true
                 store.showProfiles()
@@ -98,21 +98,21 @@ struct ProfilesMenuList: View {
                 if let avatar {
                     ProfileAvatar(info: avatar, size: 18)
                 } else if let symbol {
-                    Icon(symbol, size: 14.5)
+                    Icon(symbol, size: 15)
                         .foregroundStyle(theme.textSecondary)
                         .frame(width: 18)
                 }
                 Text(title)
-                    .font(theme.ui(TypeScale.body))
+                    .font(theme.ui(TypeScale.callout))
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 12)
                 if checked {
-                    Icon(.check, size: 13).foregroundStyle(theme.glow)
+                    Icon(.check, size: 14).foregroundStyle(theme.accentInk)
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
+            .padding(.horizontal, MenuRowLabel.inset)
+            .frame(height: MenuRowLabel.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(MenuRowStyle())

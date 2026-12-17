@@ -402,7 +402,9 @@ struct BookmarksBar: View {
     @ObservedObject var store: TabStore
     @ObservedObject var bookmarks: BookmarkStore
 
-    private var font: NSFont { theme.uiFont(size: 12) }
+    private var font: NSFont { theme.uiFont(size: Self.labelSize) }
+    private static let labelSize: CGFloat = 12.5
+    private static let iconSize: CGFloat = 13
     private static let maxItemWidth: CGFloat = 170
 
     var body: some View {
@@ -448,7 +450,7 @@ struct BookmarksBar: View {
                 }
                 Spacer(minLength: 0)
                 if otherCount > 0 {
-                    Rectangle().fill(theme.stroke).frame(width: 1, height: 16).padding(.horizontal, 4)
+                    Rectangle().fill(theme.stroke).frame(width: 1, height: 14).padding(.horizontal, 4)
                     let other = BookmarkNode.folder(bookmarks.folder(BookmarkFolder.otherID)!)
                     BarItem(store: store, bookmarks: bookmarks, node: other, width: itemWidth(other))
                 }
@@ -481,7 +483,7 @@ struct BookmarksBar: View {
     /// Icon, gap, title and padding, capped like Chrome's bar buttons.
     private func itemWidth(_ node: BookmarkNode) -> CGFloat {
         let text = (node.title as NSString).size(withAttributes: [.font: font]).width
-        return min(Self.maxItemWidth, ceil(text) + 14 + 6 + 16 + 2)
+        return min(Self.maxItemWidth, ceil(text) + Self.iconSize + 6 + 16 + 2)
     }
 
     private struct BarItem: View {
@@ -526,19 +528,20 @@ struct BookmarksBar: View {
         private var label: some View {
             HStack(spacing: 6) {
                 switch node {
-                case .bookmark(let b): BookmarkIcon(url: b.url)
-                case .folder: FolderIcon()
+                case .bookmark(let b): BookmarkIcon(url: b.url, size: BookmarksBar.iconSize)
+                case .folder: FolderIcon(size: BookmarksBar.iconSize)
                 }
                 Text(node.title)
-                    .font(theme.ui(12))
+                    .font(theme.ui(BookmarksBar.labelSize))
                     .foregroundStyle(hovering ? theme.text : theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 8)
             .frame(width: width, height: 24, alignment: .leading)
-            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
+            .background(theme.controlShape.fill(theme.text.opacity(hovering ? 0.07 : 0)))
             .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.1), value: hovering)
         }
     }
 }

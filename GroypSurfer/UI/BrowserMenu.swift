@@ -106,9 +106,8 @@ struct BrowserMenuPanel: View {
             default: subPage
             }
         }
-        .padding(.vertical, 6)
-        .frame(width: 300)
-        .background(theme.surface)
+        .padding(6)
+        .frame(width: 304)
         .onAppear { zoom = tab.webView.pageZoom }
     }
 
@@ -138,7 +137,7 @@ struct BrowserMenuPanel: View {
     private var subPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             backRow(page.title) { page = page.parent }
-            Divider().overlay(theme.stroke).padding(.vertical, 6)
+            MenuDivider()
             switch page {
             case .profiles:
                 if let app { ProfilesMenuList(app: app, profiles: app.profiles, store: store, close: close) }
@@ -254,60 +253,22 @@ struct BrowserMenuPanel: View {
     @ViewBuilder
     private func section<Content: View>(divider: Bool = true, @ViewBuilder _ content: () -> Content) -> some View {
         content()
-        if divider {
-            Divider().overlay(theme.stroke).padding(.vertical, 6)
-        }
+        if divider { MenuDivider() }
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(theme.ui(TypeScale.caption, .semibold))
-            .labelCase(tracking: 1.2)
-            .foregroundStyle(theme.textTertiary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-    }
+    private func caption(_ text: String) -> some View { MenuCaption(text: text) }
 
     private func backRow(_ title: String, back: @escaping () -> Void) -> some View {
-        Button(action: back) {
-            HStack(spacing: 10) {
-                Icon(.chevronLeft, size: 13)
-                    .foregroundStyle(theme.textSecondary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(theme.ui(TypeScale.body, .semibold))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuRowStyle())
-        .accessibilityLabel("Back")
+        Button(action: back) { MenuRowLabel(title: title, symbol: .chevronLeft, isBack: true) }
+            .buttonStyle(MenuRowStyle())
+            .accessibilityLabel("Back")
     }
 
     /// A row that opens a submenu in place.
     private func submenu(_ title: String, _ symbol: Lucide, enabled: Bool = true, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Icon(symbol, size: 14.5)
-                    .foregroundStyle(enabled ? theme.textSecondary : theme.textTertiary.opacity(0.6))
-                    .frame(width: 18)
-                Text(title)
-                    .font(theme.ui(TypeScale.body))
-                    .foregroundStyle(enabled ? theme.text : theme.textTertiary.opacity(0.6))
-                Spacer(minLength: 8)
-                Icon(.chevronRight, size: 12)
-                    .foregroundStyle(theme.textTertiary)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuRowStyle())
-        .disabled(!enabled)
+        Button(action: open) { MenuRowLabel(title: title, symbol: symbol, enabled: enabled, opensSubmenu: true) }
+            .buttonStyle(MenuRowStyle())
+            .disabled(!enabled)
     }
 
     private func item(_ title: String, _ symbol: Lucide, _ shortcut: String?, enabled: Bool = true,
@@ -317,25 +278,7 @@ struct BrowserMenuPanel: View {
             // Let the popover go first: several of these open another popover, a sheet, or an overlay.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: action)
         } label: {
-            HStack(spacing: 10) {
-                Icon(symbol, size: 14.5)
-                    .foregroundStyle(enabled ? theme.textSecondary : theme.textTertiary.opacity(0.6))
-                    .frame(width: 18)
-                Text(title)
-                    .font(theme.ui(TypeScale.body))
-                    .foregroundStyle(enabled ? theme.text : theme.textTertiary.opacity(0.6))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 8)
-                if let shortcut {
-                    Text(shortcut)
-                        .font(theme.dataMono(TypeScale.caption))
-                        .foregroundStyle(theme.textTertiary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .contentShape(Rectangle())
+            MenuRowLabel(title: title, symbol: symbol, shortcut: shortcut, enabled: enabled)
         }
         .buttonStyle(MenuRowStyle())
         .disabled(!enabled)
@@ -343,11 +286,11 @@ struct BrowserMenuPanel: View {
 
     private var zoomRow: some View {
         HStack(spacing: 10) {
-            Icon(.zoomIn, size: 14.5)
+            Icon(.zoomIn, size: 15)
                 .foregroundStyle(onPage ? theme.textSecondary : theme.textTertiary.opacity(0.6))
                 .frame(width: 18)
             Text("Zoom")
-                .font(theme.ui(TypeScale.body))
+                .font(theme.ui(TypeScale.callout))
                 .foregroundStyle(onPage ? theme.text : theme.textTertiary.opacity(0.6))
             Spacer(minLength: 8)
             HStack(spacing: 0) {
@@ -376,8 +319,8 @@ struct BrowserMenuPanel: View {
             }
             .overlay(theme.controlShape.strokeBorder(theme.stroke))
         }
-        .padding(.horizontal, 14)
-        .frame(height: 32)
+        .padding(.horizontal, MenuRowLabel.inset)
+        .frame(height: 36)
     }
 
     private func setZoom(_ value: CGFloat) {
@@ -387,6 +330,7 @@ struct BrowserMenuPanel: View {
     }
 }
 
+/// A popup menu row's hover and press: a soft raised fill in the control shape, nothing else.
 struct MenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Row(configuration: configuration)
@@ -401,13 +345,81 @@ struct MenuRowStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .background(theme.controlShape.fill(
-                    !isEnabled ? .clear : configuration.isPressed ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)
+                    theme.text.opacity(!isEnabled ? 0 : configuration.isPressed ? 0.11 : (hovering ? 0.07 : 0))
                 ))
-                .overlay(alignment: .leading) {
-                    if isEnabled && hovering { Rectangle().fill(theme.glow).frame(width: 2) }
-                }
                 .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.08), value: hovering)
         }
+    }
+}
+
+/// A popup menu row: a Lucide icon in the secondary color, a 14pt label, and the keyboard shortcut
+/// (or a chevron for a submenu) right-aligned in tertiary text.
+struct MenuRowLabel: View {
+    @Environment(\.theme) private var theme
+    /// Space between a row's highlight edge and its icon.
+    static let inset: CGFloat = 10
+    static let height: CGFloat = 32
+
+    let title: String
+    let symbol: Lucide?
+    var shortcut: String? = nil
+    var enabled = true
+    var opensSubmenu = false
+    /// The first row of a submenu page: a back chevron and the page's name.
+    var isBack = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let symbol {
+                Icon(symbol, size: isBack ? 14 : 15)
+                    .foregroundStyle(enabled ? theme.textSecondary : theme.textTertiary.opacity(0.6))
+                    .frame(width: 18)
+            }
+            Text(title)
+                .font(theme.ui(TypeScale.callout, isBack ? .medium : .regular))
+                .foregroundStyle(enabled ? theme.text : theme.textTertiary.opacity(0.6))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 12)
+            if let shortcut {
+                Text(shortcut)
+                    .font(theme.ui(TypeScale.body))
+                    .foregroundStyle(theme.textTertiary)
+                    .fixedSize()
+            } else if opensSubmenu {
+                Icon(.chevronRight, size: 13)
+                    .foregroundStyle(theme.textTertiary)
+            }
+        }
+        .padding(.horizontal, Self.inset)
+        .frame(height: Self.height)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A hairline between groups of popup menu rows.
+struct MenuDivider: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        Rectangle().fill(theme.stroke).frame(height: 1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 5)
+    }
+}
+
+/// A quiet heading inside a popup menu ("Recently Closed").
+struct MenuCaption: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(theme.ui(TypeScale.footnote))
+            .foregroundStyle(theme.textTertiary)
+            .padding(.horizontal, MenuRowLabel.inset)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -444,12 +456,7 @@ private struct BookmarksMenuPage: View {
                 action("Import Bookmarks…", .download, nil) { store.importBookmarks() }
                 action("Import from Chrome…", .importFile, nil) { store.importFromBrowser() }
                 divider
-                Text("Bookmarks")
-                    .font(theme.ui(TypeScale.caption, .semibold))
-                    .labelCase(tracking: 1.2)
-                    .foregroundStyle(theme.textTertiary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                MenuCaption(text: "Bookmarks")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -458,7 +465,7 @@ private struct BookmarksMenuPage: View {
                         Text("Empty folder")
                             .font(theme.ui(TypeScale.footnote))
                             .foregroundStyle(theme.textTertiary)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .padding(.horizontal, MenuRowLabel.inset).padding(.vertical, 6)
                     }
                     ForEach(children) { node in nodeRow(node) }
                     if isTop {
@@ -471,27 +478,12 @@ private struct BookmarksMenuPage: View {
         }
     }
 
-    private var divider: some View {
-        Divider().overlay(theme.stroke).padding(.vertical, 6)
-    }
+    private var divider: some View { MenuDivider() }
 
     private func backRow(_ title: String, back: @escaping () -> Void) -> some View {
-        Button(action: back) {
-            HStack(spacing: 10) {
-                Icon(.chevronLeft, size: 13)
-                    .foregroundStyle(theme.textSecondary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(theme.ui(TypeScale.body, .semibold))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuRowStyle())
+        Button(action: back) { MenuRowLabel(title: title, symbol: .chevronLeft, isBack: true) }
+            .buttonStyle(MenuRowStyle())
+            .accessibilityLabel("Back")
     }
 
     private func action(_ title: String, _ symbol: Lucide, _ shortcut: String?, enabled: Bool = true,
@@ -500,21 +492,7 @@ private struct BookmarksMenuPage: View {
             close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: run)
         } label: {
-            HStack(spacing: 10) {
-                Icon(symbol, size: 14.5)
-                    .foregroundStyle(enabled ? theme.textSecondary : theme.textTertiary.opacity(0.6))
-                    .frame(width: 18)
-                Text(title)
-                    .font(theme.ui(TypeScale.body))
-                    .foregroundStyle(enabled ? theme.text : theme.textTertiary.opacity(0.6))
-                Spacer(minLength: 8)
-                if let shortcut {
-                    Text(shortcut).font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .contentShape(Rectangle())
+            MenuRowLabel(title: title, symbol: symbol, shortcut: shortcut, enabled: enabled)
         }
         .buttonStyle(MenuRowStyle())
         .disabled(!enabled)
@@ -536,18 +514,18 @@ private struct BookmarksMenuPage: View {
                 case .folder: FolderIcon().frame(width: 18)
                 }
                 Text(node.title)
-                    .font(theme.ui(TypeScale.body))
+                    .font(theme.ui(TypeScale.callout))
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 8)
+                Spacer(minLength: 12)
                 if case .folder = node {
-                    Icon(.chevronRight, size: 12)
+                    Icon(.chevronRight, size: 13)
                         .foregroundStyle(theme.textTertiary)
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
+            .padding(.horizontal, MenuRowLabel.inset)
+            .frame(height: MenuRowLabel.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(MenuRowStyle())

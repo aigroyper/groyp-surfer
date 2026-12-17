@@ -212,26 +212,12 @@ struct HiddenTabsList: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider().overlay(theme.stroke).padding(.vertical, 6)
+            MenuDivider().padding(.horizontal, 6)
             Button {
                 store.isHiddenTabsVisible = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { store.showTabSearch() }
             } label: {
-                HStack(spacing: 10) {
-                    Icon(.search, size: 14.5)
-                        .foregroundStyle(theme.textSecondary)
-                        .frame(width: 18)
-                    Text("Search Tabs")
-                        .font(theme.ui(TypeScale.body))
-                        .foregroundStyle(theme.text)
-                    Spacer(minLength: 8)
-                    Text("⇧⌘A")
-                        .font(theme.dataMono(TypeScale.caption))
-                        .foregroundStyle(theme.textTertiary)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 28)
-                .contentShape(Rectangle())
+                MenuRowLabel(title: "Search Tabs", symbol: .search, shortcut: "⇧⌘A")
             }
             .buttonStyle(MenuRowStyle())
             .padding(.horizontal, 6)
