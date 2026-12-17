@@ -454,7 +454,6 @@ enum DebugAutomation {
                     store.isHiddenTabsVisible = true
                     log("  hidden=\(store.hiddenTabs.map(\.displayTitle)) button=\(store.hideButtonFrame)")
                 case "collapse": if let g = store.groups.first { store.toggleCollapsed(g.id) }
-                case "tabplacement": if let p = TabPlacement(rawValue: arg) { store.settings.tabPlacement = p }
                 case "railcollapsed": store.settings.tabRailCollapsed = arg == "on"
                 case "titlefont": if let f = TitleFontPreset(rawValue: arg) { store.settings.theme.setTitleFont(f) }
                 case "bodyfont": if let f = BodyFontPreset(rawValue: arg) { store.settings.theme.setBodyFont(f) }

@@ -275,7 +275,8 @@ private struct CornerPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(theme.text.opacity(0.5), lineWidth: 1.5))
                 .frame(width: 140, height: 90)
                 .offset(x: 26, y: 20)
-            RoundedRectangle(cornerRadius: (CGFloat(style.radius) * 0.6).rounded(), style: .continuous)
+            // A real 28pt button's corner, scaled to this 14pt one, so Round never reads as a pill.
+            RoundedRectangle(cornerRadius: CGFloat(style.radius) * 0.6 * 0.5, style: .continuous)
                 .fill(theme.glowDiagonal)
                 .frame(width: 40, height: 14)
                 .offset(x: 40, y: 48)
