@@ -12,31 +12,53 @@ struct NewTabSettings: View {
     private var atLimit: Bool { settings.startShortcuts.count >= StartShortcut.maxCount }
 
     var body: some View {
-        SettingsCard(title: "Assistant prompt", footer: "A text box on the new-tab page that drafts your question into the assistant column.") {
-            ToggleRow(title: "Show the “Ask” prompt", isOn: $settings.showAssistantPrompt)
+        SettingsCard(title: "On the page", footer: "Anything switched off leaves the page entirely. With everything off, a new tab is a blank page.") {
+            ToggleRow(title: "Search box", isOn: $settings.showStartSearch,
+                      detail: "Type an address or a search, as in the address bar.")
+            RowDivider()
+            ToggleRow(title: "Shortcuts", isOn: $settings.showStartShortcuts,
+                      detail: "Tiles for the sites you open most.")
+            RowDivider()
+            ToggleRow(title: "Recent pages", isOn: $settings.showStartRecents,
+                      detail: "The last few pages from your history. Never in private or Tor windows.")
+            RowDivider()
+            ToggleRow(title: "Time", isOn: $settings.showStartClock,
+                      detail: "The time, large, above everything else.")
+            RowDivider()
+            SettingsRow(title: "Shortcut size") {
+                SegmentedChoice(options: ShortcutSize.allCases, label: \.label, selection: $settings.shortcutSize)
+            }
+            .opacity(settings.showStartShortcuts ? 1 : 0.45)
+            .disabled(!settings.showStartShortcuts)
         }
 
-        SettingsCard(title: "Shortcut cards", footer: "Each card shows its site’s own share image or icon. Groyp Surfer asks only that site, without cookies, keeps the image on this Mac and checks again every two weeks.") {
-            ToggleRow(title: "Show site images on cards", isOn: $settings.showSiteArt)
+        SettingsCard(title: "Search box") {
+            ToggleRow(title: "Ask assistant switch", isOn: $settings.showAssistantPrompt,
+                      detail: "A switch in the search box. While it’s on, Return sends what you typed to the assistant instead of searching.")
         }
+        .opacity(settings.showStartSearch ? 1 : 0.45)
+        .disabled(!settings.showStartSearch)
 
-        SettingsCard(title: "Shortcuts (\(settings.startShortcuts.count) of \(StartShortcut.maxCount))") {
+        SettingsCard(title: "Shortcuts",
+                     footer: "Site icons come from each site itself, asked without cookies. Groyp Surfer keeps them on this Mac and checks again every two weeks. Off, tiles show the site’s initial.") {
+            ToggleRow(title: "Site icons", isOn: $settings.showSiteArt)
+            RowDivider()
             if settings.startShortcuts.isEmpty {
-                EmptyRow(text: "No shortcuts. Add one below.")
+                EmptyRow(text: "No shortcuts. Add one below or from the New Tab page.")
             }
             ForEach(Array(settings.startShortcuts.enumerated()), id: \.element.id) { index, s in
                 if index > 0 { RowDivider() }
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(s.title).font(theme.ui(TypeScale.callout)).foregroundStyle(theme.text)
-                        Text(s.url.absoluteString).font(theme.dataMono(TypeScale.caption)).foregroundStyle(theme.textTertiary)
+                        Text(s.url.absoluteString).font(theme.ui(TypeScale.caption)).foregroundStyle(theme.textTertiary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 12)
-                    ChromeButton(symbol: .arrowLeft, help: "Move left", isEnabled: index > 0, size: 26) {
+                    ChromeButton(symbol: .arrowLeft, help: "Move earlier", isEnabled: index > 0, size: 26) {
                         settings.moveShortcut(id: s.id, by: -1)
                     }
-                    ChromeButton(symbol: .arrowRight, help: "Move right",
+                    ChromeButton(symbol: .arrowRight, help: "Move later",
                                  isEnabled: index < settings.startShortcuts.count - 1, size: 26) {
                         settings.moveShortcut(id: s.id, by: 1)
                     }
@@ -46,7 +68,7 @@ struct NewTabSettings: View {
             }
         }
 
-        SettingsCard(title: "Add a Shortcut") {
+        SettingsCard(title: "Add a shortcut") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     SettingsField(placeholder: "Name (optional)", text: $newTitle, onSubmit: add)
@@ -60,7 +82,7 @@ struct NewTabSettings: View {
                     Text("Enter a web address like example.com or https://example.com.")
                         .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.danger)
                 } else if atLimit {
-                    Text("You’ve reached the limit of \(StartShortcut.maxCount) shortcuts.")
+                    Text("That’s the most shortcuts the page holds. Remove one to add another.")
                         .font(theme.ui(TypeScale.footnote)).foregroundStyle(theme.textTertiary)
                 }
             }
