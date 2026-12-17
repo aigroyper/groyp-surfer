@@ -135,6 +135,7 @@ struct BrowserWindowView: View {
             NoticeView(store: store)
                 .padding(.bottom, 18)
         }
+        .overlay { FirstRunGate(store: store) }
     }
 }
 

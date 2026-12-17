@@ -188,6 +188,27 @@ enum DebugAutomation {
                 case "addshortcut": store.settings.addShortcut(title: "", address: arg)
                 case "rmshortcut": store.settings.removeShortcut(id: arg)
                 case "newtab": store.newTab()
+                case "firstrun": // show | skip | state – the first-run questions (FirstRunView.swift)
+                    if arg == "show" { store.settings.finishedFirstRun = false }
+                    if arg == "skip" { FirstRunFlow.skip(store.settings) }
+                    log("  firstrun finished=\(store.settings.finishedFirstRun) step=\(FirstRunSession.of(store.settings).flow.step.rawValue)")
+                case "firstrunstep": if let step = FirstRunFlow.Step(rawValue: arg) { FirstRunSession.of(store.settings).flow.go(to: step) }
+                case "firstrunkey": // left | right | up | down | return | esc, through the screen's own key handling
+                    let codes: [String: UInt16] = ["left": 123, "right": 124, "down": 125, "up": 126, "return": 36, "esc": 53]
+                    if let code = codes[arg] { _ = FirstRunView.handleKey(code, session: .of(store.settings), settings: store.settings, store: store) }
+                case "firstrunpick": // tabs,side | corners,sharp | title,tech | body,geist | size,large | search,brave
+                    let kv = arg.split(separator: ",").map(String.init)
+                    let s = store.settings, v = kv.count > 1 ? kv[1] : ""
+                    switch kv.first {
+                    case "tabs": if let p = TabPlacement(rawValue: v) { s.tabPlacement = p }
+                    case "corners": if let c = CornerStyle(rawValue: v) { s.theme.setCornerStyle(c) }
+                    case "title": if let f = TitleFontPreset(rawValue: v) { s.theme.setTitleFont(f) }
+                    case "body": if let f = BodyFontPreset(rawValue: v) { s.theme.setBodyFont(f) }
+                    case "size": if let z = ShortcutSize(rawValue: v) { s.shortcutSize = z }
+                    case "search": if let e = SearchEngine(rawValue: v) { s.searchEngine = e }
+                    case "clock": s.showStartClock = v != "off"
+                    default: break
+                    }
                 case "close": store.closeSelected()
                 case "reopen": store.reopenLastClosed()
                 case "select": store.select(index: Int(arg) ?? 0)
