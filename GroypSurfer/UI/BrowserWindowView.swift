@@ -9,14 +9,37 @@ struct BrowserWindowView: View {
     @ObservedObject private var siteMapPrefs = SiteMapPrefs.shared
     /// Below this the assistant column floats over the page instead of pushing it aside.
     static let minimumPageWidth: CGFloat = 480
+    /// Where the tabs are drawn (Settings ▸ Appearance), followed live from the profile's settings.
+    @State private var placement: TabPlacement
+    @State private var railCollapsed: Bool
+
+    init(store: TabStore) {
+        self.store = store
+        _placement = State(initialValue: store.settings.tabPlacement)
+        _railCollapsed = State(initialValue: store.settings.tabRailCollapsed)
+    }
+
+    private var side: Bool { placement == .side }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabBarView(store: store)
+        // The rail and the strip trade places around one page column, so the page keeps its
+        // identity when the placement changes.
+        HStack(spacing: 0) {
+            if side {
+                TabRailView(store: store, collapsed: railCollapsed)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            VStack(spacing: 0) {
+            if !side {
+                TabBarView(store: store)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if let tab = store.selectedTab {
                 // The toolbar, page and assistant sit in one rounded frame, inset from the window edge.
                 VStack(spacing: 0) {
                     ToolbarView(store: store, tab: tab, downloads: store.downloads)
+                        // Beside the rail the toolbar is the top of the window: it moves it.
+                        .modifier(ToolbarWindowDrag(enabled: side) { store.window })
                         .zIndex(2)
                     if let bookmarks = store.bookmarks {
                         BookmarksBarSlot(store: store, settings: store.settings, bookmarks: bookmarks)
@@ -84,9 +107,23 @@ struct BrowserWindowView: View {
                 .background(theme.chrome)
                 .clipShape(theme.frameShape)
                 .overlay(theme.frameShape.strokeBorder(theme.stroke).allowsHitTesting(false))
-                .padding(.horizontal, Theme.frameInset)
+                // Beside the rail the frame starts at the rail's edge and rises to the top of the window.
+                .padding(.leading, side ? 0 : Theme.frameInset)
+                .padding(.trailing, Theme.frameInset)
+                .padding(.top, side ? Theme.frameInset : 0)
                 .padding(.bottom, Theme.frameInset)
             }
+            }
+        }
+        .onReceive(store.settings.$tabPlacement.removeDuplicates()) { value in
+            guard value != placement else { return }
+            store.hoverTab(nil, frame: .zero)
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { placement = value }
+        }
+        .onReceive(store.settings.$tabRailCollapsed.removeDuplicates()) { value in
+            guard value != railCollapsed else { return }
+            store.hoverTab(nil, frame: .zero)
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { railCollapsed = value }
         }
         .background(theme.window)
         .ignoresSafeArea(.container, edges: .top)
@@ -107,7 +144,8 @@ struct BrowserWindowView: View {
         .overlay(alignment: .topLeading) {
             GeometryReader { geo in
                 if let card = store.hoverCard, let tab = store.tabs.first(where: { $0.id == card.id }) {
-                    let origin = TabHoverCard.origin(below: card.frame, in: geo.size)
+                    let origin = side ? TabHoverCard.origin(beside: card.frame, in: geo.size)
+                                      : TabHoverCard.origin(below: card.frame, in: geo.size)
                     TabHoverCard(tab: tab, isSelected: tab.id == store.selectedID)
                         .offset(x: origin.x, y: origin.y)
                         .transition(.opacity)

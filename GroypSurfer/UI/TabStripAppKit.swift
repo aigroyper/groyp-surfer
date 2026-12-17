@@ -147,6 +147,8 @@ struct TabDragHandle: NSViewRepresentable {
     var onPress: () -> Void
     var onDragEvent: (TabDragEvent) -> Void
     var onContext: (NSEvent, NSView) -> Void
+    /// A middle-click on the tab. The side rail closes the tab; the strip leaves it unset.
+    var onMiddleClick: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> HandleView {
         let view = HandleView()
@@ -160,6 +162,7 @@ struct TabDragHandle: NSViewRepresentable {
         view.onPress = onPress
         view.onDragEvent = onDragEvent
         view.onContext = onContext
+        view.onMiddleClick = onMiddleClick
         TabDragGate.shared.register(view)
     }
 
@@ -178,6 +181,7 @@ struct TabDragHandle: NSViewRepresentable {
         var onPress: (() -> Void)?
         var onDragEvent: ((TabDragEvent) -> Void)?
         var onContext: ((NSEvent, NSView) -> Void)?
+        var onMiddleClick: (() -> Void)?
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -233,6 +237,14 @@ struct TabDragHandle: NSViewRepresentable {
         override func rightMouseDown(with event: NSEvent) {
             onContext?(event, self)
         }
+
+        override func otherMouseUp(with event: NSEvent) {
+            guard event.buttonNumber == 2, let onMiddleClick,
+                  bounds.contains(convert(event.locationInWindow, from: nil)) else {
+                return super.otherMouseUp(with: event)
+            }
+            onMiddleClick()
+        }
     }
 }
 
@@ -251,6 +263,10 @@ final class TabDragGate {
     private var didScheduleMonitorRemoval = false
 
     private var keyMonitor: Any?
+    /// Windows that show their tabs in the side rail, with the rail's width. There the title-bar
+    /// band moves the window only over the rail (and the thin gap above the page frame); the
+    /// toolbar beside the rail keeps its clicks and starts window drags itself.
+    private let railWidths = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
 
     private struct Session {
         let windowNumber: Int
@@ -292,6 +308,21 @@ final class TabDragGate {
 
     func unregister(_ button: TitlebarButton.ButtonView) {
         buttons.remove(button)
+    }
+
+    /// Marks `window` as showing the side rail `width` points wide, or the top strip (nil).
+    func setRailWidth(_ width: CGFloat?, for window: NSWindow) {
+        if let width {
+            railWidths.setObject(NSNumber(value: Double(width)), forKey: window)
+        } else {
+            railWidths.removeObject(forKey: window)
+        }
+        installDownMonitor()
+    }
+
+    /// The side rail's width in `window`, or nil while the window shows the top strip.
+    func railWidth(in window: NSWindow) -> CGFloat? {
+        railWidths.object(forKey: window).map { CGFloat($0.doubleValue) }
     }
 
     /// True when this mouse-down is on a tab title and should reorder instead of moving the window.
@@ -375,6 +406,8 @@ final class TabDragGate {
               WindowDragSwizzle.manages(window) else { return false }
         let point = event.locationInWindow
         guard point.y >= window.frame.height - TabMetrics.barHeight, point.y <= window.frame.height else { return false }
+        if let rail = railWidth(in: window),
+           !TabRailMetrics.isWindowDragBand(point, windowSize: window.frame.size, railWidth: rail) { return false }
         return !blocksWindowDrag(event, in: window)
     }
 

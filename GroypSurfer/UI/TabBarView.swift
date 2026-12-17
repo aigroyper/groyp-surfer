@@ -204,8 +204,9 @@ struct TabBarView: View {
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            // Top right: the private or Tor marker (only those windows are marked), hidden tabs,
-            // and the profile avatar. The assistant toggle lives at the end of the toolbar.
+            // Top right: the private or Tor marker (only those windows are marked) and hidden tabs.
+            // Profiles are in the ⋮ menu and File ▸ New Window in Profile. The assistant toggle
+            // lives at the end of the toolbar.
             // Tab search moved to ⇧⌘A, ⋮ ▸ Tabs, and the hidden-tabs list.
             if store.profile.isTor {
                 TorBadge()
@@ -217,10 +218,6 @@ struct TabBarView: View {
                     .padding(.horizontal, 4)
             }
             HiddenTabsButton(store: store)
-            StripCornerButton(help: "Profiles") { store.open(.profiles) } content: { _ in
-                ProfileAvatar(info: store.app?.profiles.info(for: store.ownerProfile),
-                              isPrivate: store.profile.isPrivate, size: 20)
-            }
         }
         .padding(.leading, TabMetrics.leadingInset) // room for the traffic lights
         .padding(.trailing, 8)
@@ -235,29 +232,6 @@ struct TabBarView: View {
                 }
             })
         }
-    }
-}
-
-/// A small control at the right end of the strip. The strip sits in the title bar, so an
-/// AppKit control takes the click (a SwiftUI button loses its first click to the window drag).
-private struct StripCornerButton<Content: View>: View {
-    @Environment(\.theme) private var theme
-    let help: String
-    let action: () -> Void
-    @ViewBuilder let content: (Bool) -> Content
-    @State private var hovering = false
-
-    var body: some View {
-        content(hovering)
-            .frame(width: 28, height: 28)
-            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
-            .background {
-                TitlebarButton(help: help, onHover: { hovering = $0 }, action: action)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(help)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { action() }
     }
 }
 
@@ -327,40 +301,7 @@ private struct TabPill: View {
                     onPress: { store.select(tab) },
                     onDragEvent: { TabDragSession.route($0, tab: tab, store: store) },
                     onContext: { event, view in
-                        let menu = NSMenu()
-                        if !tab.isPinned {
-                            menu.addItem(menuItem("Add Tab to New Group") { store.addToNewGroup(tab) })
-                            let others = store.groups.filter { $0.id != tab.groupID }
-                            if !others.isEmpty {
-                                let parent = NSMenuItem(title: "Add Tab to Group", action: nil, keyEquivalent: "")
-                                let sub = NSMenu()
-                                for group in others {
-                                    let item = menuItem(group.title.isEmpty ? "Unnamed group" : group.title) {
-                                        store.addTab(tab, to: group.id)
-                                    }
-                                    item.image = TabGroupChip.swatch(group.color)
-                                    sub.addItem(item)
-                                }
-                                parent.submenu = sub
-                                menu.addItem(parent)
-                            }
-                            if tab.groupID != nil {
-                                menu.addItem(menuItem("Remove from Group") { store.removeFromGroup(tab) })
-                            }
-                            menu.addItem(.separator())
-                        }
-                        for item in splitMenuItems() { menu.addItem(item) }
-                        menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
-                        menu.addItem(menuItem("Hide Tab") { store.hideTab(tab) })
-                        if TabWatches.shared.isWatching(tab.id) {
-                            menu.addItem(menuItem("Stop Watching") { TabWatches.shared.stopAll(on: tab.id) })
-                        }
-                        let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
-                        mute.isEnabled = !tab.isStartPage
-                        menu.addItem(mute)
-                        menu.addItem(.separator())
-                        menu.addItem(menuItem("Close Tab") { store.closeTab(tab) })
-                        NSMenu.popUpContextMenu(menu, with: event, for: view)
+                        NSMenu.popUpContextMenu(TabContextMenu.make(for: tab, store: store), with: event, for: view)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -433,26 +374,6 @@ private struct TabPill: View {
         .animation(.easeOut(duration: 0.12), value: tabHovered)
     }
 
-    /// Split View entries for the tab's right-click menu, then a separator.
-    private func splitMenuItems() -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        // "Open in Split View" puts this tab beside the selected one, as Arc does. On the selected
-        // tab (or a pane already on screen) it starts or grows the split with a new tab.
-        if store.canOpenInSplit(tab) {
-            let shownPane = store.isShowing(tab) && store.visibleSplit != nil
-            let title = tab.id == store.selectedID || shownPane ? "Add New Tab to Split View" : "Open in Split View"
-            let item = menuItem(title) { shownPane ? store.addSplitPane() : store.openInSplit(tab) }
-            item.image = Lucide.columns2.nsImage(size: 14)
-            items.append(item)
-        }
-        if store.split(of: tab) != nil {
-            items.append(menuItem("Remove from Split View") { store.removeFromSplit(tab) })
-            items.append(menuItem("Separate Split View") { store.separateSplit(containing: tab) })
-        }
-        if !items.isEmpty { items.append(.separator()) }
-        return items
-    }
-
     /// Close shows only while the pointer is on the tab. A narrow inactive tab leaves it out
     /// to keep room for the title, as Chrome does; the active tab always offers it on hover.
     private var showsClose: Bool { tabHovered && (isSelected || width >= TabMetrics.closeButtonMinWidth) }
@@ -465,7 +386,8 @@ private struct TabPill: View {
 
 /// A tab's close button: a bare X that gets a background under the pointer and a stronger one
 /// while pressed. The shape follows the theme's control radius (square at radius 0).
-private struct TabCloseButton: View {
+/// Shared by the strip's tabs and the side rail's rows.
+struct TabCloseButton: View {
     @Environment(\.theme) private var theme
     @Binding var hovering: Bool
     let action: () -> Void
@@ -491,19 +413,89 @@ private struct TabCloseButton: View {
     }
 }
 
-/// Holds a menu action for the life of the menu. `NSMenuItem.target` does not retain.
-private final class MenuAction: NSObject {
-    let run: () -> Void
-    init(_ run: @escaping () -> Void) { self.run = run }
-    @objc func fire(_ sender: Any?) { run() }
-}
+/// The right-click menu of a tab, shared by the strip and the side rail. `extended` adds the
+/// rail's extra entries (Duplicate, Close Other Tabs); the strip's menu is left as it was.
+@MainActor
+enum TabContextMenu {
+    static func make(for tab: BrowserTab, store: TabStore, extended: Bool = false) -> NSMenu {
+        let menu = NSMenu()
+        if !tab.isPinned {
+            menu.addItem(menuItem("Add Tab to New Group") { store.addToNewGroup(tab) })
+            let others = store.groups.filter { $0.id != tab.groupID }
+            if !others.isEmpty {
+                let parent = NSMenuItem(title: "Add Tab to Group", action: nil, keyEquivalent: "")
+                let sub = NSMenu()
+                for group in others {
+                    let item = menuItem(group.title.isEmpty ? "Unnamed group" : group.title) {
+                        store.addTab(tab, to: group.id)
+                    }
+                    item.image = TabGroupChip.swatch(group.color)
+                    sub.addItem(item)
+                }
+                parent.submenu = sub
+                menu.addItem(parent)
+            }
+            if tab.groupID != nil {
+                menu.addItem(menuItem("Remove from Group") { store.removeFromGroup(tab) })
+            }
+            menu.addItem(.separator())
+        }
+        for item in splitMenuItems(for: tab, store: store) { menu.addItem(item) }
+        menu.addItem(menuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) })
+        menu.addItem(menuItem("Hide Tab") { store.hideTab(tab) })
+        if TabWatches.shared.isWatching(tab.id) {
+            menu.addItem(menuItem("Stop Watching") { TabWatches.shared.stopAll(on: tab.id) })
+        }
+        if extended {
+            menu.addItem(menuItem("Duplicate Tab") { store.duplicateTab(tab) })
+        }
+        let mute = menuItem(tab.isAudioMuted ? "Unmute Site" : "Mute Site") { store.toggleMute(tab) }
+        mute.isEnabled = !tab.isStartPage
+        menu.addItem(mute)
+        menu.addItem(.separator())
+        if extended {
+            let others = menuItem("Close Other Tabs") { store.closeOtherTabs(keeping: tab) }
+            others.isEnabled = store.tabs.contains { $0.id != tab.id && !$0.isPinned && !$0.isHiddenFromStrip }
+            menu.addItem(others)
+        }
+        menu.addItem(menuItem("Close Tab") { store.closeTab(tab) })
+        return menu
+    }
 
-private func menuItem(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
-    let action = MenuAction(run)
-    let item = NSMenuItem(title: title, action: #selector(MenuAction.fire(_:)), keyEquivalent: "")
-    item.target = action
-    item.representedObject = action
-    return item
+    /// Split View entries for the tab's right-click menu, then a separator.
+    private static func splitMenuItems(for tab: BrowserTab, store: TabStore) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        // "Open in Split View" puts this tab beside the selected one, as Arc does. On the selected
+        // tab (or a pane already on screen) it starts or grows the split with a new tab.
+        if store.canOpenInSplit(tab) {
+            let shownPane = store.isShowing(tab) && store.visibleSplit != nil
+            let title = tab.id == store.selectedID || shownPane ? "Add New Tab to Split View" : "Open in Split View"
+            let item = menuItem(title) { shownPane ? store.addSplitPane() : store.openInSplit(tab) }
+            item.image = Lucide.columns2.nsImage(size: 14)
+            items.append(item)
+        }
+        if store.split(of: tab) != nil {
+            items.append(menuItem("Remove from Split View") { store.removeFromSplit(tab) })
+            items.append(menuItem("Separate Split View") { store.separateSplit(containing: tab) })
+        }
+        if !items.isEmpty { items.append(.separator()) }
+        return items
+    }
+
+    /// Holds a menu action for the life of the menu. `NSMenuItem.target` does not retain.
+    private final class MenuAction: NSObject {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+        @objc func fire(_ sender: Any?) { run() }
+    }
+
+    private static func menuItem(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(run)
+        let item = NSMenuItem(title: title, action: #selector(MenuAction.fire(_:)), keyEquivalent: "")
+        item.target = action
+        item.representedObject = action
+        return item
+    }
 }
 
 struct TabIcon: View {

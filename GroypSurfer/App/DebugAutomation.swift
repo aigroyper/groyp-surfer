@@ -454,6 +454,15 @@ enum DebugAutomation {
                     store.isHiddenTabsVisible = true
                     log("  hidden=\(store.hiddenTabs.map(\.displayTitle)) button=\(store.hideButtonFrame)")
                 case "collapse": if let g = store.groups.first { store.toggleCollapsed(g.id) }
+                case "tabplacement": if let p = TabPlacement(rawValue: arg) { store.settings.tabPlacement = p }
+                case "railcollapsed": store.settings.tabRailCollapsed = arg == "on"
+                case "titlefont": if let f = TitleFontPreset(rawValue: arg) { store.settings.theme.setTitleFont(f) }
+                case "bodyfont": if let f = BodyFontPreset(rawValue: arg) { store.settings.theme.setBodyFont(f) }
+                case "hovercard": log("  hoverCard=\(store.hoverCard.map { "\($0.id) \($0.frame)" } ?? "nil")")
+                case "pintab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.togglePin(store.tabs[Int(arg)!]) }
+                case "mutetab": if store.tabs.indices.contains(Int(arg) ?? -1) { store.toggleMute(store.tabs[Int(arg)!]) }
+                case "sleeptab": if store.tabs.indices.contains(Int(arg) ?? -1) { log("  slept=\(store.tabs[Int(arg)!].sleep())") }
+                case "lights": log("  close=\(store.window?.standardWindowButton(.closeButton)?.convert(NSRect(x: 0, y: 0, width: 14, height: 14), to: nil) ?? .zero) zoom=\(store.window?.standardWindowButton(.zoomButton)?.convert(NSRect(x: 0, y: 0, width: 14, height: 14), to: nil) ?? .zero) win=\(store.window?.frame.size ?? .zero)")
                 case "editgroup": store.editingGroupID = store.groups.first?.id
                 case "share": log("  services=\(store.shareServices.map(\.menuItemTitle)) url=\(store.shareableURL?.absoluteString ?? "nil")")
                 case "reader": store.toggleReader()
