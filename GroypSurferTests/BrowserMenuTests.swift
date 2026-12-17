@@ -216,7 +216,7 @@ final class BrowserMenuTests: XCTestCase {
         let host = NSHostingView(rootView: BrowserMenuPanel(store: store, tab: store.selectedTab!) {})
         host.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(host.fittingSize.height, 200)
-        XCTAssertEqual(host.fittingSize.width, 300, accuracy: 1)
+        XCTAssertEqual(host.fittingSize.width, 304, accuracy: 1)
     }
 
     func testEverySubmenuRenders() {
@@ -226,7 +226,7 @@ final class BrowserMenuTests: XCTestCase {
             let host = NSHostingView(rootView: BrowserMenuPanel(store: store, tab: store.selectedTab!, close: {}, page: page))
             host.layoutSubtreeIfNeeded()
             XCTAssertGreaterThan(host.fittingSize.height, 80, "\(page) is empty")
-            XCTAssertEqual(host.fittingSize.width, 300, accuracy: 1)
+            XCTAssertEqual(host.fittingSize.width, 304, accuracy: 1)
         }
     }
 

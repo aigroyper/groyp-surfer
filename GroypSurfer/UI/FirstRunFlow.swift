@@ -176,9 +176,11 @@ struct FirstRunFlow: Equatable {
         return mine.first?.id
     }
 
-    /// Scripted screenshot runs start with a fresh profile, so they would all open on these
-    /// questions. Only runs that are about them (their script says "firstrun") see them.
-    static func suppressedForAutomation(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    /// Scripted screenshot runs and unit tests start with a fresh profile, so they would all open
+    /// on these questions. Only scripted runs that are about them (their script says "firstrun") see them.
+    static func suppressedForAutomation(arguments: [String] = ProcessInfo.processInfo.arguments,
+                                        environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        if environment["XCTestConfigurationFilePath"] != nil { return true }
         guard let i = arguments.firstIndex(of: "-NGAutomation") else { return false }
         return !(i + 1 < arguments.count && arguments[i + 1].contains("firstrun"))
     }

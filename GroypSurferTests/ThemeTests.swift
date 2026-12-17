@@ -17,7 +17,7 @@ final class ThemeSpecTests: XCTestCase {
         XCTAssertEqual(o.id, "parallax")
         XCTAssertEqual(o.name, "Groyp Surfer")
         XCTAssertEqual(o.dark[.accent], RGBA(0xB5A5FF))
-        XCTAssertEqual(o.cornerRadius, 10)
+        XCTAssertEqual(o.cornerRadius, CornerStyle.medium.radius)
         XCTAssertFalse(o.fonts.uppercaseLabels)
         XCTAssertNil(ThemePresets.preset(id: "midnight"), "retired presets are gone")
     }
@@ -191,7 +191,7 @@ final class ThemeManagerTests: XCTestCase {
         XCTAssertEqual(saved.name, "My Groyp Surfer")
         XCTAssertTrue(m.isCustom(saved.id))
         XCTAssertTrue(m.activeMatchesSaved)
-        XCTAssertEqual(ThemePresets.groypSurfer.cornerRadius, 10, "the preset itself is unchanged")
+        XCTAssertEqual(ThemePresets.groypSurfer.cornerRadius, CornerStyle.medium.radius, "the preset itself is unchanged")
         // Saving again overwrites the custom theme instead of copying it.
         m.update { $0.cornerRadius = 2 }
         m.saveActive()

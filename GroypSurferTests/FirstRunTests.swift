@@ -131,8 +131,10 @@ final class FirstRunTests: XCTestCase {
     }
 
     func testScriptedRunsOnlySeeTheQuestionsWhenAskedFor() {
-        XCTAssertFalse(FirstRunFlow.suppressedForAutomation(arguments: ["app"]))
-        XCTAssertTrue(FirstRunFlow.suppressedForAutomation(arguments: ["app", "-NGAutomation", "wait:3|snap:x"]))
-        XCTAssertFalse(FirstRunFlow.suppressedForAutomation(arguments: ["app", "-NGAutomation", "firstrun:show|snap:x"]))
+        XCTAssertFalse(FirstRunFlow.suppressedForAutomation(arguments: ["app"], environment: [:]))
+        XCTAssertTrue(FirstRunFlow.suppressedForAutomation(arguments: ["app", "-NGAutomation", "wait:3|snap:x"], environment: [:]))
+        XCTAssertFalse(FirstRunFlow.suppressedForAutomation(arguments: ["app", "-NGAutomation", "firstrun:show|snap:x"], environment: [:]))
+        XCTAssertTrue(FirstRunFlow.suppressedForAutomation(arguments: ["app"], environment: ["XCTestConfigurationFilePath": "x"]),
+                      "unit tests never see the questions")
     }
 }
