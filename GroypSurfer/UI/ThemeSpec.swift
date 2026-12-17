@@ -220,6 +220,8 @@ enum FontChoice: Codable, Hashable, Identifiable {
             case Typeface.aldrich: "Aldrich"
             case Typeface.openSans: "Open Sans"
             case Typeface.geistMono: "Geist Mono"
+            case Typeface.chakraPetch: "Chakra Petch"
+            case Typeface.geist: "Geist"
             default: n
             }
         case .system: "System (SF Pro)"
@@ -241,7 +243,8 @@ enum FontChoice: Codable, Hashable, Identifiable {
 
     /// The choices offered in the editor's pickers before installed families.
     static let builtIn: [FontChoice] = [
-        .bundled(Typeface.aldrich), .bundled(Typeface.openSans), .bundled(Typeface.geistMono),
+        .bundled(Typeface.aldrich), .bundled(Typeface.chakraPetch), .bundled(Typeface.geist),
+        .bundled(Typeface.openSans), .bundled(Typeface.geistMono),
         .system, .systemRounded, .systemSerif, .systemMono,
     ]
 }

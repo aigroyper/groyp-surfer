@@ -30,6 +30,9 @@ enum Typeface {
     static let aldrich = "Aldrich-Regular"
     static let openSans = "OpenSans-Regular"
     static let geistMono = "GeistMono-Regular"
+    /// The "Tech" title face: squared, older-feeling tech lettering.
+    static let chakraPetch = "ChakraPetch-SemiBold"
+    static let geist = "Geist-Regular"
 
     /// Registers the bundled fonts for this process. Call once, before any UI is built.
     static func registerBundledFonts() {
@@ -60,6 +63,13 @@ enum Typeface {
     private static func variableFont(named name: String, size: CGFloat, weight: CGFloat) -> NSFont? {
         guard let base = NSFont(name: name, size: size) else { return nil }
         guard abs(weight - 400) > 0.5 else { return base }
+        // Static families (Geist, Chakra Petch) ship one file per weight: pick the family member.
+        let hasWeightAxis = (CTFontCopyVariationAxes(base as CTFont) as? [[CFString: Any]])?
+            .contains { ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.intValue == 0x77676874 } ?? false
+        if !hasWeightAxis, let family = base.familyName {
+            let managerWeight = weight >= 650 ? 9 : weight >= 550 ? 8 : weight >= 450 ? 6 : 5
+            return NSFontManager.shared.font(withFamily: family, traits: [], weight: managerWeight, size: size) ?? base
+        }
         let descriptor = CTFontDescriptorCreateCopyWithVariation(
             base.fontDescriptor as CTFontDescriptor,
             NSNumber(value: 0x77676874),

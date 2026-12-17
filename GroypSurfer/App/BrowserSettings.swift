@@ -367,6 +367,18 @@ final class BrowserSettings: ObservableObject {
     @Published var showAssistantPrompt: Bool { didSet { defaults.set(showAssistantPrompt, forKey: Keys.showGrok) } }
     /// Draw each shortcut card over its site's own share image or icon (fetched from that site, cached on disk).
     @Published var showSiteArt: Bool { didSet { defaults.set(showSiteArt, forKey: Keys.showSiteArt) } }
+    /// Tabs across the top, or listed down a rail on the left. Per profile.
+    @Published var tabPlacement: TabPlacement { didSet { defaults.set(tabPlacement.rawValue, forKey: Keys.tabPlacement) } }
+    /// Whether the side rail is collapsed to favicons. Per profile.
+    @Published var tabRailCollapsed: Bool { didSet { defaults.set(tabRailCollapsed, forKey: Keys.tabRailCollapsed) } }
+    /// New-tab sections. Any of them can be hidden; what's left re-centers.
+    @Published var showStartSearch: Bool { didSet { defaults.set(showStartSearch, forKey: Keys.showStartSearch) } }
+    @Published var showStartShortcuts: Bool { didSet { defaults.set(showStartShortcuts, forKey: Keys.showStartShortcuts) } }
+    @Published var showStartRecents: Bool { didSet { defaults.set(showStartRecents, forKey: Keys.showStartRecents) } }
+    @Published var showStartClock: Bool { didSet { defaults.set(showStartClock, forKey: Keys.showStartClock) } }
+    @Published var shortcutSize: ShortcutSize { didSet { defaults.set(shortcutSize.rawValue, forKey: Keys.shortcutSize) } }
+    /// Whether this profile has answered (or skipped) the first-run questions.
+    @Published var finishedFirstRun: Bool { didSet { defaults.set(finishedFirstRun, forKey: Keys.finishedFirstRun) } }
     /// Whether the assistant column was open in the window used last. Only the first window of a
     /// launch starts from it. Each window then opens and closes its own column (`TabStore`).
     var assistantPanelOpenAtLaunch: Bool {
@@ -436,12 +448,25 @@ final class BrowserSettings: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(assistantChats), forKey: Keys.assistantChats) }
     }
 
+    /// Whether a settings store already holds anything this app wrote (a returning profile).
+    static func hasSavedSettings(_ defaults: UserDefaults) -> Bool {
+        defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("settings.") || $0.hasPrefix("theme.") }
+    }
+
     enum Keys {
         static let restore = "settings.restoreTabsOnLaunch"
         static let appearance = "settings.appearance"
         static let searchEngine = "settings.searchEngine"
         static let showGrok = "settings.newTab.showGrokPrompt"  // stored key kept from before the rename
         static let showSiteArt = "settings.newTab.showSiteArt"
+        static let tabPlacement = "settings.tabs.placement"
+        static let tabRailCollapsed = "settings.tabs.railCollapsed"
+        static let showStartSearch = "settings.newTab.showSearch"
+        static let showStartShortcuts = "settings.newTab.showShortcuts"
+        static let showStartRecents = "settings.newTab.showRecents"
+        static let showStartClock = "settings.newTab.showClock"
+        static let shortcutSize = "settings.newTab.shortcutSize"
+        static let finishedFirstRun = "settings.firstRun.finished"
         static let panelOpen = "settings.grokPanelOpen"  // stored key kept from before the rename
         static let assistantPanelWidth = "settings.assistant.panelWidth"
         static let assistantBackend = "settings.assistant.backend"
@@ -570,6 +595,15 @@ final class BrowserSettings: ObservableObject {
         searchEngine = defaults.string(forKey: Keys.searchEngine).flatMap(SearchEngine.init(rawValue:)) ?? .default
         showAssistantPrompt = bool(Keys.showGrok, true)
         showSiteArt = bool(Keys.showSiteArt, true)
+        tabPlacement = defaults.string(forKey: Keys.tabPlacement).flatMap(TabPlacement.init(rawValue:)) ?? .top
+        tabRailCollapsed = bool(Keys.tabRailCollapsed, false)
+        showStartSearch = bool(Keys.showStartSearch, true)
+        showStartShortcuts = bool(Keys.showStartShortcuts, true)
+        showStartRecents = bool(Keys.showStartRecents, true)
+        showStartClock = bool(Keys.showStartClock, false)
+        shortcutSize = defaults.string(forKey: Keys.shortcutSize).flatMap(ShortcutSize.init(rawValue:)) ?? .medium
+        // A profile that already has settings was set up before the questions existed: don't ask it.
+        finishedFirstRun = bool(Keys.finishedFirstRun, Self.hasSavedSettings(defaults))
         let savedWidth = shared.object(forKey: Keys.assistantPanelWidth) as? Double ?? Self.defaultAssistantPanelWidth
         assistantPanelWidth = min(max(savedWidth, Self.assistantPanelWidths.lowerBound), Self.assistantPanelWidths.upperBound)
         assistantBackend = shared.string(forKey: Keys.assistantBackend) ?? ""

@@ -62,8 +62,7 @@ enum ThemePresets {
         return p
     }
 
-    /// Soft graphite chrome with a lavender accent, rounded corners, system type and serif replies:
-    /// the inset-frame "AI browser" look.
+    /// True black chrome with a lavender accent, medium corners, system type and serif replies.
     static let groypSurfer: ThemeSpec = {
         var fonts = ThemeFonts()
         fonts.display = .system
@@ -71,7 +70,7 @@ enum ThemePresets {
         fonts.mono = .system
         fonts.reading = .systemSerif
         fonts.uppercaseLabels = false
-        var dark = palette(dark: true, window: 0x161616, chrome: 0x202020, surface: 0x202020, raised: 0x2C2C2C, hover: 0x282828,
+        var dark = palette(dark: true, window: 0x000000, chrome: 0x000000, surface: 0x0C0C0C, raised: 0x181818, hover: 0x1C1C1C,
                            text: 0xECECEA, secondary: 0xA6A6A3, tertiary: 0x8C8C89, accent: 0xB5A5FF, accentMuted: 0x9584E6,
                            strokeAlpha: 0.08, strongAlpha: 0.16)
         dark[.card] = RGBA(0xFFFFFF, alpha: 0.04)
@@ -81,7 +80,8 @@ enum ThemePresets {
                             text: 0x1A1A19, secondary: 0x5B5B58, tertiary: 0x6E6E6A, accent: 0x5B47C9, accentMuted: 0x6A57D6,
                             strokeAlpha: 0.08, strongAlpha: 0.16)
         light[.agentGlow] = RGBA(0x5B47C9)
-        return ThemeSpec(id: defaultID, name: "Groyp Surfer", dark: dark, light: light, cornerRadius: 10, fonts: fonts)
+        return ThemeSpec(id: defaultID, name: "Groyp Surfer", dark: dark, light: light,
+                         cornerRadius: CornerStyle.medium.radius, fonts: fonts)
     }()
 
     // MARK: Gallery
