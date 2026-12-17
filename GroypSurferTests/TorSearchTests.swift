@@ -27,8 +27,8 @@ final class TorSearchTests: XCTestCase {
 
     func testTorWindowSearchesDuckDuckGoOverItsOnionService() {
         let store = torStore()
-        // The profile's engine is Perplexity (the default) and stays that way for other windows.
-        XCTAssertEqual(store.settings.searchEngine, .perplexity)
+        // The profile's engine is DuckDuckGo (the default) and stays that way for other windows.
+        XCTAssertEqual(store.settings.searchEngine, .duckDuckGo)
         XCTAssertEqual(store.searchEngine, .duckDuckGo)
         XCTAssertEqual(store.webSearchURL(for: "  what is a monad?  ")?.absoluteString,
                        Self.ddgOnion + "?q=what%20is%20a%20monad?")
@@ -53,7 +53,9 @@ final class TorSearchTests: XCTestCase {
             let store = TabStore(session: nil, prompter: ScriptedPrompter(), restore: false, profile: profile)
             store.torSettings = TorSettings(defaults: freshDefaults())
             store.torSettings.searchEngine = .google
-            XCTAssertEqual(store.searchEngine, .perplexity, "\(profile) follows the profile's engine")
+            XCTAssertEqual(store.searchEngine, .duckDuckGo, "\(profile) follows the profile's engine")
+            XCTAssertEqual(store.webSearchURL(for: "monad")?.absoluteString, "https://duckduckgo.com/?q=monad")
+            store.settings.searchEngine = .perplexity
             XCTAssertEqual(store.webSearchURL(for: "monad")?.absoluteString, "https://www.perplexity.ai/search?q=monad")
             store.settings.searchEngine = .duckDuckGo
             XCTAssertEqual(store.webSearchURL(for: "monad")?.absoluteString, "https://duckduckgo.com/?q=monad",
@@ -66,7 +68,7 @@ final class TorSearchTests: XCTestCase {
         store.torSettings = TorSettings(defaults: freshDefaults())
         let tab = store.tabs[0]
         XCTAssertEqual(store.submitAddress("what is a monad?"), .prompt("what is a monad?"))
-        XCTAssertEqual(tab.displayURL?.absoluteString, "https://www.perplexity.ai/search?q=what%20is%20a%20monad?")
+        XCTAssertEqual(tab.displayURL?.absoluteString, "https://duckduckgo.com/?q=what%20is%20a%20monad?")
     }
 
     func testTorSearchEnginePersists() {

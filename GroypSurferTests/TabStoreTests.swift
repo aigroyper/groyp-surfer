@@ -356,7 +356,7 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(tab.displayURL?.absoluteString, "https://example.com/")
 
         XCTAssertEqual(store.submitAddress("what is a monad?"), .prompt("what is a monad?"))
-        XCTAssertEqual(tab.displayURL?.absoluteString, "https://www.perplexity.ai/search?q=what%20is%20a%20monad?",
+        XCTAssertEqual(tab.displayURL?.absoluteString, "https://duckduckgo.com/?q=what%20is%20a%20monad?",
                        "non-URL text searches with the default engine")
 
         store.settings.searchEngine = .google

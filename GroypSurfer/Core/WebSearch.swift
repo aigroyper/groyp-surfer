@@ -3,14 +3,14 @@ import Foundation
 /// Search engine used for address-bar searches and “Search the Web for…”.
 /// Declared in the order Settings lists them.
 enum SearchEngine: String, CaseIterable, Identifiable {
-    case perplexity
     case duckDuckGo = "duckduckgo"
+    case perplexity
     case brave
     case google
 
     /// What a profile searches with until the person picks an engine. The choice is stored only when
     /// it is picked (`BrowserSettings.searchEngine`), so a profile that never picked one follows this.
-    static let `default`: SearchEngine = .perplexity
+    static let `default`: SearchEngine = .duckDuckGo
 
     /// What Tor windows search with until the person picks an engine for them
     /// (`TorSettings.searchEngine`). Perplexity often blocks or challenges Tor exits; DuckDuckGo
