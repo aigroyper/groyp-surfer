@@ -187,6 +187,8 @@ final class TabDragSession {
             if window === ghost || (movesWindow && window === sourceWindow) { continue }
             guard window.frame.contains(point) else { continue }
             guard let store = app.stores.first(where: { $0.window === window }), store !== source,
+                  // A window showing the side rail has no strip to drop onto.
+                  TabDragGate.shared.railWidth(in: window) == nil,
                   AppModel.canMerge(source, into: store),
                   TabDrag.stripBand(of: window.frame).contains(point) else { return nil }
             let slots = TabDragGate.shared.stripSlots(in: window)

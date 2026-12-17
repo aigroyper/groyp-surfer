@@ -164,6 +164,7 @@ enum Lucide: String, CaseIterable, Sendable {
     case clock
     case sparkles
     case messageSquareMore = "message-square-more"
+    case panelLeft = "panel-left"
     case panelRight = "panel-right"
     case messageSquareText = "message-square-text"
     case messageCircleQuestion = "message-circle-question-mark"
