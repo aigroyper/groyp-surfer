@@ -187,6 +187,36 @@ enum DebugAutomation {
                     if !store.assistant.attachmentNotice.isEmpty { log("  notice: \(store.assistant.attachmentNotice)") }
                 case "addshortcut": store.settings.addShortcut(title: "", address: arg)
                 case "rmshortcut": store.settings.removeShortcut(id: arg)
+                case "addnamedshortcut":
+                    // `addnamedshortcut:<name>,<address>`
+                    let parts = arg.split(separator: ",", maxSplits: 1).map(String.init)
+                    if parts.count == 2 { store.settings.addShortcut(title: parts[0], address: parts[1]) }
+                case "startsearch": store.settings.showStartSearch = arg != "off"
+                case "startshortcuts": store.settings.showStartShortcuts = arg != "off"
+                case "startrecents": store.settings.showStartRecents = arg != "off"
+                case "startclock": store.settings.showStartClock = arg != "off"
+                case "shortcutsize": store.settings.shortcutSize = ShortcutSize(rawValue: arg) ?? .medium
+                case "siteart": store.settings.showSiteArt = arg != "off"
+                case "engine": store.settings.searchEngine = SearchEngine(rawValue: arg) ?? .default
+                case "enginemenu": NotificationCenter.default.post(name: .debugStartSearch, object: "menu")
+                case "startask": NotificationCenter.default.post(name: .debugStartSearch, object: "ask:" + (arg == "off" ? "off" : "on"))
+                case "starttype": NotificationCenter.default.post(name: .debugStartSearch, object: arg)
+                case "ntlook":
+                    // `ntlook:<sharp|medium|round>,<serif|tech|system>[,<system|geist|mono>]` sets the look presets.
+                    let parts = arg.split(separator: ",").map(String.init)
+                    if let c = parts.first.flatMap(CornerStyle.init(rawValue:)) { store.settings.theme.setCornerStyle(c) }
+                    if parts.count > 1, let t = TitleFontPreset(rawValue: parts[1]) { store.settings.theme.setTitleFont(t) }
+                    if parts.count > 2, let b = BodyFontPreset(rawValue: parts[2]) { store.settings.theme.setBodyFont(b) }
+                case "seedhistory":
+                    // A few visits at different times, so the new tab's Recent rows have something to show.
+                    let seeds: [(String, String, Double)] = [
+                        ("https://github.com/WebKit/WebKit", "WebKit/WebKit: Home of the WebKit project", 12),
+                        ("https://x.com/home", "Home / X", 50),
+                        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Building a browser engine from scratch", 190),
+                        ("https://news.ycombinator.com/", "Hacker News", 60 * 26),
+                        ("https://www.perplexity.ai/search?q=gpc", "How does Global Privacy Control work?", 60 * 24 * 3),
+                    ]
+                    for (u, t, m) in seeds { if let url = URL(string: u) { store.history?.record(url: url, title: t, at: Date().addingTimeInterval(-m * 60)) } }
                 case "newtab": store.newTab()
                 case "close": store.closeSelected()
                 case "reopen": store.reopenLastClosed()
