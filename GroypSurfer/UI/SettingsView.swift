@@ -82,6 +82,7 @@ struct SettingsPage: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var modal: SettingsModal?
+    @Namespace private var sidebarMarker
 
     var body: some View {
         HStack(spacing: 0) {
@@ -101,15 +102,15 @@ struct SettingsPage: View {
                 .padding(.bottom, 2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Text(store.settingsTab.title)
-                                .font(theme.display(28))
-                                .labelCase(tracking: 1.2)
+                                .font(theme.display(32))
                                 .foregroundStyle(theme.text)
+                                .accessibilityAddTraits(.isHeader)
                             if store.settingsTab.isPerProfile, let profiles = store.app?.profiles, profiles.profiles.count > 1 {
                                 Text("Settings for the \(store.ownerProfile.label) profile. Tab restore, tab sleeping and the assistant setup apply to every profile.")
-                                    .font(theme.ui(TypeScale.footnote))
-                                    .foregroundStyle(theme.textTertiary)
+                                    .font(theme.ui(TypeScale.body))
+                                    .foregroundStyle(theme.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -129,9 +130,9 @@ struct SettingsPage: View {
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
-                    .padding(.horizontal, 44)
-                    .padding(.top, 8)
-                    .padding(.bottom, 36)
+                    .padding(.horizontal, 48)
+                    .padding(.top, 12)
+                    .padding(.bottom, 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.automatic)
@@ -152,43 +153,43 @@ struct SettingsPage: View {
         .animation(.easeOut(duration: 0.14), value: modal?.id)
     }
 
+    /// The settings sidebar, in the calm style of a chat app's sidebar: a title, then plain icon and
+    /// label rows under quiet group names. The selected row has a raised fill and a thin accent marker
+    /// that slides between rows.
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Settings")
-                .font(theme.ui(TypeScale.caption, .semibold))
-                .labelCase(tracking: 1.4)
-                .foregroundStyle(theme.textTertiary)
+                .font(theme.display(22))
+                .foregroundStyle(theme.text)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .padding(.bottom, 18)
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(SettingsTab.Group.allCases) { group in
                         if group != .browser {
                             Text(group.rawValue)
-                                .font(theme.ui(TypeScale.caption, .semibold))
-                                .labelCase(tracking: 1.2)
+                                .font(theme.ui(TypeScale.footnote))
                                 .foregroundStyle(theme.textTertiary)
                                 .padding(.horizontal, 12)
-                                .padding(.top, 16)
-                                .padding(.bottom, 6)
+                                .padding(.top, 14)
+                                .padding(.bottom, 4)
                                 .accessibilityAddTraits(.isHeader)
                         }
                         ForEach(group.tabs) { tab in
-                            SidebarItem(tab: tab, isSelected: store.settingsTab == tab) { store.settingsTab = tab }
+                            SidebarItem(tab: tab, isSelected: store.settingsTab == tab, marker: sidebarMarker) {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { store.settingsTab = tab }
+                            }
                         }
                     }
                 }
             }
             .scrollIndicators(.never)
-            Spacer(minLength: 12)
-            Text(verbatim: "GROYP SURFER \(Self.version)")
-                .font(theme.dataMono(TypeScale.caption))
-                .foregroundStyle(theme.textTertiary)
-                .padding(.horizontal, 12)
         }
-        .padding(.vertical, 28)
-        .padding(.horizontal, 12)
-        .frame(width: 220, alignment: .leading)
+        .padding(.top, 28)
+        .padding(.bottom, 16)
+        .padding(.horizontal, 10)
+        .frame(width: 236, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(theme.chrome)
     }
@@ -245,28 +246,49 @@ struct SidebarItem: View {
     @Environment(\.theme) private var theme
     let tab: SettingsTab
     let isSelected: Bool
+    /// Shared by the rows so the selection marker slides from row to row.
+    var marker: Namespace.ID? = nil
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Icon(tab.symbol, size: 14.5)
-                    .frame(width: 16)
-                Text(tab.title).font(theme.ui(TypeScale.body, isSelected ? .semibold : .regular))
+                Icon(tab.symbol, size: 15)
+                    .foregroundStyle(isSelected || hovering ? theme.text : theme.textSecondary)
+                    .frame(width: 18)
+                Text(tab.title)
+                    .font(theme.ui(TypeScale.callout))
+                    .foregroundStyle(isSelected || hovering ? theme.text : theme.textSecondary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(isSelected ? theme.text : (hovering ? theme.text : theme.textSecondary))
             .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(theme.controlShape.fill(isSelected ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear)))
+            .frame(height: 36)
+            .background {
+                if isSelected {
+                    theme.controlShape.fill(theme.surfaceRaised)
+                } else if hovering {
+                    theme.controlShape.fill(theme.surfaceRaised.opacity(0.55))
+                }
+            }
             .overlay(alignment: .leading) {
-                if isSelected { Rectangle().fill(theme.glow).frame(width: 2) }
+                if isSelected { selectionMarker }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var selectionMarker: some View {
+        let bar = RoundedRectangle(cornerRadius: 1, style: .continuous)
+            .fill(theme.glow)
+            .frame(width: 2, height: 16)
+            .shadow(color: theme.accentInk.opacity(0.5), radius: 4)
+            .padding(.leading, 1)
+        if let marker { bar.matchedGeometryEffect(id: "settings-sidebar-marker", in: marker) } else { bar }
     }
 }

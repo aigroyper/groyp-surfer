@@ -64,16 +64,17 @@ private final class AnchorView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// The popup's look: the content on the surface color with a hairline border, cornered by the theme
-/// (square in the default theme).
+/// The popup's look: a slightly raised surface (a step above the black window in dark mode) with a
+/// hairline border, cornered by the theme. The panel window draws the soft shadow.
 private struct PopupSurface<Content: View>: View {
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let content: Content
     let onSize: (CGSize) -> Void
 
     var body: some View {
         content
-            .background(theme.surface)
+            .background(theme.surface.overlay(Color.white.opacity(colorScheme == .dark ? 0.045 : 0)))
             .clipShape(theme.panelShape)
             .overlay(theme.panelShape.strokeBorder(theme.strokeStrong, lineWidth: 1))
             .fixedSize()

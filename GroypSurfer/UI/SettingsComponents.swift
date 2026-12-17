@@ -1,7 +1,8 @@
 import SwiftUI
 
-// MARK: - Building blocks (Groyp Surfer style: theme corners, hairline strokes, small caps labels)
+// MARK: - Building blocks (Groyp Surfer style: theme corners, hairline strokes, quiet headers)
 
+/// A titled group of rows: a quiet header above a hairline card on the page's black.
 struct SettingsCard<Content: View>: View {
     @Environment(\.theme) private var theme
     let title: String
@@ -10,11 +11,7 @@ struct SettingsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(theme.ui(TypeScale.footnote, .semibold))
-                .labelCase(tracking: 1.2)
-                .accessibilityAddTraits(.isHeader)
-                .foregroundStyle(theme.textTertiary)
+            SettingsSectionHeader(title: title)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.cardShape.fill(theme.surface))
@@ -27,6 +24,20 @@ struct SettingsCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// The quiet label over a group of settings: body text in the secondary color, no caps or tracking.
+struct SettingsSectionHeader: View {
+    @Environment(\.theme) private var theme
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(theme.ui(TypeScale.body, .medium))
+            .foregroundStyle(theme.textSecondary)
+            .padding(.leading, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -200,7 +211,7 @@ struct FieldLabel<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(theme.ui(TypeScale.caption, .semibold)).labelCase(tracking: 1.0).foregroundStyle(theme.textTertiary)
+            Text(title).font(theme.ui(TypeScale.footnote, .medium)).foregroundStyle(theme.textSecondary)
             content
         }
     }
@@ -213,7 +224,7 @@ struct ModalCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(theme.display(17)).labelCase(tracking: 1).foregroundStyle(theme.text)
+            Text(title).font(theme.display(19)).foregroundStyle(theme.text)
             content
         }
         .padding(22)

@@ -58,7 +58,7 @@ struct ToolbarView: View {
                 SidePanelButton(store: store)
             }
             AskButton(store: store)
-                .padding(.leading, 2)
+                .padding(.leading, 4)
         }
         .padding(.horizontal, 10)
         .frame(height: theme.toolbarHeight)
@@ -191,25 +191,31 @@ struct AddressBar: View {
                 .autocorrectionDisabled()
             if focused, let hint = submitHint {
                 Text(hint)
-                    .spaceLabel(9.5, tracking: 1.6)
-                    .foregroundStyle(theme.text)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .overlay(theme.controlShape.strokeBorder(theme.strokeStrong))
+                    .font(theme.ui(TypeScale.caption, .medium))
+                    .foregroundStyle(theme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(theme.controlShape.fill(theme.surface))
+                    .overlay(theme.controlShape.strokeBorder(theme.stroke))
                     .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
         .frame(height: theme.fieldHeight)
-        // Reads as plain text (site icon and host) until hovered; a soft field while editing.
+        // A quiet field with a hairline edge; it lifts a step on hover, and glows softly in the
+        // accent while editing.
         .background(
-            theme.cardShape
-                .fill(focused ? theme.surfaceRaised : (hovering ? theme.surfaceHover : .clear))
+            theme.controlShape
+                .fill(focused ? theme.surfaceRaised : (hovering ? theme.surfaceHover : theme.surface))
         )
         .overlay(
-            theme.cardShape
-                .strokeBorder(focused ? theme.strokeStrong : .clear, lineWidth: 1)
+            theme.controlShape
+                .strokeBorder(focused ? AnyShapeStyle(theme.accentInk.opacity(0.75))
+                                      : AnyShapeStyle(hovering ? theme.strokeStrong : theme.stroke),
+                              lineWidth: 1)
         )
-        .overlay { if focused { CornerTicks().allowsHitTesting(false) } }
+        .shadow(color: focused ? theme.accentInk.opacity(0.28) : .clear, radius: 8)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { focused = true }

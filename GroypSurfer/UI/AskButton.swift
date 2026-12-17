@@ -1,26 +1,29 @@
 import SwiftUI
 
-/// The assistant toggle at the right end of the toolbar: a message icon and the word Assistant,
-/// which turns into × Assistant while the column is open. A neutral mark: the column may be
-/// Grok Build, Claude Code, or a local model.
+/// The assistant toggle at the right end of the toolbar: an outlined button with a message icon
+/// and the word Assistant. It takes the accent on hover and while the column is open. A neutral
+/// mark: the column may be Grok Build, Claude Code, or a local model.
 struct AskButton: View {
     @Environment(\.theme) private var theme
     @ObservedObject var store: TabStore
     @State private var hovering = false
 
     private var open: Bool { store.assistantPanelOpen }
+    private var lit: Bool { open || hovering }
 
     var body: some View {
         Button { store.toggleAssistantPanel() } label: {
-            HStack(spacing: 6) {
-                Icon(open ? .x : .messageSquareMore, size: 15)
+            HStack(spacing: 7) {
+                Icon(.messageSquare, size: 14)
                 Text("Assistant")
-                    .font(theme.ui(TypeScale.body, .semibold))
+                    .font(theme.ui(TypeScale.body, .medium))
             }
-            .foregroundStyle(open || hovering ? theme.text : theme.textSecondary)
-            .padding(.horizontal, 10)
+            .foregroundStyle(lit ? theme.accentInk : theme.textSecondary)
+            .padding(.horizontal, 11)
             .frame(height: 28)
-            .background(theme.controlShape.fill(hovering ? theme.surfaceHover : .clear))
+            .background(theme.controlShape.fill(lit ? theme.accentInk.opacity(open ? 0.12 : 0.07) : .clear))
+            .overlay(theme.controlShape.strokeBorder(lit ? theme.accentInk.opacity(0.55) : theme.strokeStrong, lineWidth: 1))
+            .shadow(color: open ? theme.accentInk.opacity(0.25) : .clear, radius: 6)
             .contentShape(theme.controlShape)
         }
         .buttonStyle(.plain)
@@ -28,7 +31,9 @@ struct AskButton: View {
         .help(open ? "Close assistant (⌥⌘G)" : "Ask the assistant (⌥⌘G)")
         .fixedSize()
         .accessibilityLabel(open ? "Close assistant" : "Assistant")
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityAddTraits(open ? .isSelected : [])
+        .animation(.easeOut(duration: 0.14), value: hovering)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: open)
     }
 }
 
@@ -48,7 +53,7 @@ struct SidePanelButton: View {
             HStack(spacing: 6) {
                 Icon(open ? .x : .panelRight, size: 15)
                 Text(prefs.siteLabel)
-                    .font(theme.ui(TypeScale.body, .semibold))
+                    .font(theme.ui(TypeScale.body))
                     .lineLimit(1)
             }
             .foregroundStyle(open || hovering ? theme.text : theme.textSecondary)
